@@ -11,8 +11,8 @@ the TypeScript and Python implementations.
   the recheck before rename.
 - `NotebookAtomicReplace` models the win32 replace branch (backup, restore,
   absent target, leftover temp/backup); it is not a model of the POSIX rename.
-- Writes refuse a target with `nlink > 1`, so a hard link placed inside the
-  worktree cannot redirect the atomic replace at an outside name.
+- Reads and writes refuse a target with `nlink > 1`, so a hard link placed
+  inside the worktree cannot alias an outside inode.
 - The models assume that the final recheck, write, and rename form one atomic
   step. The production code performs several filesystem operations around that
   step, so the model is stronger than the implementation in this respect.
@@ -73,15 +73,17 @@ the TypeScript and Python implementations.
   application returns `some` **iff** the original list has no overlap. The
   proof covers arbitrary order and overlap through
   `chainedFrom_false_of_not_noOverlap` and
-  `applyEditsFrom_none_of_not_chained`; the randomized JS test remains as an
-  executable cross-check.
+  `applyEditsFrom_none_of_not_chained`. `applyEditsChecked_invalid` and
+  `applyEditsChecked_sortEdits_accepts_iff` add the production guard for
+  `start > stop`; the randomized JS test remains as an executable cross-check.
 
 ## Additional hardening and cross-checks
 
-- Hard-link writes: targets with `nlink > 1` are refused; tests cover both the
-  export writer and the notebook writer.
-- Linux export rename: temp creation and rename go through a directory fd, so a
-  parent swap after the last path check cannot redirect the write.
+- Hard-link reads and writes: targets with `nlink > 1` are refused; tests cover
+  the reader, the export writer, and the notebook writer.
+- Linux export, notebook, and sidecar writes: temp creation and rename go
+  through a directory fd, so a parent swap after the last path check cannot
+  redirect the write.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
@@ -114,9 +116,10 @@ inspection rather than by Lean/TLA+:
   through a directory fd (`/proc/self/fd`), so a parent swap no longer redirects
   it. Notebook/sidecar writers still have a last-instruction window without
   `renameat` on non-Linux platforms.
-- Hard links already present inside the worktree can alias an outside inode for
-  reads; writes refuse such targets, but a link created concurrently is outside
-  the atomic-replace threat model.
+- Reads and writes refuse any target with `nlink > 1`, so a hard link already
+  placed inside the worktree cannot alias an outside inode. Link creation by a
+  concurrent process after the check remains outside the atomic-replace threat
+  model.
 - Permission pattern glob semantics are host-defined; the plugin sends lexical
   and real aliases without escaping glob metacharacters in file names.
 - Attachment expansion follows a bounded CommonMark subset: escaped images,

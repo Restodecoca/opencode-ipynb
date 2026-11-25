@@ -25,13 +25,13 @@
 - Output sanitization and Markdown truncation normalize lone surrogates with
   `toWellFormed`, and attachment filenames strip bidi/zero-width characters,
   cap length, and avoid Windows device names.
-- `writeFileSafe` revalidates the parent and temp realpaths immediately before
-  the rename, and on Linux creates and renames the temp through a directory fd
-  so a parent swap cannot redirect the export write.
+- The export, notebook, and sidecar writers revalidate the parent and temp
+  realpaths immediately before the rename; on Linux they create and rename the
+  temp through a directory fd so a parent swap cannot redirect the write.
 - Notebook/revision reads open with `O_NONBLOCK`, enforce a regular-file check,
   and reject any growth after `stat` (even below the 50 MiB limit) instead of
   silently truncating the body.
-- Writes refuse targets with multiple hard links, and a sparse oversized
+- Reads and writes refuse targets with multiple hard links, and a sparse oversized
   notebook is rejected from `stat` without allocating its body.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
@@ -65,7 +65,8 @@
 - Added `KernelProtocol` settlement/shutdown invariants and a dishonest
   shutdown-delivers twin, the no-op save model, and formal closures for F49
   (UTF-16 trimming and fence scanner), F50 (non-index `Object.keys` bridge), and
-  F51 (sorted edits accepted iff non-overlapping), plus `docs/assurance.md`.
+  F51 (sorted edits accepted iff non-overlapping, plus rejection of invalid
+  ranges), plus `docs/assurance.md`.
 - The tarball is rebuilt, installed, and imported before publishing.
 
 ## 3.0.0

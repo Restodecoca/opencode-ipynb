@@ -142,6 +142,7 @@ describe("virtual notebook materialization", () => {
       const target = String(args[0])
       if (!target.endsWith(".tmp") && target !== dir) return handle
       return {
+        fd: (handle as unknown as { fd: number }).fd,
         writeFile: (...writeArgs: any[]) => {
           events.push("write")
           return handle.writeFile(...writeArgs)

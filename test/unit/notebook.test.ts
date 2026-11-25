@@ -173,6 +173,29 @@ describe("NotebookSchema validation", () => {
     }
   })
 
+  it("refuses to read a notebook that has multiple hard links", async () => {
+    const fileSvc = makeNotebookFileService()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-hardlink-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-hardlink-out-"))
+    const original = path.join(outside, "n.ipynb")
+    const linked = path.join(dir, "n.ipynb")
+    const text = `${JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 })}\n`
+    fs.writeFileSync(original, text)
+    fs.linkSync(original, linked)
+    try {
+      const result = await Effect.runPromise(
+        fileSvc.read(linked).pipe(Effect.flip)
+      )
+      expect(result).toBeInstanceOf(NotebookValidationError)
+      expect(String((result as { message?: string }).message)).toContain(
+        "multiple hard links"
+      )
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
   it("rejects bytes that are not valid UTF-8 instead of replacing them", async () => {
     const fileSvc = makeNotebookFileService()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-"))

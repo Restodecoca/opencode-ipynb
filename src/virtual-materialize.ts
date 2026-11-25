@@ -8,6 +8,7 @@ import { sanitizeNotebookText } from "./notebook-diagnostics.js"
 import { MAX_NOTEBOOK_BYTES } from "./utils/limits.js"
 import { pathInside } from "./utils/paths.js"
 import { beforeRenameHook } from "./utils/rename-hook.js"
+import { openStableDir } from "./utils/stable-dir.js"
 import {
   type Warning,
   type WarningSink,
@@ -120,7 +121,9 @@ const readSidecar = async (
   if (handle === undefined) return undefined
   try {
     const opened = await handle.stat()
-    if (!opened.isFile() || opened.size > MAX_NOTEBOOK_BYTES) return undefined
+    if (!opened.isFile() || opened.nlink > 1 || opened.size > MAX_NOTEBOOK_BYTES) {
+      return undefined
+    }
     const capacity = Math.min(MAX_NOTEBOOK_BYTES, opened.size) + 1
     const bytes = Buffer.allocUnsafe(capacity)
     let total = 0
@@ -162,8 +165,11 @@ const writeSidecar = async (
   if (current === text) {
     return trackSidecar(rootReal, safeTarget, target)
   }
+  const stable = await openStableDir(directoryReal)
+  const writeDir = stable?.path ?? directoryReal
+  const stableTarget = path.join(writeDir, path.basename(safeTarget))
   const temp = path.join(
-    directoryReal,
+    writeDir,
     `${SIDECAR_PREFIX}${randomBytes(6).toString("hex")}.tmp`
   )
   try {
@@ -174,38 +180,55 @@ const writeSidecar = async (
     } finally {
       await handle.close()
     }
-    await beforeRenameHook(safeTarget)
-    const freshDir = await fsp.realpath(path.dirname(safeTarget))
-    if (!pathInside(rootReal, freshDir)) {
-      throw new Error(`Refusing to write outside the session directory: ${freshDir}`)
-    }
-    const freshTarget = path.join(freshDir, path.basename(safeTarget))
+    await beforeRenameHook(stableTarget)
     let writtenTarget: string
-    if (freshTarget !== safeTarget) {
-      const moved = path.join(freshDir, path.basename(temp))
-      await fsp.rename(temp, moved)
-      await replaceFile(moved, freshTarget, sink)
-      writtenTarget = freshTarget
-    } else {
-      await replaceFile(temp, safeTarget, sink)
+    if (stable !== undefined) {
+      await replaceFile(temp, stableTarget, sink)
       writtenTarget = safeTarget
+    } else {
+      const freshDir = await fsp.realpath(path.dirname(safeTarget))
+      if (!pathInside(rootReal, freshDir)) {
+        throw new Error(`Refusing to write outside the session directory: ${freshDir}`)
+      }
+      const freshTarget = path.join(freshDir, path.basename(safeTarget))
+      if (freshTarget !== safeTarget) {
+        const moved = path.join(freshDir, path.basename(temp))
+        await fsp.rename(temp, moved)
+        await replaceFile(moved, freshTarget, sink)
+        writtenTarget = freshTarget
+      } else {
+        await replaceFile(temp, safeTarget, sink)
+        writtenTarget = safeTarget
+      }
     }
     if (process.platform !== "win32") {
-      await fsp.open(path.dirname(writtenTarget), "r").then(async (dirHandle) => {
-        try {
-          await dirHandle.sync()
-        } finally {
-          await dirHandle.close()
-        }
-      }).catch((error: unknown) => {
-        sink?.add(
-          warningFrom(
-            "sidecar-cleanup",
-            error,
-            `syncing the directory of ${writtenTarget}`
+      if (stable !== undefined) {
+        await stable.sync().catch((error: unknown) => {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              error,
+              `syncing the directory of ${writtenTarget}`
+            )
           )
-        )
-      })
+        })
+      } else {
+        await fsp.open(path.dirname(writtenTarget), "r").then(async (dirHandle) => {
+          try {
+            await dirHandle.sync()
+          } finally {
+            await dirHandle.close()
+          }
+        }).catch((error: unknown) => {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              error,
+              `syncing the directory of ${writtenTarget}`
+            )
+          )
+        })
+      }
     }
     return trackSidecar(rootReal, writtenTarget, target)
   } catch (error) {
@@ -213,6 +236,10 @@ const writeSidecar = async (
       sink?.add(warningFrom("temp-unlink", cleanupError, `left ${temp}`))
     })
     throw error
+  } finally {
+    await stable?.close().catch((error: unknown) => {
+      sink?.add(warningFrom("sidecar-cleanup", error, `closing ${directoryReal}`))
+    })
   }
   return trackSidecar(rootReal, safeTarget, target)
 }

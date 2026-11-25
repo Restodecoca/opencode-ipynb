@@ -316,4 +316,41 @@ theorem applyEdits_sortEdits_accepts_iff (text : List Char) (edits : List Edit)
   · intro hno
     exact applyEdits_sortEdits_total text edits hvalid hno
 
+def hasInvalidRange (edits : List Edit) : Bool :=
+  edits.any (fun edit => decide (edit.stop < edit.start))
+
+def applyEditsChecked (text : List Char) (edits : List Edit) : Option (List Char) :=
+  if hasInvalidRange edits then none else applyEdits text edits
+
+theorem hasInvalidRange_false_of_valid (edits : List Edit)
+    (h : ∀ edit ∈ edits, edit.start ≤ edit.stop) :
+    hasInvalidRange edits = false := by
+  unfold hasInvalidRange
+  rw [List.any_eq_false]
+  intro edit hmem
+  simp [Nat.not_lt.mpr (h edit hmem)]
+
+theorem applyEditsChecked_invalid (text : List Char) (edits : List Edit)
+    (h : hasInvalidRange edits = true) :
+    applyEditsChecked text edits = none := by
+  simp [applyEditsChecked, h]
+
+theorem applyEditsChecked_eq_applyEdits_of_valid (text : List Char) (edits : List Edit)
+    (h : hasInvalidRange edits = false) :
+    applyEditsChecked text edits = applyEdits text edits := by
+  simp [applyEditsChecked, h]
+
+theorem applyEditsChecked_sortEdits_accepts_iff (text : List Char) (edits : List Edit)
+    (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop) :
+    (∃ result, applyEditsChecked text (sortEdits edits) = some result) ↔
+      NoOverlap edits := by
+  have hperm := sortEdits_perm edits
+  have hvalidSorted : ∀ edit ∈ sortEdits edits, edit.start ≤ edit.stop := by
+    intro edit hmem
+    exact hvalid edit (hperm.mem_iff.mp hmem)
+  have hvalidFlag : hasInvalidRange (sortEdits edits) = false :=
+    hasInvalidRange_false_of_valid (sortEdits edits) hvalidSorted
+  rw [applyEditsChecked_eq_applyEdits_of_valid text (sortEdits edits) hvalidFlag]
+  exact applyEdits_sortEdits_accepts_iff text edits hvalid
+
 end OpencodeIpynb

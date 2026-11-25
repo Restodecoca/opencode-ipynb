@@ -732,6 +732,7 @@ const patchNode = (
 
 export const applyEdits = (text: string, edits: ReadonlyArray<Edit>): string | undefined => {
   if (edits.length === 0) return text
+  if (edits.some((edit) => edit.end < edit.start)) return undefined
   const ordered = [...edits].sort((a, b) => a.start - b.start || a.end - b.end)
   const segments: string[] = []
   let cursor = 0

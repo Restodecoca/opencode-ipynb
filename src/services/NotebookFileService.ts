@@ -2,6 +2,7 @@ import { Effect, Semaphore } from "effect"
 import { randomUUID } from "node:crypto"
 import { constants as fsConstants, promises as fsp, type Stats } from "node:fs"
 import * as path from "node:path"
+import { openStableDir } from "../utils/stable-dir.js"
 import {
   NotebookNotFoundError,
   NotebookParseError,
@@ -169,6 +170,9 @@ const readTextBounded = async (filePath: string, sink?: WarningSink): Promise<Bo
     const opened = await handle.stat()
     if (!opened.isFile()) {
       return { kind: "unreadable", detail: "not a regular file" }
+    }
+    if (opened.nlink > 1) {
+      return { kind: "unreadable", detail: "multiple hard links" }
     }
     if (opened.size > MAX_NOTEBOOK_BYTES) {
       return {
@@ -345,6 +349,15 @@ const buildFileService = (
                 message: "notebook path is not a regular file",
                 filePath,
                 issues: ["not a regular file"]
+              })
+            }
+            if (opened.nlink > 1) {
+              throw new NotebookValidationError({
+                message: "notebook has multiple hard links",
+                filePath,
+                issues: [
+                  "refusing to read an inode reachable from more than one path"
+                ]
               })
             }
             if (opened.size > MAX_NOTEBOOK_BYTES) {
@@ -659,8 +672,11 @@ const buildFileService = (
               ]
             })
           }
+          const stable = await openStableDir(targetDir)
+          const writeDir = stable?.path ?? targetDir
+          const targetPath = path.join(writeDir, path.basename(target))
           const tmp = path.join(
-            targetDir,
+            writeDir,
             `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`
           )
           let liveTmp = tmp
@@ -668,7 +684,7 @@ const buildFileService = (
           try {
             if (options?.previousText !== undefined) {
               let current: string | undefined
-              const revision = await readTextBounded(target, warningSink)
+              const revision = await readTextBounded(targetPath, warningSink)
               if (revision.kind === "parse") {
                 throw new NotebookParseError({
                   message: "the notebook is not valid UTF-8",
@@ -723,61 +739,79 @@ const buildFileService = (
               }
               return undefined
             })
-            const freshDir = await probeRealpath(warningSink, path.dirname(target))
-            await beforeRenameHook(target)
-            if (freshDir === undefined) {
-              throw new NotebookWriteError({
-                message: "the notebook directory disappeared before the write",
-                filePath
-              })
-            }
-            if (root !== undefined && !pathInside(root, freshDir)) {
-              throw new PathOutsideWorktreeError({
-                message: "path resolves outside of the worktree (symlink swap)",
-                filePath,
-                worktree: root
-              })
-            }
-            const rechecked = await probeRealpath(warningSink, path.dirname(target))
-            if (rechecked === undefined || (root !== undefined && !pathInside(root, rechecked))) {
-              throw new PathOutsideWorktreeError({
-                message: "path resolves outside of the worktree (symlink swap)",
-                filePath,
-                worktree: root ?? ""
-              })
-            }
-            const freshTarget = path.join(rechecked, path.basename(target))
-            if (freshTarget !== target) {
-              const besideFresh = path.join(freshDir, path.basename(tmp))
-              const moved = await fsp.rename(tmp, besideFresh).then(
-                () => {
-                  liveTmp = besideFresh
-                  return besideFresh
-                },
-                () => tmp
-              )
-              extraCleanup.push(path.join(path.dirname(target), path.basename(tmp)))
-              await replaceFile(moved, freshTarget, warningSink)
+            await beforeRenameHook(targetPath)
+            let freshTarget: string
+            if (stable !== undefined) {
+              await replaceFile(tmp, targetPath, warningSink)
+              freshTarget = targetPath
             } else {
-              await replaceFile(tmp, target, warningSink)
+              const freshDir = await probeRealpath(warningSink, path.dirname(target))
+              if (freshDir === undefined) {
+                throw new NotebookWriteError({
+                  message: "the notebook directory disappeared before the write",
+                  filePath
+                })
+              }
+              if (root !== undefined && !pathInside(root, freshDir)) {
+                throw new PathOutsideWorktreeError({
+                  message: "path resolves outside of the worktree (symlink swap)",
+                  filePath,
+                  worktree: root
+                })
+              }
+              const rechecked = await probeRealpath(warningSink, path.dirname(target))
+              if (rechecked === undefined || (root !== undefined && !pathInside(root, rechecked))) {
+                throw new PathOutsideWorktreeError({
+                  message: "path resolves outside of the worktree (symlink swap)",
+                  filePath,
+                  worktree: root ?? ""
+                })
+              }
+              freshTarget = path.join(rechecked, path.basename(target))
+              if (freshTarget !== target) {
+                const besideFresh = path.join(freshDir, path.basename(tmp))
+                const moved = await fsp.rename(tmp, besideFresh).then(
+                  () => {
+                    liveTmp = besideFresh
+                    return besideFresh
+                  },
+                  () => tmp
+                )
+                extraCleanup.push(path.join(path.dirname(target), path.basename(tmp)))
+                await replaceFile(moved, freshTarget, warningSink)
+              } else {
+                await replaceFile(tmp, target, warningSink)
+              }
             }
             await afterRenameHook(freshTarget)
             if (process.platform !== "win32") {
-              await fsp.open(path.dirname(freshTarget), "r").then(async (dirHandle) => {
-                try {
-                  await dirHandle.sync()
-                } finally {
-                  await dirHandle.close()
-                }
-              }).catch((error: unknown) => {
-                warningSink?.add(
-                  warningFrom(
-                    "revision-check",
-                    error,
-                    `could not sync the directory of ${freshTarget} after the rename`
+              if (stable !== undefined) {
+                await stable.sync().catch((error: unknown) => {
+                  warningSink?.add(
+                    warningFrom(
+                      "revision-check",
+                      error,
+                      `could not sync the directory of ${freshTarget} after the rename`
+                    )
                   )
-                )
-              })
+                })
+              } else {
+                await fsp.open(path.dirname(freshTarget), "r").then(async (dirHandle) => {
+                  try {
+                    await dirHandle.sync()
+                  } finally {
+                    await dirHandle.close()
+                  }
+                }).catch((error: unknown) => {
+                  warningSink?.add(
+                    warningFrom(
+                      "revision-check",
+                      error,
+                      `could not sync the directory of ${freshTarget} after the rename`
+                    )
+                  )
+                })
+              }
             }
             const finalStat = await fsp.stat(freshTarget).catch((error: unknown) => {
               if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -889,6 +923,12 @@ const buildFileService = (
               )
             }
             throw err
+          } finally {
+            await stable?.close().catch((error: unknown) => {
+              warningSink?.add(
+                warningFrom("cleanup", error, `closing ${targetDir}`)
+              )
+            })
           }
           return rewrite
         },

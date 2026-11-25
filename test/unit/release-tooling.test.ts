@@ -369,6 +369,7 @@ describe("formal assurance coverage", () => {
     expect(edits).toContain("sortEdits_ordered")
     expect(edits).toContain("sortEdits_perm")
     expect(edits).toContain("applyEdits_sortEdits_accepts_iff")
+    expect(edits).toContain("applyEditsChecked_sortEdits_accepts_iff")
   })
 
   it("documents the models' assumptions and non-equivalence", () => {

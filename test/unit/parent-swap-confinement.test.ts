@@ -103,7 +103,14 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
         })
       )
       expect(swapped).toBe(true)
-      expect(exit._tag).toBe("Failure")
+      if (process.platform === "linux") {
+        expect(exit._tag).toBe("Success")
+        expect(fs.readFileSync(path.join(dir, "sub-parked", "n.ipynb"), "utf8")).toContain(
+          "# B"
+        )
+      } else {
+        expect(exit._tag).toBe("Failure")
+      }
       expect(fs.readdirSync(outside).filter((name) => name === "n.ipynb")).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -195,8 +202,16 @@ describe.skipIf(process.platform === "win32")("a failed parent-swap write leaves
           previousText: read.text
         })
       )
-      expect(exit._tag).toBe("Failure")
-      expect(temps(dir)).toEqual([])
+      if (process.platform === "linux") {
+        expect(exit._tag).toBe("Success")
+        expect(fs.readFileSync(path.join(dir, "parked", "n.ipynb"), "utf8")).toContain(
+          "# B"
+        )
+        expect(temps(dir)).toEqual([])
+      } else {
+        expect(exit._tag).toBe("Failure")
+        expect(temps(dir)).toEqual([])
+      }
     } finally {
       setBeforeRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })

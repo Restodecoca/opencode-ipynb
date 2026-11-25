@@ -65,6 +65,12 @@ describe("applyEdits", () => {
     expect(applyEdits("x".repeat(200), edits)).toBeUndefined()
   })
 
+  it("rejects an edit whose end is before its start", () => {
+    expect(
+      applyEdits("abc", [{ start: 2, end: 1, text: "X" }])
+    ).toBeUndefined()
+  })
+
   it("rejects every arbitrary unsorted list that contains an overlap", () => {
     let state = 12345
     const rnd = (): number => {
