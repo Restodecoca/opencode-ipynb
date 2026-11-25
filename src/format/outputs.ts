@@ -14,6 +14,7 @@ import type { CellRaw } from "../domain/cell.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import { analyzeExecutionOrder } from "../utils/execution-order.js"
 import type { ToolAttachment } from "../tool.js"
+import { MAX_JSON_DEPTH } from "../utils/json-patch.js"
 
 export interface OutputFormatOptions {
   readonly includeImages: boolean
@@ -58,7 +59,7 @@ export const boundJsonValue = (
   budget: number,
   depth = 0
 ): unknown => {
-  if (budget <= 0 || depth > 8) return "…"
+  if (budget <= 0 || depth > MAX_JSON_DEPTH) return "…"
   if (typeof value === "string") {
     return codePointLength(value) <= budget ? value : `${sliceCodePoints(value, budget)}…`
   }
@@ -313,7 +314,9 @@ export const formatOutputs = (
       const ename = String(out["ename"] ?? "Error")
       const evalue = String(out["evalue"] ?? "")
       const traceback = Array.isArray(out["traceback"])
-        ? (out["traceback"] as ReadonlyArray<string>)
+        ? (out["traceback"] as ReadonlyArray<unknown>).filter(
+            (line): line is string => typeof line === "string"
+          )
         : []
       errorSections.push(formatError(ename, evalue, traceback, opts.maxTracebackChars, opts.includeFullTraceback))
     }
@@ -389,7 +392,9 @@ export const formatOutputsDetailed = async (
       const ename = String(out["ename"] ?? "Error")
       const evalue = String(out["evalue"] ?? "")
       const traceback = Array.isArray(out["traceback"])
-        ? (out["traceback"] as ReadonlyArray<string>)
+        ? (out["traceback"] as ReadonlyArray<unknown>).filter(
+            (line): line is string => typeof line === "string"
+          )
         : []
       errorSections.push(formatError(ename, evalue, traceback, opts.maxTracebackChars, opts.includeFullTraceback))
     }

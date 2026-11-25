@@ -55,12 +55,10 @@ export const ipynbOutputsTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      if (input.operation !== "clear_cell" && input.operation !== "clear_all") {
-        await assertReadPermission(context, input.filePath)
-      }
+      const readPath = await assertReadPermission(context, input.filePath)
       if (input.operation === "list") {
         const list = await runToolEffect(
-          services.output.listOutputs(input.filePath, input.offset, input.limit)
+          services.output.listOutputs(readPath, input.offset, input.limit)
         )
         const lines: string[] = []
         lines.push(`Outputs in \`${sanitizeInline(list.displayPath)}\`:`)
@@ -107,7 +105,7 @@ export const ipynbOutputsTool = tool({
         }
         const pluginOpts = resolveToolOptions(context)
         const result = await runToolEffect(
-          services.output.readOutputs(input.filePath, {
+          services.output.readOutputs(readPath, {
             cellIndex: input.cellIndex,
             includeImages: input.includeImages ?? false,
             maxOutputChars: input.maxOutputChars ?? pluginOpts.defaultMaxOutputChars
@@ -126,7 +124,7 @@ export const ipynbOutputsTool = tool({
         }
         const result = await runToolEffect(
           services.output.readError(
-            input.filePath,
+            readPath,
             input.cellIndex,
             input.maxOutputChars
           )
@@ -143,23 +141,23 @@ export const ipynbOutputsTool = tool({
           throw new Error("cellIndex is required for clear_cell operation")
         }
         const result = await runToolEffect(
-          services.output.clearCellOutputs(input.filePath, input.cellIndex)
+          services.output.clearCellOutputs(readPath, input.cellIndex)
         )
         return {
           title: `Clear outputs of cell [${input.cellIndex}] in ${input.filePath}`,
           output: `Cleared ${result.clearedCells} cell(s); removed ${result.removedOutputs} output(s) and ${result.removedExecutionCounts} execution_count(s).`,
-          metadata: result
+          metadata: { ...result, filePath: result.absPath }
         }
       }
 
       if (input.operation === "clear_all") {
         const result = await runToolEffect(
-          services.output.clearAllOutputs(input.filePath)
+          services.output.clearAllOutputs(readPath)
         )
         return {
           title: `Clear all outputs in ${input.filePath}`,
           output: `Cleared ${result.clearedCells} cell(s); removed ${result.removedOutputs} output(s) and ${result.removedExecutionCounts} execution_count(s).`,
-          metadata: result
+          metadata: { ...result, filePath: result.absPath }
         }
       }
 

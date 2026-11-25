@@ -132,13 +132,13 @@ const run = (
       metadata: { filePath: kernelPath, action: input.action }
     })
     if (input.action === "restart") {
-      yield* services.kernel.restart(kernelPath)
+      yield* services.kernel.restart(abs)
       return {
         output: `Stopped warm kernel for \`${sanitizeInline(filePath)}\`; the next run starts a new one.${ipynb.warned ? "\n\nNote: the path does not end in .ipynb." : ""}`,
         metadata: { warmKernel: true, action: "restart", filePath: abs }
       } as const
     }
-    yield* services.kernel.shutdown(kernelPath)
+    yield* services.kernel.shutdown(abs)
     return {
       output: `Shut down warm kernel for \`${sanitizeInline(filePath)}\`.`,
       metadata: { warmKernel: true, action: "shutdown", filePath: kernelPath }

@@ -5,11 +5,13 @@ import {
   truncateMarkdown
 } from "../utils/markdown-safe.js"
 import { z } from "zod"
+import * as path from "node:path"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import { errorToMessage } from "../domain/errors.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
+import { assertReadPermission } from "./_readPermission.js"
 import { stripAnsi } from "../utils/ansi.js"
 import { MAX_RUN_RESPONSE_CHARS } from "../utils/limits.js"
 import { truncate } from "../utils/truncate.js"
@@ -31,7 +33,7 @@ const args = {
     .positive()
     .optional()
     .describe(
-      "Timeout in milliseconds for each executed cell (default 120000, from plugin options). A one-shot request is aborted after 3 × this budget plus five seconds; a cold warm-kernel request may additionally spend up to this budget becoming ready."
+      "Timeout in milliseconds for each executed cell (default 120000, from plugin options). One-shot and warm requests are aborted after up to 3 × this budget plus five seconds in total (capped by the engine timer limit); a cold warm-kernel request may additionally spend up to this budget becoming ready."
     ),
   save: z.boolean().optional().default(true).describe("Persist outputs to the notebook (default: true)"),
   workingDirectory: z.string().optional().describe("Working directory for the one-shot Python runner (not supported with warmKernel)"),
@@ -43,11 +45,77 @@ const args = {
     .describe("Maximum number of output characters per cell (default from plugin options.defaultMaxOutputChars, 6000)")
 }
 
+export const runArgsSchema = z.object(args).superRefine((input, ctx) => {
+  const hasCell = input.cellIndex !== undefined
+  const hasStart = input.start !== undefined
+  const hasEnd = input.end !== undefined
+  if (input.mode === "cell" || input.mode === "from") {
+    if (!hasCell) {
+      ctx.addIssue({
+        code: "custom",
+        message: `mode='${input.mode}' requires cellIndex`,
+        path: ["cellIndex"]
+      })
+    }
+    if (hasStart || hasEnd) {
+      ctx.addIssue({
+        code: "custom",
+        message: `mode='${input.mode}' cannot be combined with start or end`,
+        path: ["cellIndex"]
+      })
+    }
+    return
+  }
+  if (input.mode === "range") {
+    if (!hasStart || !hasEnd) {
+      ctx.addIssue({
+        code: "custom",
+        message: "mode='range' requires both start and end",
+        path: hasStart ? ["end"] : ["start"]
+      })
+    }
+    if (hasCell) {
+      ctx.addIssue({
+        code: "custom",
+        message: "mode='range' cannot be combined with cellIndex",
+        path: ["cellIndex"]
+      })
+    }
+    if (hasStart && hasEnd && input.start! > input.end!) {
+      ctx.addIssue({
+        code: "custom",
+        message: `start (${input.start}) must be <= end (${input.end})`,
+        path: ["start"]
+      })
+    }
+    return
+  }
+  if (hasCell || hasStart || hasEnd) {
+    ctx.addIssue({
+      code: "custom",
+      message: "mode='all' executes every code cell and cannot take cellIndex, start, or end",
+      path: [hasCell ? "cellIndex" : hasStart ? "start" : "end"]
+    })
+  }
+})
+
 export const ipynbRunTool = tool({
   description:
     "Execute a cell, range, or full notebook via the Python helper (nbclient; cellIndex is 0-based). The plugin never installs Python dependencies; it only detects them and returns a clear error if anything is missing. Use ipynb_doctor first if you are unsure about the environment.",
   args,
-  async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
+  async execute(rawInput: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
+    const parsed = runArgsSchema.safeParse(rawInput)
+    if (!parsed.success) {
+      const message = parsed.error.issues
+        .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
+        .join("; ")
+      return {
+        title: `ipynb_run ${rawInput.mode} on ${rawInput.filePath} (error)`,
+        output: `Error: ${sanitizeErrorText(message)}`,
+        metadata: { error: true, message }
+      }
+    }
+    const input = parsed.data
     const services = buildServices(context, { warningSink: context.warningSink })
     const pluginOpts = resolveToolOptions(context)
     const maxOutputChars = input.maxOutputChars ?? pluginOpts.defaultMaxOutputChars
@@ -61,8 +129,9 @@ export const ipynbRunTool = tool({
           metadata: { error: true, message }
         }
       }
+      const readPath = await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
-        services.execution.execute(input.filePath, {
+        services.execution.execute(readPath, {
           mode: input.mode,
           cellIndex: input.cellIndex,
           start: input.start,
@@ -72,7 +141,10 @@ export const ipynbRunTool = tool({
           save: input.save,
           workingDirectory: input.workingDirectory,
           maxOutputChars
-        }, { signal: context.abort })
+        }, {
+          signal: context.abort,
+          aliasPath: path.resolve(context.directory, input.filePath)
+        })
       )
       const lines: string[] = []
       const usedWarmKernel =

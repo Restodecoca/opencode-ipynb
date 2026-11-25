@@ -158,6 +158,25 @@ describe("source hygiene", () => {
 })
 
 describe("coverage gate", () => {
+  const sourceRows = (): string[] => {
+    const rows: string[] = []
+    const walk = (directory: string): void => {
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const absolute = path.join(directory, entry.name)
+        if (entry.isDirectory()) walk(absolute)
+        else if (entry.isFile() && entry.name.endsWith(".ts")) {
+          rows.push(
+            `${path.relative(root, absolute).replace(/\\/g, "/")} | 100.00 | 100.00 |`
+          )
+        }
+      }
+    }
+    walk(path.join(root, "src"))
+    return rows
+  }
+  const report = (all: string, extra: ReadonlyArray<string> = []): string =>
+    ["File | % Funcs | % Lines", all, ...sourceRows(), ...extra].join("\n")
+
   const check = (contents: string): ReturnType<typeof spawnSync> => {
     const dir = temporaryRoot()
     try {
@@ -181,19 +200,25 @@ describe("coverage gate", () => {
   })
 
   it("accepts a report meeting both thresholds", () => {
-    const result = check(
-      "File | % Funcs | % Lines\nAll files | 80.00 | 80.00\n"
-    )
+    const result = check(report("All files | 80.00 | 80.00"))
     expect(result.status).toBe(0)
+  })
+
+  it("rejects a report with no src rows", () => {
+    const result = check(
+      "File | % Funcs | % Lines\nAll files | 100.00 | 100.00\n"
+    )
+    expect(result.status).not.toBe(0)
+    expect(String(result.stdout) + String(result.stderr)).toContain(
+      "was never loaded by a test"
+    )
   })
 
   it("rejects a source file below the per-file floor even when the aggregate passes", () => {
     const result = check(
-      [
-        "File | % Funcs | % Lines",
-        "All files | 95.00 | 95.00",
+      report("All files | 95.00 | 95.00", [
         "src/services/untested.ts | 100.00 | 12.00 |"
-      ].join("\n")
+      ])
     )
     expect(result.status).not.toBe(0)
     expect(String(result.stdout) + String(result.stderr)).toContain(
@@ -203,11 +228,7 @@ describe("coverage gate", () => {
 
   it("does not apply the per-file floor to test helpers", () => {
     const result = check(
-      [
-        "File | % Funcs | % Lines",
-        "All files | 95.00 | 95.00",
-        "test/helpers.ts | 100.00 | 10.00 |"
-      ].join("\n")
+      report("All files | 95.00 | 95.00", ["test/helpers.ts | 100.00 | 10.00 |"])
     )
     expect(result.status).toBe(0)
   })
@@ -235,19 +256,40 @@ describe("CI release gates", () => {
     expect(coverage?.run).toContain("scripts/check-coverage.ts")
   })
 
-  it("installs Python and pyright on every Windows/macOS matrix entry", () => {
+  it("installs Python and pyright on every Windows/macOS job", () => {
     const ci = yaml(".github/workflows/ci.yml")
-    const platform = ci.jobs.platform
-    expect(platform.strategy.matrix.include).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ os: "windows-latest", python: "3.12", name: "Windows typecheck and tests" }),
-        expect.objectContaining({ os: "macos-latest", python: "3.12", name: "macOS typecheck and tests" })
-      ])
-    )
-    const steps = platform.steps as Array<{ name?: string; uses?: string; run?: string }>
-    expect(steps.some((step) => step.uses?.startsWith("actions/setup-python@"))).toBe(true)
-    expect(steps.some((step) => step.run?.includes("requirements-test.txt"))).toBe(true)
-    expect(steps.some((step) => step.run?.includes("pyright@"))).toBe(true)
+    for (const id of ["platform-windows", "platform-macos"]) {
+      const job = ci.jobs[id] as {
+        steps: Array<{ name?: string; uses?: string; run?: string }>
+      }
+      expect(job).toBeDefined()
+      expect(
+        job.steps.some((step) => step.uses?.startsWith("actions/setup-python@"))
+      ).toBe(true)
+      expect(
+        job.steps.some((step) => step.run?.includes("requirements-test.txt"))
+      ).toBe(true)
+      expect(job.steps.some((step) => step.run?.includes("pyright@"))).toBe(true)
+    }
+  })
+
+  it("names every CI job exactly as branch protection requires", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    const policy = JSON.parse(read(".github/branch-protection.json")) as {
+      required_status_checks: { contexts: string[] }
+    }
+    const jobNames = Object.values(
+      ci.jobs as Record<string, { name?: string }>
+    ).map((job) => job.name)
+    for (const context of policy.required_status_checks.contexts) {
+      expect(jobNames).toContain(context)
+    }
+    for (const job of Object.values(
+      ci.jobs as Record<string, { name?: string; strategy?: unknown }>
+    )) {
+      expect(job.strategy).toBeUndefined()
+      expect(typeof job.name).toBe("string")
+    }
   })
 
   it("rejects an empty required-check policy", () => {
@@ -284,6 +326,7 @@ describe("CI release gates", () => {
       expect(typeof policy[key]).toBe("boolean")
     }
     expect(policy["required_signatures"]).toBeUndefined()
+    expect("restrictions" in policy && policy["restrictions"] === null).toBe(true)
   })
 
   it("does not publish a prerelease to the latest tag", () => {

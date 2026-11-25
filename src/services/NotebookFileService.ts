@@ -12,6 +12,7 @@ import {
 } from "../domain/errors.js"
 import { NotebookSchema, applyNotebookDefaults, type NotebookRaw } from "../domain/notebook.js"
 import { MAX_JSON_DEPTH, type PatchFailureReason, type WriteMode } from "../utils/json.js"
+import { jsonEqual } from "../utils/json-patch.js"
 import { pathInside } from "../utils/paths.js"
 import { realpathWithRetry } from "../utils/realpath.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
@@ -376,7 +377,15 @@ const buildFileService = (
               })
             }
             const current = await fsp.stat(openedReal)
-            if (current.dev !== opened.dev || current.ino !== opened.ino) {
+            const identityAvailable =
+              opened.dev !== 0 &&
+              opened.ino !== 0 &&
+              current.dev !== 0 &&
+              current.ino !== 0
+            if (
+              identityAvailable &&
+              (current.dev !== opened.dev || current.ino !== opened.ino)
+            ) {
               throw new NotebookValidationError({
                 message: "notebook changed while it was being opened",
                 filePath,
@@ -384,6 +393,73 @@ const buildFileService = (
               })
             }
             const bytes = await readHandleBounded(handle, opened.size, filePath)
+            if (!identityAvailable && root !== undefined) {
+              if (process.platform === "linux") {
+                const handlePath = await fsp
+                  .readlink(`/proc/self/fd/${handle.fd}`)
+                  .catch((error: unknown) => {
+                    warningSink?.add(
+                      warningFrom(
+                        "cleanup",
+                        error,
+                        `resolving /proc/self/fd/${handle.fd}`
+                      )
+                    )
+                    return undefined
+                  })
+                if (handlePath === undefined || !pathInside(root, handlePath)) {
+                  throw new NotebookValidationError({
+                    message: "notebook changed while it was being opened",
+                    filePath,
+                    issues: [
+                      "the opened handle no longer resolves inside the worktree"
+                    ]
+                  })
+                }
+              } else if (process.platform === "darwin") {
+                throw new NotebookValidationError({
+                  message: "the notebook identity could not be verified",
+                  filePath,
+                  issues: [
+                    "the filesystem reports no stable device/inode identity; refusing to read"
+                  ]
+                })
+              }
+            }
+            if (!identityAvailable && process.platform === "win32") {
+              const verifyHandle = await fsp.open(
+                openedReal,
+                fsConstants.O_RDONLY | noFollow | nonBlock
+              )
+              try {
+                const verified = await verifyHandle.stat()
+                if (!verified.isFile() || verified.nlink > 1) {
+                  throw new NotebookValidationError({
+                    message: "notebook changed while it was being opened",
+                    filePath,
+                    issues: ["the resolved path is no longer the opened file"]
+                  })
+                }
+                const verifiedBytes = await readHandleBounded(
+                  verifyHandle,
+                  verified.size,
+                  filePath
+                )
+                if (!bytes.equals(verifiedBytes)) {
+                  throw new NotebookValidationError({
+                    message: "notebook changed while it was being opened",
+                    filePath,
+                    issues: ["the resolved path no longer has the opened content"]
+                  })
+                }
+              } finally {
+                await verifyHandle.close().catch((error: unknown) => {
+                  warningSink?.add(
+                    warningFrom("cleanup", error, `closing ${filePath}`)
+                  )
+                })
+              }
+            }
             try {
               return utf8Decoder.decode(bytes)
             } catch {
@@ -494,7 +570,17 @@ const buildFileService = (
     filePath: string
   ): Effect.Effect<string | undefined, NotebookParseError | NotebookValidationError> =>
     Effect.gen(function* () {
-      const outcome = yield* Effect.promise(() => readTextBounded(filePath, warningSink))
+      const outcome = yield* Effect.tryPromise({
+        try: () => readTextBounded(filePath, warningSink),
+        catch: (error) =>
+          error instanceof NotebookValidationError
+            ? error
+            : new NotebookValidationError({
+                message: "the existing notebook could not be read",
+                filePath,
+                issues: [error instanceof Error ? error.message : String(error)]
+              })
+      })
       if (outcome.kind === "absent") return undefined
       if (outcome.kind === "parse") {
         return yield* new NotebookParseError({
@@ -563,7 +649,35 @@ const buildFileService = (
           ]
         })
       }
+      if (rewrite.mode === "fallback" && rewrite.reason === "verification-failed") {
+        return yield* new NotebookValidationError({
+          message:
+            "the notebook cannot be serialized without changing its values",
+          filePath,
+          issues: [
+            "remove numbers outside the finite IEEE-754 range and other values JSON cannot represent, then retry"
+          ]
+        })
+      }
       const serialized = rewrite.text
+      if (rewrite.mode === "fallback") {
+        let verified = false
+        try {
+          verified = jsonEqual(JSON.parse(serialized), notebook)
+        } catch {
+          verified = false
+        }
+        if (!verified) {
+          return yield* new NotebookValidationError({
+            message:
+              "the notebook cannot be serialized without changing its values",
+            filePath,
+            issues: [
+              "remove values JSON cannot represent (non-finite numbers, Date, Map, Set, BigInt, functions, symbols) and retry"
+            ]
+          })
+        }
+      }
       if (Buffer.byteLength(serialized, "utf8") > MAX_NOTEBOOK_BYTES) {
         return yield* new NotebookValidationError({
           message: `refusing to write a notebook larger than ${MAX_NOTEBOOK_BYTES} bytes`,
@@ -734,6 +848,25 @@ const buildFileService = (
             assertNotAborted()
             const handle = await fsp.open(tmp, "wx", existingMode ?? 0o600)
             try {
+              if (stable === undefined && root !== undefined) {
+                const preDir = await probeRealpath(warningSink, path.dirname(target))
+                const preTmp = await probeRealpath(warningSink, tmp)
+                const preTarget = await probeRealpath(warningSink, target)
+                if (
+                  preDir === undefined ||
+                  preTmp === undefined ||
+                  preDir !== dirReal ||
+                  !pathInside(root, preDir) ||
+                  !pathInside(root, preTmp) ||
+                  (preTarget !== undefined && !pathInside(root, preTarget))
+                ) {
+                  throw new PathOutsideWorktreeError({
+                    message: "path resolves outside of the worktree (symlink swap)",
+                    filePath,
+                    worktree: root
+                  })
+                }
+              }
               await handle.writeFile(serialized, "utf8")
               await handle.sync()
             } finally {
@@ -753,6 +886,21 @@ const buildFileService = (
             if (stable !== undefined) {
               await replaceFile(tmp, targetPath, warningSink)
               freshTarget = targetPath
+              if (root !== undefined) {
+                const landedDir = await stable.readPath().catch((error: unknown) => {
+                  warningSink?.add(
+                    warningFrom("revision-check", error, `inspecting ${targetDir}`)
+                  )
+                  return undefined
+                })
+                if (landedDir === undefined || !pathInside(root, landedDir)) {
+                  throw new PathOutsideWorktreeError({
+                    message: "the notebook directory moved outside the worktree",
+                    filePath,
+                    worktree: root
+                  })
+                }
+              }
             } else {
               const freshDir = await probeRealpath(warningSink, path.dirname(target))
               if (freshDir === undefined) {
@@ -864,6 +1012,18 @@ const buildFileService = (
               tempStat !== undefined &&
               tempStat.ino === finalStat.ino
             ) {
+              if (
+                finalStat.size !== Buffer.byteLength(serialized, "utf8")
+              ) {
+                throw new NotebookValidationError({
+                  message:
+                    "another process rewrote the notebook right after the write",
+                  filePath,
+                  issues: [
+                    "the notebook was written concurrently; re-read it and retry the edit"
+                  ]
+                })
+              }
               const landed = await fsp.readFile(freshTarget, "utf8").catch((error: unknown) => {
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
                   warningSink?.add(

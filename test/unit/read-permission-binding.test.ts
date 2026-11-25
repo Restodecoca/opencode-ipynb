@@ -1,0 +1,319 @@
+import { describe, expect, it } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { ipynbEditTool } from "../../src/tools/edit.js"
+import { ipynbOutputsTool } from "../../src/tools/outputs.js"
+import { ipynbRunTool } from "../../src/tools/run.js"
+import type { ToolContext } from "../../src/tool.js"
+
+const SECRET = "AWS_SECRET_ACCESS_KEY_BINDING_SUPERSECRET_999"
+const brokenNotebook = `{ "cells": [ ${SECRET} `
+const makeNotebook = (source: string): string =>
+  JSON.stringify({
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+      language_info: { name: "python" }
+    },
+    cells: [
+      {
+        cell_type: "code",
+        execution_count: null,
+        metadata: {},
+        outputs: [],
+        source
+      }
+    ]
+  })
+
+const outputOf = (result: unknown): string => {
+  const record = result as { output?: string; content?: string }
+  return record.output ?? record.content ?? ""
+}
+
+const context = (
+  dir: string,
+  asks: Array<{ permission: string; patterns: string[] }>,
+  onAsk?: (permission: string) => void
+): ToolContext =>
+  ({
+    sessionID: "t",
+    messageID: "t",
+    agent: "t",
+    directory: dir,
+    worktree: dir,
+    abort: new AbortController().signal,
+    metadata: () => {},
+    ask: async (request: { permission: string; patterns: string[] }) => {
+      asks.push(request)
+      onAsk?.(request.permission)
+    }
+  }) as unknown as ToolContext
+
+describe("read permission is bound to the approved canonical file", () => {
+  it.skipIf(process.platform === "win32")(
+    "edits the approved target even if the alias is swapped during the prompt",
+    async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-"))
+    const real = path.join(dir, "a.ipynb")
+    const other = path.join(dir, "b.ipynb")
+    const alias = path.join(dir, "link.ipynb")
+    fs.writeFileSync(real, makeNotebook("a = 1"))
+    fs.writeFileSync(other, brokenNotebook)
+    if (process.platform !== "win32") {
+      try {
+        fs.symlinkSync(real, alias)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") {
+          fs.rmSync(dir, { recursive: true, force: true })
+          return
+        }
+        throw error
+      }
+    }
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    try {
+      const result = await ipynbEditTool.execute(
+        { filePath: alias, cellIndex: 0, source: "# approved", clearOutputs: "never" },
+        context(dir, asks, (permission) => {
+          if (permission === "read" && process.platform !== "win32") {
+            fs.rmSync(alias)
+            fs.symlinkSync(other, alias)
+          }
+        })
+      )
+      expect(outputOf(result)).toContain("Edited cell")
+      expect(asks[0]?.permission).toBe("read")
+      expect(fs.readFileSync(real, "utf8")).toContain("# approved")
+      expect(fs.readFileSync(other, "utf8")).toBe(brokenNotebook)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    }
+  )
+})
+
+describe("downstream permission patterns keep the approved alias", () => {
+  it.skipIf(process.platform === "win32")(
+    "denies an edit rule written against the alias",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-alias-"))
+      const real = path.join(dir, "a.ipynb")
+      const alias = path.join(dir, "link.ipynb")
+      fs.writeFileSync(real, makeNotebook("a = 1"))
+      try {
+        fs.symlinkSync(real, alias)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") {
+          fs.rmSync(dir, { recursive: true, force: true })
+          return
+        }
+        throw error
+      }
+      const asks: Array<{ permission: string; patterns: string[] }> = []
+      try {
+        let surfaced = ""
+        try {
+          surfaced = outputOf(
+            await ipynbEditTool.execute(
+              {
+                filePath: alias,
+                cellIndex: 0,
+                source: "# denied",
+                clearOutputs: "never"
+              },
+              context(dir, asks, (permission) => {
+                if (permission === "edit") {
+                  const patterns = asks[asks.length - 1]?.patterns ?? []
+                  if (patterns.includes(alias)) {
+                    throw new Error("edit denied for the alias")
+                  }
+                }
+              })
+            )
+          )
+        } catch (error) {
+          surfaced = error instanceof Error ? error.message : String(error)
+        }
+        const edit = asks.find((ask) => ask.permission === "edit")
+        expect(edit?.patterns).toContain(alias)
+        expect(surfaced).toContain("edit denied for the alias")
+        expect(fs.readFileSync(real, "utf8")).not.toContain("# denied")
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "denies a relative edit rule written against the relative alias",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-rel-"))
+      const real = path.join(dir, "a.ipynb")
+      const alias = path.join(dir, "link.ipynb")
+      fs.writeFileSync(real, makeNotebook("a = 1"))
+      try {
+        fs.symlinkSync(real, alias)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") {
+          fs.rmSync(dir, { recursive: true, force: true })
+          return
+        }
+        throw error
+      }
+      const asks: Array<{ permission: string; patterns: string[] }> = []
+      try {
+        let surfaced = ""
+        try {
+          surfaced = outputOf(
+            await ipynbEditTool.execute(
+              {
+                filePath: "link.ipynb",
+                cellIndex: 0,
+                source: "# denied",
+                clearOutputs: "never"
+              },
+              context(dir, asks, (permission) => {
+                if (permission === "edit") {
+                  const patterns = asks[asks.length - 1]?.patterns ?? []
+                  if (patterns.includes("link.ipynb")) {
+                    throw new Error("edit denied for the relative alias")
+                  }
+                }
+              })
+            )
+          )
+        } catch (error) {
+          surfaced = error instanceof Error ? error.message : String(error)
+        }
+        const edit = asks.find((ask) => ask.permission === "edit")
+        expect(edit?.patterns).toContain("link.ipynb")
+        expect(surfaced).toContain("edit denied for the relative alias")
+        expect(fs.readFileSync(real, "utf8")).not.toContain("# denied")
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "keeps absolute and normalized relative alias spellings",
+    async () => {
+      const cases: Array<{
+        input: (dir: string, alias: string) => string
+        forbidden: (dir: string, alias: string) => string
+      }> = [
+        {
+          input: () => "link.ipynb",
+          forbidden: (_dir, alias) => alias
+        },
+        { input: () => "./link.ipynb", forbidden: () => "link.ipynb" },
+        { input: (_dir, alias) => alias, forbidden: () => "link.ipynb" }
+      ]
+      for (const entry of cases) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-norm-"))
+        const real = path.join(dir, "a.ipynb")
+        const alias = path.join(dir, "link.ipynb")
+        fs.writeFileSync(real, makeNotebook("a = 1"))
+        try {
+          fs.symlinkSync(real, alias)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EPERM") {
+            fs.rmSync(dir, { recursive: true, force: true })
+            return
+          }
+          throw error
+        }
+        const asks: Array<{ permission: string; patterns: string[] }> = []
+        const forbidden = entry.forbidden(dir, alias)
+        const inputPath = entry.input(dir, alias)
+        try {
+          let surfaced = ""
+          try {
+            surfaced = outputOf(
+              await ipynbEditTool.execute(
+                {
+                  filePath: inputPath,
+                  cellIndex: 0,
+                  source: "# denied",
+                  clearOutputs: "never"
+                },
+                context(dir, asks, (permission) => {
+                  if (permission !== "edit") return
+                  const patterns = asks[asks.length - 1]?.patterns ?? []
+                  if (patterns.includes(forbidden)) {
+                    throw new Error("edit denied for the alias spelling")
+                  }
+                })
+              )
+            )
+          } catch (error) {
+            surfaced = error instanceof Error ? error.message : String(error)
+          }
+          const edit = asks.find((ask) => ask.permission === "edit")
+          expect(edit?.patterns, inputPath).toContain(forbidden)
+          expect(surfaced).toContain("edit denied for the alias spelling")
+          expect(fs.readFileSync(real, "utf8")).not.toContain("# denied")
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true })
+        }
+      }
+    }
+  )
+})
+
+describe("read gates protect every path that parses the notebook", () => {
+  it("ipynb_run asks for read before parsing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-run-gate-"))
+    const file = path.join(dir, "broken.ipynb")
+    fs.writeFileSync(file, brokenNotebook)
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    try {
+      let surfaced = ""
+      try {
+        surfaced = outputOf(
+          await ipynbRunTool.execute(
+            { filePath: file, mode: "all", save: false, maxOutputChars: 1_000 },
+            context(dir, asks, (permission) => {
+              if (permission === "read") throw new Error("read denied by policy")
+            })
+          )
+        )
+      } catch (error) {
+        surfaced = error instanceof Error ? error.message : String(error)
+      }
+      expect(surfaced).not.toContain(SECRET)
+      expect(asks[0]?.permission).toBe("read")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("ipynb_outputs clear_all asks for read before parsing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-clear-gate-"))
+    const file = path.join(dir, "broken.ipynb")
+    fs.writeFileSync(file, brokenNotebook)
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    try {
+      let surfaced = ""
+      try {
+        surfaced = outputOf(
+          await ipynbOutputsTool.execute(
+            { filePath: file, operation: "clear_all", includeImages: false },
+            context(dir, asks, (permission) => {
+              if (permission === "read") throw new Error("read denied by policy")
+            })
+          )
+        )
+      } catch (error) {
+        surfaced = error instanceof Error ? error.message : String(error)
+      }
+      expect(surfaced).not.toContain(SECRET)
+      expect(asks[0]?.permission).toBe("read")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

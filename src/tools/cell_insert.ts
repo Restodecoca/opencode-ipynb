@@ -30,10 +30,10 @@ export const ipynbCellInsertTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
         services.edit.insertCell(
-          input.filePath,
+          readPath,
           input.cellType,
           input.source,
           input.index

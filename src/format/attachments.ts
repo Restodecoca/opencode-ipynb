@@ -13,6 +13,7 @@ const MAX_CONTAINER_DEPTH = 64
 const MAX_CONTAINER_MARKERS = 512
 const MAX_LEADING_INDENT = 64
 const MAX_PROTECTED_SPAN = 4_096
+const MAX_PROTECT_SCAN = 8_000_000
 
 const isPunctuation = (code: number): boolean =>
   (code >= 33 && code <= 47) ||
@@ -26,14 +27,26 @@ interface BoundState {
   backticks: number
 }
 
+interface ScanBudget {
+  remaining: number
+}
+
+const spendScan = (budget: ScanBudget | undefined, amount: number): boolean => {
+  if (budget === undefined) return true
+  budget.remaining -= amount
+  return budget.remaining > 0
+}
+
 const codeSpanEnd = (
   source: string,
   start: number,
-  limit: number
+  limit: number,
+  budget?: ScanBudget
 ): number | undefined => {
   let run = 1
   while (source[start + run] === "`") run += 1
   const searchLimit = Math.min(limit, start + run + MAX_PROTECTED_SPAN)
+  if (!spendScan(budget, searchLimit - start)) return undefined
   let search = start + run
   while (search < searchLimit) {
     const next = source.indexOf("`", search)
@@ -49,8 +62,10 @@ const codeSpanEnd = (
 const findAltClose = (
   source: string,
   start: number,
-  limit: number
+  limit: number,
+  budget?: ScanBudget
 ): number => {
+  if (!spendScan(budget, limit - start)) return -1
   let depth = 1
   let index = start + 2
   while (index < limit) {
@@ -60,7 +75,7 @@ const findAltClose = (
       continue
     }
     if (char === "`") {
-      const end = codeSpanEnd(source, index, limit)
+      const end = codeSpanEnd(source, index, limit, budget)
       if (end !== undefined) {
         index = end
         continue
@@ -107,14 +122,18 @@ const matchingPairs = (
 }
 
 const protectAttachmentSyntax = (source: string): Uint8Array => {
-  const flags = new Uint8Array(source.length)
+  const length = source.length
+  const strong = new Int32Array(length + 1)
+  const soft = new Int32Array(length + 1)
   const mark = (start: number, end: number, keepEmphasis: boolean): void => {
-    for (let index = start; index < end && index < source.length; index += 1) {
-      const char = source[index]
-      if (keepEmphasis && (char === "*" || char === "_" || char === "~")) continue
-      flags[index] = 1
-    }
+    const from = Math.max(0, Math.min(length, start))
+    const to = Math.max(0, Math.min(length, end))
+    if (from >= to) return
+    const differences = keepEmphasis ? soft : strong
+    differences[from]! += 1
+    differences[to]! -= 1
   }
+  const budget: ScanBudget = { remaining: MAX_PROTECT_SCAN }
   const brackets = matchingPairs(source, "[", "]")
   const parens = matchingPairs(source, "(", ")")
   const nextAngle = new Int32Array(source.length + 1)
@@ -129,10 +148,12 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
   while (position < source.length) {
     const start = source.indexOf("![", position)
     if (start < 0) break
+    if (budget.remaining <= 0) break
     const altClose = findAltClose(
       source,
       start,
-      Math.min(source.length, start + MAX_PROTECTED_SPAN + 1)
+      Math.min(source.length, start + MAX_PROTECTED_SPAN + 1),
+      budget
     )
     if (altClose < 0 || altClose - start > MAX_PROTECTED_SPAN) {
       position = start + 2
@@ -195,7 +216,13 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
       position = start + 1
       continue
     }
-    const end = findTagEnd(source, start + 1, start + 1 + MAX_PROTECTED_SPAN)
+    if (budget.remaining <= 0) break
+    const end = findTagEnd(
+      source,
+      start + 1,
+      start + 1 + MAX_PROTECTED_SPAN,
+      budget
+    )
     if (end < 0 || end - start > MAX_PROTECTED_SPAN) {
       position = start + 1
       continue
@@ -221,15 +248,14 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
       position = start + 2
     }
   }
+  const containerPrefix =
+    /^(?:[ \t]{0,3}>[ \t]?|[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)+/
   let lineOffset = 0
   for (const line of source.split(/(?<=\r\n|\r|\n)/)) {
     if (line.length <= 4_096) {
       const text = line.replace(/\r\n$|\r$|\n$/, "")
-      const definition =
-        /^(?:[ \t]{0,3}>[ \t]?|[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)*[ \t]{0,3}\[[^\]\n]+\]:/.exec(
-          text
-        )
-      if (definition !== null) {
+      const rest = text.replace(containerPrefix, "")
+      if (/^[ \t]{0,3}\[[^\]\n]+\]:/.test(rest)) {
         mark(lineOffset, lineOffset + text.length, false)
       }
     }
@@ -241,7 +267,8 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
       codeIndex += 1
       continue
     }
-    const end = codeSpanEnd(source, codeIndex, source.length)
+    if (budget.remaining <= 0) break
+    const end = codeSpanEnd(source, codeIndex, source.length, budget)
     if (end === undefined) {
       let run = 1
       while (source[codeIndex + run] === "`") run += 1
@@ -258,6 +285,21 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
     }
     codeIndex = end
   }
+  const flags = new Uint8Array(length)
+  let strongDepth = 0
+  let softDepth = 0
+  for (let index = 0; index < length; index += 1) {
+    strongDepth += strong[index]!
+    softDepth += soft[index]!
+    if (strongDepth > 0) {
+      flags[index] = 1
+      continue
+    }
+    if (softDepth <= 0) continue
+    const char = source[index]
+    if (char === "*" || char === "_" || char === "~") continue
+    flags[index] = 1
+  }
   return flags
 }
 
@@ -268,6 +310,13 @@ const boundLine = (
   state: BoundState
 ): string => {
   if (line.length === 0) return line
+  let lineProtected = false
+  for (let flagIndex = offset; flagIndex < offset + line.length; flagIndex += 1) {
+    if (protectedFlags[flagIndex] === 1) {
+      lineProtected = true
+      break
+    }
+  }
   const chars = line.split("")
   let changed = false
   let columns = 0
@@ -276,7 +325,7 @@ const boundLine = (
     const char = chars[index]!
     if (char === " ") {
       columns += 1
-      if (columns > MAX_LEADING_INDENT) {
+      if (columns > MAX_LEADING_INDENT && !lineProtected) {
         chars[index] = "\u00A0"
         changed = true
       }
@@ -285,7 +334,7 @@ const boundLine = (
     }
     if (char === "\t") {
       const next = (Math.floor(columns / 4) + 1) * 4
-      if (next > MAX_LEADING_INDENT) {
+      if (next > MAX_LEADING_INDENT && !lineProtected) {
         chars[index] = "\u00A0"
         changed = true
       }
@@ -294,6 +343,14 @@ const boundLine = (
       continue
     }
     break
+  }
+  let forceAllMarkers = false
+  if (lineProtected) {
+    let blockquoteMarkers = 0
+    for (const char of chars) {
+      if (char === ">") blockquoteMarkers += 1
+    }
+    forceAllMarkers = blockquoteMarkers > 4_096
   }
   let markers = 0
   index = 0
@@ -308,7 +365,10 @@ const boundLine = (
       markers += 1
       const limit = Math.min(MAX_CONTAINER_DEPTH, state.markers)
       state.markers = Math.max(0, state.markers - 1)
-      if (markers > limit) {
+      if (
+        (markers > limit && (!lineProtected || markers > 4_096)) ||
+        forceAllMarkers
+      ) {
         chars[index] = "\u00A0"
         changed = true
       }
@@ -331,7 +391,7 @@ const boundLine = (
     markers += 1
     const limit = Math.min(MAX_CONTAINER_DEPTH, state.markers)
     state.markers = Math.max(0, state.markers - 1)
-    if (markers > limit) {
+    if (markers > limit && (!lineProtected || markers > 4_096)) {
       const marker = chars[end - 1]!
       if (marker === "." || marker === ")") {
         chars[end - 1] = "\u00A0"
@@ -412,18 +472,25 @@ const boundedSource = (source: string): string | undefined => {
   }
   const protectedFlags = protectAttachmentSyntax(source)
   let offset = 0
-  return source
+  const bounded = source
     .split(/(\r\n|\r|\n)/)
     .map((part) => {
       if (part === "\r\n" || part === "\r" || part === "\n") {
         offset += part.length
         return part
       }
-      const bounded = boundLine(part, offset, protectedFlags, state)
+      const line = boundLine(part, offset, protectedFlags, state)
       offset += part.length
-      return bounded
+      return line
     })
     .join("")
+  if (bounded === source) return source
+  let changed = 0
+  for (let index = 0; index < source.length; index += 1) {
+    if (bounded[index] !== source[index]) changed += 1
+  }
+  if (changed > 131_072) return undefined
+  return bounded
 }
 
 const decodeAttachmentName = (raw: string): string => {
@@ -487,19 +554,47 @@ interface HtmlImageTag {
 }
 
 const omitted = (name: string, reason: string): string =>
-  `(attachment ${sanitizeMarkdownInline(name)} omitted: ${reason})`
+  `(attachment ${sanitizeMarkdownInline(name)} omitted: ${sanitizeMarkdownInline(reason)})`
 
-const inlineAlt = (alt: string): string =>
-  alt
-    .replace(/[\r\n]+/g, " ")
-    .replace(/\\/g, "\\\\")
-    .replace(/[\[\]]/g, "\\$&")
+const ALT_SPECIAL = /[\\`\[\]<>\&\*_~]/
 
-const inlineTitle = (title: string): string =>
-  title
-    .replace(/[\r\n]+/g, " ")
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
+const escapeAltText = (alt: string): string => {
+  let out = ""
+  for (let index = 0; index < alt.length; index += 1) {
+    const char = alt[index]!
+    if (char === "\r") {
+      if (alt[index + 1] === "\n") index += 1
+      out += "&#10;"
+      continue
+    }
+    if (char === "\n") {
+      out += "&#10;"
+      continue
+    }
+    out += ALT_SPECIAL.test(char) ? `\\${char}` : char
+  }
+  return out
+}
+
+const inlineAlt = (alt: string): string => escapeAltText(alt)
+
+const inlineTitle = (title: string): string => {
+  let out = ""
+  for (let index = 0; index < title.length; index += 1) {
+    const char = title[index]!
+    if (char === "\r") {
+      if (title[index + 1] === "\n") index += 1
+      out += "\n"
+      continue
+    }
+    if (char === "\\" || char === '"' || char === "&") {
+      out += `\\${char}`
+      continue
+    }
+    out += char
+  }
+  return out
+}
 
 const replacementText = (
   name: string,
@@ -516,7 +611,8 @@ const replacementText = (
 const resolveImage = (
   node: MarkdownNode,
   resolve: AttachmentResolver,
-  definitions: ReadonlyMap<string, Definition>
+  definitions: ReadonlyMap<string, Definition>,
+  positionOffset: number
 ): Replacement | undefined => {
   const definition =
     node.type === "imageReference" && node.identifier !== undefined
@@ -526,9 +622,11 @@ const resolveImage = (
   if (url === undefined || !url.startsWith("attachment:")) {
     return undefined
   }
-  const start = node.position?.start.offset
-  const end = node.position?.end.offset
-  if (start === undefined || end === undefined) return undefined
+  const nodeStart = node.position?.start.offset
+  const nodeEnd = node.position?.end.offset
+  if (nodeStart === undefined || nodeEnd === undefined) return undefined
+  const start = nodeStart + positionOffset
+  const end = nodeEnd + positionOffset
   const name = decodeAttachmentName(url.slice("attachment:".length))
   const resolved = resolve(name)
   if (resolved === undefined) return undefined
@@ -539,7 +637,7 @@ const resolveImage = (
   const title = node.type === "image" ? node.title : definition?.title
   const titleSuffix =
     title === undefined || title === null ? "" : ` "${inlineTitle(title)}"`
-  const destination = /[()\s<>]/.test(resolved as string)
+  const destination = /[()\s<>\\]/.test(resolved as string)
     ? `<${(resolved as string)
         .replace(/\\/g, "\\\\")
         .replace(/</g, "%3C")
@@ -556,8 +654,10 @@ const resolveImage = (
 const findTagEnd = (
   raw: string,
   start: number,
-  limit: number = raw.length
+  limit: number = raw.length,
+  budget?: ScanBudget
 ): number => {
+  if (!spendScan(budget, limit - start)) return -1
   let quote: string | undefined
   for (let index = start; index < limit; index += 1) {
     const char = raw[index]
@@ -658,33 +758,79 @@ const findHtmlImages = (raw: string): HtmlImageTag[] => {
   return images
 }
 
+const escapeHtmlAttribute = (value: string): string =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+
+interface StrippedHtml {
+  readonly text: string
+  readonly map: ReadonlyArray<number>
+}
+
+const stripBlockquoteMarkers = (raw: string): StrippedHtml => {
+  const prefix = /^(?:[ \t]{0,3}>[ \t]?)+/
+  const parts: string[] = []
+  const map: number[] = []
+  let index = 0
+  while (index < raw.length) {
+    let lineEnd = raw.indexOf("\n", index)
+    lineEnd = lineEnd < 0 ? raw.length : lineEnd + 1
+    const line = raw.slice(index, lineEnd)
+    const match = prefix.exec(line)
+    const skip = match?.[0].length ?? 0
+    for (let cursor = skip; cursor < line.length; cursor += 1) {
+      map.push(index + cursor)
+      parts.push(line[cursor]!)
+    }
+    index = lineEnd
+  }
+  map.push(raw.length)
+  return { text: parts.join(""), map }
+}
+
+const mappedOffset = (map: ReadonlyArray<number>, index: number): number =>
+  map[Math.min(index, map.length - 1)] ?? 0
+
 const htmlImageReplacements = (
   node: MarkdownNode,
   source: string,
-  resolve: AttachmentResolver
+  resolve: AttachmentResolver,
+  positionOffset: number
 ): Replacement[] => {
-  const start = node.position?.start.offset
-  const end = node.position?.end.offset
-  if (node.type !== "html" || start === undefined || end === undefined) return []
+  const nodeStart = node.position?.start.offset
+  const nodeEnd = node.position?.end.offset
+  if (node.type !== "html" || nodeStart === undefined || nodeEnd === undefined) {
+    return []
+  }
+  const start = nodeStart + positionOffset
+  const end = nodeEnd + positionOffset
   const raw = source.slice(start, end)
+  const stripped = stripBlockquoteMarkers(raw)
   const replacements: Replacement[] = []
-  for (const image of findHtmlImages(raw)) {
+  for (const image of findHtmlImages(stripped.text)) {
     const name = decodeAttachmentName(image.value.slice("attachment:".length))
     const resolved = resolve(name)
     if (resolved === undefined) continue
+    const imageStart = start + mappedOffset(stripped.map, image.start)
+    const imageEnd =
+      start + mappedOffset(stripped.map, image.end - 1) + 1
     const omittedText = replacementText(name, resolved)
     if (omittedText !== undefined) {
       replacements.push({
-        start: start + image.start,
-        end: start + image.end,
+        start: imageStart,
+        end: imageEnd,
         text: omittedText
       })
       continue
     }
     replacements.push({
-      start: start + image.srcStart,
-      end: start + image.srcEnd,
-      text: resolved as string
+      start: start + mappedOffset(stripped.map, image.srcStart),
+      end: start + mappedOffset(stripped.map, image.srcEnd - 1) + 1,
+      text: escapeHtmlAttribute(resolved as string)
     })
   }
   return replacements
@@ -697,11 +843,51 @@ interface CodeRange {
 
 
 
+const isCompleteHtmlTag = (text: string): boolean => {
+  if (text[0] !== "<") return false
+  let index = 1
+  if (text[index] === "/") index += 1
+  const name = /[A-Za-z][A-Za-z0-9-]*/y
+  name.lastIndex = index
+  const match = name.exec(text)
+  if (match === null) return false
+  index += match[0].length
+  for (;;) {
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+    if (text[index] === ">") return text.slice(index + 1).trim() === ""
+    if (text[index] === "/" && text[index + 1] === ">") {
+      return text.slice(index + 2).trim() === ""
+    }
+    if (text[index] === undefined) return false
+    const attributeStart = index
+    while (
+      index < text.length &&
+      !/[\s=/>]/.test(text[index]!)
+    ) {
+      index += 1
+    }
+    if (index === attributeStart) return false
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+    if (text[index] !== "=") continue
+    index += 1
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+    const quote = text[index]
+    if (quote === '"' || quote === "'") {
+      const close = text.indexOf(quote, index + 1)
+      if (close < 0) return false
+      index = close + 1
+    } else {
+      const valueStart = index
+      while (index < text.length && !/[\s>]/.test(text[index]!)) index += 1
+      if (index === valueStart) return false
+    }
+  }
+}
+
 const codeRanges = (source: string): CodeRange[] => {
   const ranges: CodeRange[] = []
   const prefix = /^(?:[ \t]{0,3}>[ \t]?|[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)+/
   const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/
-  const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
   let fence:
     | {
         readonly char: string
@@ -712,7 +898,14 @@ const codeRanges = (source: string): CodeRange[] => {
       }
     | undefined
   let offset = 0
-  let html: "comment" | "block" | { readonly tag: string } | undefined
+  let html:
+    | "comment"
+    | "declaration"
+    | "cdata"
+    | "pi"
+    | "block"
+    | { readonly tag: string }
+    | undefined
   for (const line of source.split(/(?<=\r\n|\r|\n)/)) {
     const text = line.replace(/\r\n$|\r$|\n$/, "")
     const stripped = text.replace(prefix, "")
@@ -722,12 +915,23 @@ const codeRanges = (source: string): CodeRange[] => {
         ranges.push({ start: fence.start, end: offset })
         fence = undefined
       } else {
-        const close = closer.exec(text.replace(/^(?:[ \t]{0,3}>[ \t]?)+/, ""))
-        if (
-          close !== null &&
-          close[1]![0] === fence.char &&
-          close[1]!.length >= fence.length
-        ) {
+        const closingIndent = Math.min(64, fence.requiredIndent + 3)
+        const closer = new RegExp(
+          `^[ \\t]{0,${closingIndent}}(${fence.char}{${fence.length},})[ \\t]*$`
+        )
+        const candidate = fence.quoted
+          ? text.replace(/^(?:[ \t]{0,3}>[ \t]?)+/, "")
+          : text
+        let closingColumns = 0
+        for (const char of /^[ \t]*/.exec(candidate)?.[0] ?? "") {
+          closingColumns =
+            char === "\t"
+              ? (Math.floor(closingColumns / 4) + 1) * 4
+              : closingColumns + 1
+        }
+        const close =
+          closingColumns <= closingIndent ? closer.exec(candidate) : null
+        if (close !== null) {
           ranges.push({ start: fence.start, end: offset + line.length })
           fence = undefined
         }
@@ -738,6 +942,12 @@ const codeRanges = (source: string): CodeRange[] => {
     if (html !== undefined) {
       if (html === "comment") {
         if (text.includes("-->")) html = undefined
+      } else if (html === "declaration") {
+        if (text.includes(">")) html = undefined
+      } else if (html === "cdata") {
+        if (text.includes("]]>")) html = undefined
+      } else if (html === "pi") {
+        if (text.includes("?>")) html = undefined
       } else if (html === "block") {
         if (text.trim() === "") html = undefined
       } else if (new RegExp(`</${html.tag}>`, "i").test(text)) {
@@ -746,19 +956,39 @@ const codeRanges = (source: string): CodeRange[] => {
       offset += line.length
       continue
     }
-    const trimmed = text.trimStart()
-    if (trimmed.startsWith("<!--")) {
-      if (!trimmed.includes("-->")) html = "comment"
+    const htmlStart = stripped.trimStart()
+    if (htmlStart.startsWith("<!--")) {
+      if (!htmlStart.includes("-->")) html = "comment"
       offset += line.length
       continue
     }
-    const raw = /^<(script|style|pre|textarea)\b/i.exec(trimmed)
+    if (/^<!\[CDATA\[/i.test(htmlStart)) {
+      if (!htmlStart.includes("]]>")) html = "cdata"
+      offset += line.length
+      continue
+    }
+    if (/^<\?/.test(htmlStart)) {
+      if (!htmlStart.includes("?>")) html = "pi"
+      offset += line.length
+      continue
+    }
+    if (/^<![A-Z]/i.test(htmlStart)) {
+      if (!htmlStart.includes(">")) html = "declaration"
+      offset += line.length
+      continue
+    }
+    const raw = /^<(script|style|pre|textarea)\b/i.exec(htmlStart)
     if (raw !== null) {
       html = { tag: raw[1]!.toLowerCase() }
       offset += line.length
       continue
     }
-    if (/^<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)\b/i.test(trimmed)) {
+    if (/^<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)\b/i.test(htmlStart)) {
+      html = "block"
+      offset += line.length
+      continue
+    }
+    if (isCompleteHtmlTag(htmlStart)) {
       html = "block"
       offset += line.length
       continue
@@ -776,6 +1006,9 @@ const codeRanges = (source: string): CodeRange[] => {
       continue
     }
     offset += line.length
+  }
+  if (fence !== undefined) {
+    ranges.push({ start: fence.start, end: source.length })
   }
   return ranges
 }
@@ -804,26 +1037,57 @@ const astCodeRanges = (root: MarkdownNode): CodeRange[] => {
   return ranges
 }
 
+const mergeCodeRanges = (ranges: ReadonlyArray<CodeRange>): CodeRange[] => {
+  const sorted = [...ranges].sort((left, right) => left.start - right.start)
+  const merged: CodeRange[] = []
+  for (const range of sorted) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && range.start <= last.end) {
+      if (range.end > last.end) {
+        merged[merged.length - 1] = { start: last.start, end: range.end }
+      }
+      continue
+    }
+    merged.push(range)
+  }
+  return merged
+}
+
 const insideCode = (
   offset: number | undefined,
   ranges: ReadonlyArray<CodeRange>
-): boolean =>
-  offset !== undefined &&
-  ranges.some((range) => offset >= range.start && offset < range.end)
+): boolean => {
+  if (offset === undefined) return false
+  let low = 0
+  let high = ranges.length - 1
+  let best = -1
+  while (low <= high) {
+    const middle = (low + high) >>> 1
+    if (ranges[middle]!.start <= offset) {
+      best = middle
+      low = middle + 1
+    } else {
+      high = middle - 1
+    }
+  }
+  return best >= 0 && offset < ranges[best]!.end
+}
 
 const collectDefinitions = (
   root: MarkdownNode,
   out: Map<string, Definition>,
-  code: ReadonlyArray<CodeRange>
+  code: ReadonlyArray<CodeRange>,
+  positionOffset: number
 ): void => {
   const stack = [root]
   while (stack.length > 0) {
     const node = stack.pop()!
+    const start = node.position?.start.offset
     if (
       node.type === "definition" &&
       node.identifier !== undefined &&
       node.url !== undefined &&
-      !insideCode(node.position?.start.offset, code) &&
+      !insideCode(start === undefined ? undefined : start + positionOffset, code) &&
       !out.has(node.identifier)
     ) {
       out.set(node.identifier, { url: node.url, title: node.title })
@@ -842,19 +1106,42 @@ const collectReplacements = (
   source: string,
   resolve: AttachmentResolver,
   definitions: ReadonlyMap<string, Definition>,
-  code: ReadonlyArray<CodeRange>
+  code: ReadonlyArray<CodeRange>,
+  positionOffset: number
 ): Replacement[] => {
   const replacements: Replacement[] = []
   const stack = [root]
+  let rawTextTag: string | undefined
   while (stack.length > 0) {
     const node = stack.pop()!
     const start = node.position?.start.offset
-    if (!insideCode(start, code)) {
+    if (node.type === "html") {
+      const value = (node.value ?? "").trimStart()
+      const lower = value.toLowerCase()
+      if (rawTextTag !== undefined) {
+        if (lower.includes(`</${rawTextTag}`)) rawTextTag = undefined
+      } else {
+        const open = /^<(script|style|textarea|title)\b/i.exec(value)
+        if (open !== null) {
+          const tag = open[1]!.toLowerCase()
+          if (!lower.includes(`</${tag}`)) rawTextTag = tag
+          else replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))
+        } else if (!insideCode(start === undefined ? undefined : start + positionOffset, code)) {
+          replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))
+        }
+      }
+    } else if (
+      rawTextTag === undefined &&
+      !insideCode(start === undefined ? undefined : start + positionOffset, code)
+    ) {
       if (node.type === "image" || node.type === "imageReference") {
-        const replacement = resolveImage(node, resolve, definitions)
+        const replacement = resolveImage(
+          node,
+          resolve,
+          definitions,
+          positionOffset
+        )
         if (replacement !== undefined) replacements.push(replacement)
-      } else if (node.type === "html") {
-        replacements.push(...htmlImageReplacements(node, source, resolve))
       }
     }
     const children = node.children
@@ -873,34 +1160,41 @@ export const expandMarkdownAttachments = (
 ): string => {
   const bounded = boundedSource(source)
   if (bounded === undefined) return source
+  const positionOffset = source.startsWith("\uFEFF") ? 1 : 0
+  const parseInput = positionOffset === 0 ? bounded : bounded.slice(1)
   let root: MarkdownNode
   try {
-    root = fromMarkdown(bounded) as unknown as MarkdownNode
+    root = fromMarkdown(parseInput) as unknown as MarkdownNode
   } catch {
     return source
   }
-  const parserCode = astCodeRanges(root)
-  const code =
+  const parserCode = astCodeRanges(root).map((range) => ({
+    start: range.start + positionOffset,
+    end: range.end + positionOffset
+  }))
+  const code = mergeCodeRanges(
     bounded === source ? parserCode : parserCode.concat(codeRanges(source))
+  )
   const definitions = new Map<string, Definition>()
-  collectDefinitions(root, definitions, code)
+  collectDefinitions(root, definitions, code, positionOffset)
   const replacements = collectReplacements(
     root,
     source,
     resolve,
     definitions,
-    code
+    code,
+    positionOffset
   )
-  replacements.sort((left, right) => right.start - left.start)
-  let result = source
-  let lastStart = Number.POSITIVE_INFINITY
+  replacements.sort(
+    (left, right) => left.start - right.start || left.end - right.end
+  )
+  const parts: string[] = []
+  let cursor = 0
   for (const replacement of replacements) {
-    if (replacement.end > lastStart) continue
-    result =
-      result.slice(0, replacement.start) +
-      replacement.text +
-      result.slice(replacement.end)
-    lastStart = replacement.start
+    if (replacement.start < cursor) continue
+    parts.push(source.slice(cursor, replacement.start), replacement.text)
+    cursor = replacement.end
   }
-  return result
+  parts.push(source.slice(cursor))
+  return parts.join("")
 }

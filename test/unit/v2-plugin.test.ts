@@ -690,6 +690,130 @@ describe("LSP integration", () => {
     }
   })
 
+  it("keeps the changed event when the session lookup fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-session-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: [{ cell_type: "markdown", metadata: {}, source: "# Title" }]
+      })
+    )
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    context.session.get = async () => {
+      throw new Error("session lookup failed")
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const result: {
+        output: string
+        metadata: Record<string, unknown>
+      } = {
+        output: "ok",
+        metadata: { changed: true, cellType: "markdown" }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result
+      })
+      expect(setup.emitted).toEqual([
+        { name: "changed", data: { filePath: file } }
+      ])
+      const warnings = result.metadata["notebookWarnings"] as
+        | Array<{ source: string }>
+        | undefined
+      expect(warnings?.some((warning) => warning.source === "session-lookup")).toBe(
+        true
+      )
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refreshes from the canonical result path, not a swapped alias", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-alias-"))
+    const real = path.join(dir, "a.ipynb")
+    const other = path.join(dir, "b.ipynb")
+    const link = path.join(dir, "link.ipynb")
+    const notebookFor = (source: string): string =>
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          { cell_type: "code", execution_count: null, metadata: {}, outputs: [], source }
+        ]
+      })
+    fs.writeFileSync(real, notebookFor("x = 1"))
+    fs.writeFileSync(other, '{ "cells": [ AWS_SECRET_ACCESS_KEY_HOOK_SUPERSECRET_999 ]')
+    try {
+      fs.symlinkSync(real, link)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") {
+        fs.rmSync(dir, { recursive: true, force: true })
+        return
+      }
+      throw error
+    }
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = {
+      rpc: [],
+      hooks: [],
+      emitted: [],
+      sessionDirectory: dir
+    }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const sidecar = await materializeVirtualDocument(
+        buildNotebookVirtualDocument(JSON.parse(fs.readFileSync(real, "utf8")) as never, {
+          filePath: real
+        }),
+        dir
+      )
+      fs.writeFileSync(real, notebookFor("x = 2"))
+      fs.rmSync(link)
+      fs.symlinkSync(other, link)
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const result = {
+        output: "ok",
+        metadata: { changed: true, cellType: "code", filePath: real }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: link },
+        result
+      })
+      expect(setup.emitted).toEqual([{ name: "changed", data: { filePath: real } }])
+      expect(fs.readFileSync(sidecar.path, "utf8")).toContain("x = 2")
+      expect(JSON.stringify(result)).not.toContain("AWS_SECRET_ACCESS_KEY")
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("drains an in-flight hook before disposing its registration", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-lifecycle-"))
     const file = path.join(dir, "notebook.ipynb")

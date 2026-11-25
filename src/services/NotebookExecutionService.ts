@@ -80,6 +80,7 @@ export interface NotebookExecutionServiceShape {
     options?: {
       readonly signal?: AbortSignal
       readonly warningSink?: WarningSink
+      readonly aliasPath?: string
     }
   ) => Effect.Effect<ExecutionResult, NotebookError>
   readonly reportEnv: (

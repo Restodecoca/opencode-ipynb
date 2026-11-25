@@ -11,11 +11,11 @@ cleanup
 
 echo "== lean proofs =="
 if command -v lake >/dev/null 2>&1; then
-  if grep -RInE '\b(sorry|admit|native_decide|unsafe)\b' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
+  if grep -RInE '(^|[^A-Za-z0-9_])(sorryAx|sorry|admit|native_decide|unsafe)([^A-Za-z0-9_]|$)' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
     echo "FAIL: Lean proofs contain an unproved or unsafe construct" >&2
     exit 1
   fi
-  if grep -RInE '^[[:space:]]*axiom[[:space:]]' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
+  if grep -RInE '(^|[^A-Za-z0-9_])axiom([^A-Za-z0-9_]|$)' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
     echo "FAIL: Lean proofs declare a new axiom" >&2
     exit 1
   fi

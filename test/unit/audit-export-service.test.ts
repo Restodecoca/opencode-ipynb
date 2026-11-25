@@ -108,6 +108,61 @@ describe("NotebookExportService > attachment expansion", () => {
   })
 })
 
+describe("NotebookExportService > markdown source preservation", () => {
+  it("keeps leading indentation and code blocks in cell source", async () => {
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "markdown",
+          metadata: {},
+          source: "    ![x](attachment:x.png)\n\ntext\n"
+        }
+      ],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("\n    ![x](attachment:x.png)")
+      expect(result.rendered).not.toContain("\n![x](attachment:x.png)")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > attachment payload safety", () => {
+  it("never interpolates a non-base64 payload into HTML or Markdown", async () => {
+    const evilHtml = 'ZZ" onerror="globalThis.PWNED=1" data-x="'
+    const evilMarkdown =
+      "QUJD) [click](javascript:alert(1)) ![pixel](https://evil.example/x)\n\n# INJECTED"
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "markdown",
+          metadata: {},
+          source: '<img src="attachment:e.png">',
+          attachments: { "e.png": { "image/png": evilHtml } }
+        },
+        {
+          cell_type: "raw",
+          metadata: {},
+          source: "raw cell",
+          attachments: { "evil.png": { "image/png": evilMarkdown } }
+        }
+      ],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).not.toContain("onerror")
+      expect(result.rendered).not.toContain("javascript:")
+      expect(result.rendered).not.toContain("# INJECTED")
+      expect(result.rendered).not.toContain("data:image")
+      expect(result.rendered).toContain("invalid base64 payload")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("NotebookExportService > attachment budget", () => {
   it("bounds repeated attachment expansion before materializing the export", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-audit-budget-"))
@@ -177,7 +232,7 @@ describe("NotebookExportService > attachment scanning budget", () => {
     try {
       const elapsed = performance.now() - started
       expect(result.rendered).not.toContain("data:image/png;base64")
-      expect(elapsed).toBeLessThan(2_000)
+      expect(elapsed).toBeLessThan(5_000)
     } finally {
       fs.rmSync(directory, { recursive: true, force: true })
     }

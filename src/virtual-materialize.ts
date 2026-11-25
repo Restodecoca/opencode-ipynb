@@ -125,7 +125,11 @@ const readSidecar = async (
   if (existing?.isDirectory()) {
     throw new Error(`Refusing to replace a directory: ${file}`)
   }
-  if (existing === undefined || !existing.isFile() || existing.size > MAX_NOTEBOOK_BYTES) {
+  if (
+    existing === undefined ||
+    !existing.isFile() ||
+    existing.size > MAX_NOTEBOOK_BYTES
+  ) {
     return undefined
   }
   const handle = await fsp.open(file, "r").catch((error: unknown) => {
@@ -186,11 +190,22 @@ const writeSidecar = async (
         `Refusing to use a sidecar outside the session directory: ${safeTarget}`
       )
     }
-    return trackSidecar(
-      rootReal,
-      actual,
-      await visiblePath(target, actual, sink)
-    )
+    const mode =
+      process.platform === "win32"
+        ? 0o600
+        : (await fsp.stat(safeTarget).catch((error: unknown) => {
+            sink?.add(
+              warningFrom("sidecar-cleanup", error, `inspecting ${safeTarget}`)
+            )
+            return undefined
+          }))?.mode
+    if (mode !== undefined && (mode & 0o077) === 0) {
+      return trackSidecar(
+        rootReal,
+        actual,
+        await visiblePath(target, actual, sink)
+      )
+    }
   }
   const stableResult = await openStableDir(directoryReal, sink)
   if (stableResult.kind === "changed") {
@@ -207,6 +222,25 @@ const writeSidecar = async (
   try {
     const handle = await fsp.open(temp, "wx", 0o600)
     try {
+      if (stable === undefined) {
+        const preDir = await fsp.realpath(directoryReal)
+        const preTemp = await fsp.realpath(temp).catch((error: unknown) => {
+          sink?.add(
+            warningFrom("sidecar-cleanup", error, `resolving ${temp}`)
+          )
+          return undefined
+        })
+        if (
+          preDir !== directoryReal ||
+          !pathInside(rootReal, preDir) ||
+          preTemp === undefined ||
+          !pathInside(rootReal, preTemp)
+        ) {
+          throw new Error(
+            `Refusing to write outside the session directory: ${temp}`
+          )
+        }
+      }
       await handle.writeFile(text, "utf8")
       await handle.sync()
     } finally {
@@ -241,14 +275,31 @@ const writeSidecar = async (
       sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${writtenTarget}`))
       return undefined
     })
+    if (!pathInside(rootReal, writtenTarget)) {
+      throw new Error(`The sidecar landed outside the session directory: ${writtenTarget}`)
+    }
+    if (landed === undefined) {
+      throw new Error(`The sidecar write could not be verified: ${writtenTarget}`)
+    }
+    const identityAvailable = tempStat.ino !== 0 && landed.ino !== 0
     if (
-      landed === undefined ||
-      tempStat.ino === 0 ||
-      landed.ino === 0 ||
-      landed.dev !== tempStat.dev ||
-      landed.ino !== tempStat.ino
+      identityAvailable &&
+      (landed.dev !== tempStat.dev || landed.ino !== tempStat.ino)
     ) {
       throw new Error(`The sidecar write landed on a different inode: ${writtenTarget}`)
+    }
+    if (!identityAvailable) {
+      const expectedBytes = Buffer.byteLength(text, "utf8")
+      if (landed.size !== expectedBytes) {
+        throw new Error(`The sidecar write could not be verified: ${writtenTarget}`)
+      }
+      const landedText = await fsp.readFile(writtenTarget, "utf8").catch((error: unknown) => {
+        sink?.add(warningFrom("sidecar-cleanup", error, `reading ${writtenTarget} after the write`))
+        return undefined
+      })
+      if (landedText === undefined || landedText !== text) {
+        throw new Error(`The sidecar write could not be verified: ${writtenTarget}`)
+      }
     }
     if (process.platform !== "win32") {
       if (stable !== undefined) {

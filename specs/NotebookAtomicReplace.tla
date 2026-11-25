@@ -121,14 +121,16 @@ Spec == Init /\ [][Next]_<<phase, target, backup, temp, raised, warned>>
 
 TypeOK ==
   /\ phase \in {"start", "retrying", "retry", "moved", "restoring", "done"}
-  /\ target \in {"old", "new", "absent"}
+  \* "partial" is intentionally in the type domain so TargetNeverPartial
+  \* states a real safety property instead of restating TypeOK.
+  /\ target \in {"old", "new", "absent", "partial"}
   /\ backup \in {"old", "absent"}
   /\ temp \in {"new", "absent"}
   /\ raised \in BOOLEAN
   /\ warned \in BOOLEAN
 
 TargetNeverPartial ==
-  target \in {"old", "new", "absent"}
+  target # "partial"
 
 DoneSuccess ==
   phase = "done" => (raised = FALSE => target = "new")

@@ -29,10 +29,10 @@ export const ipynbCellMoveTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
         services.edit.moveCell(
-          input.filePath,
+          readPath,
           input.fromIndex,
           input.toIndex
         )

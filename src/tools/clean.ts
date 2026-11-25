@@ -38,9 +38,9 @@ export const ipynbCleanTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
-        services.clean.clean(input.filePath, {
+        services.clean.clean(readPath, {
           clearOutputs: input.clearOutputs,
           clearExecutionCount: input.clearExecutionCount,
           stripWidgetState: input.stripWidgetState,

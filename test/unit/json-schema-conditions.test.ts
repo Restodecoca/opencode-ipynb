@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { toolDefinitions } from "../../src/registrations.js"
 import { toV2Tool } from "../../src/plugin-v2.js"
+import { runArgsSchema } from "../../src/tools/run.js"
 import type { Plugin } from "@opencode/plugin"
 
 interface JsonSchema {
@@ -60,12 +61,11 @@ const validates = (
 }
 
 describe("generated schema expresses the runtime requirements", () => {
-  it("rejects an ipynb_read call that only names the file", () => {
+  it("requires a cell or range selection for ipynb_read", () => {
     const schema = schemaFor("ipynb_read")
     expect(validates(schema, { filePath: "n.ipynb" })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", cellIndex: 0 })).toBe(true)
     expect(validates(schema, { filePath: "n.ipynb", start: 0, end: 3 })).toBe(true)
-    expect(validates(schema, { filePath: "n.ipynb", cellIndex: 0, start: 0 })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", start: 0 })).toBe(false)
   })
 
@@ -98,9 +98,24 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(validates(schema, { filePath: "n.ipynb", mode: "from" })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0 })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", mode: "range", end: 3 })).toBe(false)
-    expect(validates(schema, { filePath: "n.ipynb", mode: "all", cellIndex: 0 })).toBe(false)
-    expect(validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0, start: 0, end: 1 })).toBe(false)
-    expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0, end: 1, cellIndex: 0 })).toBe(false)
+  })
+
+  it("rejects cross-mode argument combinations at the tool boundary", () => {
+    const ok = (value: Record<string, unknown>): boolean =>
+      runArgsSchema.safeParse(value).success
+    expect(ok({ filePath: "n.ipynb", mode: "all" })).toBe(true)
+    expect(ok({ filePath: "n.ipynb", mode: "cell", cellIndex: 0 })).toBe(true)
+    expect(ok({ filePath: "n.ipynb", mode: "range", start: 0, end: 1 })).toBe(true)
+    expect(ok({ filePath: "n.ipynb", mode: "all", cellIndex: 0 })).toBe(false)
+    expect(ok({ filePath: "n.ipynb", mode: "cell", cellIndex: 0, start: 0 })).toBe(false)
+    expect(ok({ filePath: "n.ipynb", mode: "range", start: 0, end: 1, cellIndex: 0 })).toBe(false)
+    expect(ok({ filePath: "n.ipynb", mode: "range", start: 2, end: 1 })).toBe(false)
+  })
+
+  it("does not emit JSON Schema keywords the host cannot compile", () => {
+    for (const name of ["ipynb_read", "ipynb_run", "ipynb_outputs", "ipynb_kernel"]) {
+      expect(JSON.stringify(schemaFor(name))).not.toContain('"not"')
+    }
   })
 
   it("requires a file path only for kernel restart and shutdown", () => {

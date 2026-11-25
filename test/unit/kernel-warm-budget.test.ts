@@ -64,7 +64,7 @@ describe("warm kernel request budget", () => {
     }
   }, 60_000)
 
-  it("counts the timeout per cell, not across the whole batch", async () => {
+  it("allows a multi-cell run that stays inside the total request budget", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-budget-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, "{}")

@@ -206,14 +206,18 @@ def _descendant_pids(root_pid: int) -> List[int]:
     return found
 
 
-def _kill_kernel_process_group(client: Any) -> None:
+def _kill_kernel_process_group(
+    client: Any, kernel_pid: Optional[int] = None
+) -> None:
     """Kill the kernel and every process it started.
 
     Jupyter starts the kernel in its own session, so killing the helper's
     process group is not enough. Descendants that call setsid() leave even
     the kernel's group, so walk the process tree and kill those PIDs too.
+    ``kernel_pid`` keeps the identity available after nbclient has cleared
+    ``client.km`` during its context-manager cleanup.
     """
-    pid = _kernel_pid(client)
+    pid = kernel_pid if kernel_pid is not None else _kernel_pid(client)
     if pid is None:
         return
     kill_signal = getattr(signal, "SIGKILL", signal.SIGTERM)
@@ -705,21 +709,31 @@ def _run_nbclient(
         # requested slice.
         global _ACTIVE_CLIENT
         _ACTIVE_CLIENT = client
+        kernel_pid: Optional[int] = None
         with client.setup_kernel(env=_kernel_env(req)):
-            for idx in executable_cells:
-                if time.monotonic() > deadline:
-                    return _error_response(
-                        req,
-                        started,
-                        "CellExecutionError",
-                        "CellTimeoutError",
-                        "the one-shot request exceeded its total deadline",
-                        idx,
-                    )
-                cell_start = time.monotonic()
-                client.execute_cell(nb.cells[idx], idx)
-                durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
-            _kill_kernel_process_group(client)
+            kernel_pid = _kernel_pid(client)
+            try:
+                for idx in executable_cells:
+                    if time.monotonic() > deadline:
+                        _kill_kernel_process_group(client, kernel_pid)
+                        return _error_response(
+                            req,
+                            started,
+                            "CellExecutionError",
+                            "CellTimeoutError",
+                            "the one-shot request exceeded its total deadline",
+                            idx,
+                        )
+                    cell_start = time.monotonic()
+                    client.execute_cell(nb.cells[idx], idx)
+                    durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
+                _kill_kernel_process_group(client, kernel_pid)
+            except Exception:
+                # Kill descendants while the kernel is still alive: after
+                # nbclient's cleanup they are reparented and the walk misses
+                # detached (setsid) children.
+                _kill_kernel_process_group(client, kernel_pid)
+                raise
     except Exception as exc:
         _kill_kernel_process_group(client)
         failing_cell_index = getattr(exc, "cell_index", None)

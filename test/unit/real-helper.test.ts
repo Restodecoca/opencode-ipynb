@@ -422,6 +422,83 @@ describeIf(
       }
     }, 120_000)
 
+    it("kills a detached child even when the cell raises", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-oneshot-raise-"))
+      const file = path.join(dir, "raise.ipynb")
+      const pidFile = path.join(dir, "child.pid")
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          nbformat: 4,
+          nbformat_minor: 5,
+          metadata: { kernelspec: { display_name: "Python 3", language: "python", name: "python3" } },
+          cells: [
+            {
+              cell_type: "code",
+              execution_count: null,
+              metadata: {},
+              outputs: [],
+              source: `import subprocess
+p = subprocess.Popen(["sleep", "300"], start_new_session=True)
+open(${JSON.stringify(pidFile)}, "w").write(str(p.pid))
+raise RuntimeError("boom")`
+            }
+          ]
+        })
+      )
+      try {
+        await Effect.runPromiseExit(
+          buildExec(dir).execute(file, {
+            mode: "cell",
+            cellIndex: 0,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        const deadline = Date.now() + 20_000
+        let pid = 0
+        while (Date.now() < deadline) {
+          if (fs.existsSync(pidFile)) {
+            pid = Number(fs.readFileSync(pidFile, "utf8"))
+            if (pid > 0) break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        expect(pid).toBeGreaterThan(0)
+        const running = (): boolean => {
+          try {
+            process.kill(pid, 0)
+          } catch {
+            return false
+          }
+          try {
+            const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+            const at = stat.lastIndexOf(")")
+            const state = stat.slice(at + 2, at + 3)
+            return state !== "Z" && state !== "X"
+          } catch {
+            return true
+          }
+        }
+        let alive = true
+        while (Date.now() < deadline && alive) {
+          if (!running()) {
+            alive = false
+            break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        expect(alive).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
+
     it("kills a timed-out one-shot cell's descendants", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-oneshot-children-"))
       const file = path.join(dir, "children.ipynb")

@@ -101,8 +101,8 @@ const jsonSchemaFor = (
       : name === "ipynb_read"
         ? {
             anyOf: [
-              { required: ["cellIndex"], not: { anyOf: [{ required: ["start"] }, { required: ["end"] }] } },
-              { required: ["start", "end"], not: { required: ["cellIndex"] } }
+              { required: ["cellIndex"] },
+              { required: ["start", "end"] }
             ]
           }
         : name === "ipynb_outputs"
@@ -126,24 +126,15 @@ const jsonSchemaFor = (
                 anyOf: [
                   {
                     properties: { mode: { enum: ["cell", "from"] } },
-                    required: ["mode", "cellIndex"],
-                    not: { anyOf: [{ required: ["start"] }, { required: ["end"] }] }
+                    required: ["mode", "cellIndex"]
                   },
                   {
                     properties: { mode: { enum: ["range"] } },
-                    required: ["mode", "start", "end"],
-                    not: { required: ["cellIndex"] }
+                    required: ["mode", "start", "end"]
                   },
                   {
                     properties: { mode: { enum: ["all"] } },
-                    required: ["mode"],
-                    not: {
-                      anyOf: [
-                        { required: ["cellIndex"] },
-                        { required: ["start"] },
-                        { required: ["end"] }
-                      ]
-                    }
+                    required: ["mode"]
                   }
                 ]
               }

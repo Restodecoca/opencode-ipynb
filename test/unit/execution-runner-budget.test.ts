@@ -8,7 +8,7 @@ import { makePathService } from "../../src/services/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import type { PythonServiceShape } from "../../src/services/PythonService.js"
-import { requestBudgetMs } from "../../src/utils/limits.js"
+import { requestBudgetMs, timerDelayMs } from "../../src/utils/limits.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const context = (dir: string): ToolContext =>
@@ -28,6 +28,9 @@ describe("one-shot runner request budget", () => {
     expect(requestBudgetMs(1)).toBe(5_003)
     expect(requestBudgetMs(700)).toBe(7_100)
     expect(requestBudgetMs(120_000)).toBe(365_000)
+    expect(requestBudgetMs(1_000_000_000)).toBe(2_147_483_647)
+    expect(timerDelayMs(2_147_483_648)).toBe(2_147_483_647)
+    expect(timerDelayMs(700)).toBe(700)
   })
 
   it.skipIf(process.platform === "win32")("allows work up to three cell timeouts plus five seconds", async () => {

@@ -89,6 +89,14 @@ const probe = (executable: string, flags: ReadonlyArray<string> = []): boolean =
 
 const nodeTemporal = node !== null && probe(node, ["--harmony-temporal"])
 const bunTemporal = probe(process.execPath)
+const bunVersion = (process.versions.bun ?? "0.0.0")
+  .split(".")
+  .map((part) => Number.parseInt(part, 10))
+const bunMeetsEngine =
+  (bunVersion[0] ?? 0) > 1 ||
+  ((bunVersion[0] ?? 0) === 1 &&
+    ((bunVersion[1] ?? 0) > 4 ||
+      ((bunVersion[1] ?? 0) === 4 && (bunVersion[2] ?? 0) >= 4)))
 
 describe("engine conformance for key order, UTF-16, and Temporal", () => {
   it.skipIf(node === null)("matches V8 and the Bun engine on Object.keys and toWellFormed", () => {
@@ -105,7 +113,7 @@ describe("engine conformance for key order, UTF-16, and Temporal", () => {
     expect(fromBun).toEqual(expected)
   })
 
-  it("detects Temporal in both engines", () => {
+  it.skipIf(!bunMeetsEngine)("detects Temporal in both engines", () => {
     expect(nodeTemporal).toBe(true)
     expect(bunTemporal).toBe(true)
   })

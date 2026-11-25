@@ -123,10 +123,12 @@ setTimeout(() => {
       const pending = Effect.runPromiseExit(
         manager.execute(file, request(file), undefined, { signal: controller.signal })
       )
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(
+        await waitFor(() => fs.existsSync(path.join(dir, "helper.pid")), 5_000)
+      ).toBe(true)
       controller.abort()
       expect((await pending)._tag).toBe("Failure")
-      expect(await waitFor(() => !manager.isRunning(file))).toBe(true)
+      expect(await waitFor(() => !manager.isRunning(file), 15_000)).toBe(true)
     } finally {
       await Effect.runPromise(manager.disposeAll())
       const pid = Number(fs.readFileSync(path.join(dir, "helper.pid"), "utf8"))

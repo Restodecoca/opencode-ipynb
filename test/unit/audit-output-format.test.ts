@@ -126,6 +126,44 @@ describe("formatCellMarkdownDetailed > attachment names", () => {
   })
 })
 
+describe("formatOutputs > malformed traceback", () => {
+  it("ignores non-string traceback entries instead of throwing", () => {
+    const cell = {
+      ...codeCell([]),
+      outputs: [
+        {
+          output_type: "error",
+          ename: "ValueError",
+          evalue: "boom",
+          traceback: [1, null, "Traceback line one"]
+        }
+      ]
+    }
+    const rendered = formatOutputs(cell as never, {
+      includeImages: false,
+      maxOutputChars: 2_000,
+      maxTracebackChars: 2_000
+    })
+    expect(rendered).toContain("Traceback line one")
+    expect(rendered).not.toContain("text.replace")
+  })
+})
+
+describe("formatCellMarkdown > metadata depth", () => {
+  it("keeps metadata deeper than eight levels", () => {
+    let value: Record<string, unknown> = { leaf: "deep-value" }
+    for (let index = 0; index < 9; index += 1) {
+      value = { nested: value }
+    }
+    const rendered = formatCellMarkdown(
+      { ...codeCell([]), metadata: value },
+      0,
+      { includeMetadata: true, maxSourceChars: 12_000 }
+    )
+    expect(rendered).toContain("deep-value")
+  })
+})
+
 describe("formatCellMarkdown > metadata bounding", () => {
   it("bounds the metadata structure before invoking whole-value JSON serialization", () => {
     const metadata = JSON.parse('{"blob":{}}') as Record<string, unknown>

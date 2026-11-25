@@ -436,3 +436,43 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 })
+
+describe.skipIf(process.platform === "win32")("symlinked worktree roots", () => {
+  it("writes an export when only the worktree root is a symlink", async () => {
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-symlink-root-"))
+    const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-symlink-link-")), "root")
+    fs.symlinkSync(real, link)
+    const file = path.join(real, "notes.md")
+    try {
+      const svc = makePathService({
+        directory: real,
+        worktree: link,
+        platform: process.platform
+      })
+      await expect(runOrThrow(svc.writeFileSafe(file, "EXPORT"))).resolves.toBeUndefined()
+      expect(fs.readFileSync(file, "utf8")).toBe("EXPORT")
+    } finally {
+      fs.rmSync(real, { recursive: true, force: true })
+      fs.rmSync(path.dirname(link), { recursive: true, force: true })
+    }
+  })
+
+  it("writes an export when the write directory itself is a symlink", async () => {
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-symlink-dir-"))
+    const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-symlink-dir-link-")), "root")
+    fs.symlinkSync(real, link)
+    const file = path.join(link, "notes.md")
+    try {
+      const svc = makePathService({
+        directory: link,
+        worktree: link,
+        platform: process.platform
+      })
+      await expect(runOrThrow(svc.writeFileSafe(file, "EXPORT"))).resolves.toBeUndefined()
+      expect(fs.readFileSync(path.join(real, "notes.md"), "utf8")).toBe("EXPORT")
+    } finally {
+      fs.rmSync(real, { recursive: true, force: true })
+      fs.rmSync(path.dirname(link), { recursive: true, force: true })
+    }
+  })
+})

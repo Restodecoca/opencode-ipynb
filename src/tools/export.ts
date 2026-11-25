@@ -40,9 +40,9 @@ export const ipynbExportTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
-        services.export.export(input.filePath, {
+        services.export.export(readPath, {
           format: input.format,
           includeOutputs: input.includeOutputs ?? false,
           includeErrors: input.includeErrors ?? true,

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import * as fs from "node:fs"
+import * as path from "node:path"
 
 const reportPath = process.argv[2]
 if (reportPath === undefined) {
@@ -50,13 +51,41 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-const FILE_ROW = /^\s*(src\/\S+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/gm
+const reportedFiles = new Set<string>()
+const FILE_ROW = /^\s*(src[\\/]\S+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/gm
 for (let match = FILE_ROW.exec(report); match !== null; match = FILE_ROW.exec(report)) {
+  const file = match[1]!.replace(/\\/g, "/")
+  reportedFiles.add(file)
   const lines = Number(match[3])
   if (!Number.isFinite(lines) || lines < fileThreshold) {
     failures.push(
-      `${match[1]} line coverage ${lines}% is below the per-file floor ${fileThreshold}%`
+      `${file} line coverage ${lines}% is below the per-file floor ${fileThreshold}%`
     )
+  }
+}
+
+{
+  const sourceRoot = path.join(process.cwd(), "src")
+  const sourceFiles: string[] = []
+  const walk = (directory: string): void => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        walk(absolute)
+      } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        sourceFiles.push(
+          path.relative(process.cwd(), absolute).replace(/\\/g, "/")
+        )
+      }
+    }
+  }
+  walk(sourceRoot)
+  for (const file of sourceFiles) {
+    if (!reportedFiles.has(file)) {
+      failures.push(
+        `${file} was never loaded by a test and has no coverage row`
+      )
+    }
   }
 }
 

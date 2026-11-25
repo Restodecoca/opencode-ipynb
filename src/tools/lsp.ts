@@ -1,6 +1,9 @@
-import { sanitizeErrorText, sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import {
+  sanitizeErrorText,
+  sanitizeMarkdownInline,
+  truncateMarkdown
+} from "../utils/markdown-safe.js"
 import { z } from "zod"
-import * as path from "node:path"
 import {
   rethrowPermissionDenied,
   tool,
@@ -49,11 +52,9 @@ export const ipynbLspTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     context.abort.throwIfAborted()
     const pluginOpts = resolveToolOptions(context)
-    const requestedAbsolute = path.isAbsolute(input.filePath)
-      ? input.filePath
-      : path.resolve(context.directory, input.filePath)
+    let approvedPath: string
     try {
-      await assertReadPermission(context, input.filePath)
+      approvedPath = await assertReadPermission(context, input.filePath)
     } catch (error) {
       rethrowPermissionDenied(error)
       throw error
@@ -67,7 +68,14 @@ export const ipynbLspTool = tool({
       const message = error instanceof Error ? error.message : String(error)
       return {
         title: `ipynb_lsp ${input.filePath} (error)`,
-        output: `Error: Invalid pythonPath: ${message}`,
+        output: truncateMarkdown(
+          `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
+          Math.min(
+            input.maxOutputChars ?? MAX_READ_RESPONSE_CHARS,
+            MAX_READ_RESPONSE_CHARS
+          ),
+          "\n... (truncated)"
+        ),
         metadata: { error: true, message }
       }
     }
@@ -80,18 +88,25 @@ export const ipynbLspTool = tool({
           options: pluginOpts,
           resolvePython: input.operation !== "materialize",
           assertReadPermission: async (canonicalPath) => {
-            if (canonicalPath !== requestedAbsolute) {
+            if (canonicalPath !== approvedPath) {
               await assertReadPermission(context, canonicalPath)
             }
           }
         },
-        input.filePath
+        approvedPath
       )
       const absolute = document.filePath
       if (document.languageId !== "python") {
         return {
           title: `ipynb_lsp ${input.filePath}`,
-          output: `ipynb_lsp currently supports Python notebooks only (detected language: ${sanitizeInline(document.languageId)}).`,
+          output: truncateMarkdown(
+            `ipynb_lsp currently supports Python notebooks only (detected language: ${sanitizeMarkdownInline(document.languageId)}).`,
+            Math.min(
+              input.maxOutputChars ?? MAX_READ_RESPONSE_CHARS,
+              MAX_READ_RESPONSE_CHARS
+            ),
+            "\n... (truncated)"
+          ),
           metadata: { filePath: absolute, notebookDiagnostics: [], skipped: "unsupported-language" }
         }
       }
@@ -140,7 +155,7 @@ export const ipynbLspTool = tool({
           context.warningSink === undefined ? undefined : { warningSink: context.warningSink }
         )
         const lines = [
-          `Virtual Python document: ${sanitizeInline(materialized.path)}`,
+          `Virtual Python document: ${sanitizeMarkdownInline(materialized.path)}`,
           "Call the lsp tool from opencode-v2-lsp-support with this path. Positions are 1-based.",
           "Cell map:"
         ]

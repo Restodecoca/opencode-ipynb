@@ -9,6 +9,7 @@ export type WarningSource =
   | "path-resolution"
   | "python-probe"
   | "revision-check"
+  | "session-lookup"
   | "shell-command"
   | "sidecar-cleanup"
   | "temp-unlink"

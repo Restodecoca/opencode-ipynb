@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
+import * as os from "node:os"
 import * as path from "node:path"
-import { fromMarkdown } from "mdast-util-from-markdown"
 import { expandMarkdownAttachments } from "../../src/format/attachments.js"
 
 interface SpecExample {
@@ -19,28 +19,54 @@ const examples = JSON.parse(
 
 const probe = "![probe](attachment:probe.png)"
 
-const containsProbe = (source: string): boolean => {
-  let found = false
-  const visit = (node: {
-    type?: string
-    url?: string
-    children?: ReadonlyArray<unknown>
-  }): void => {
-    if (node.type === "image" && node.url === "attachment:probe.png") {
-      found = true
+const python =
+  process.platform === "win32"
+    ? Bun.which("python") ?? Bun.which("python3")
+    : Bun.which("python3") ?? Bun.which("python")
+const referenceAvailable =
+  python !== null &&
+  Bun.spawnSync([python, "-c", "import markdown_it"], {
+    stdout: "ignore",
+    stderr: "ignore"
+  }).exitCode === 0
+
+const referenceProbe = (sources: ReadonlyArray<string>): boolean[] => {
+  const script = `
+import json, sys
+from markdown_it import MarkdownIt
+with open(sys.argv[1], encoding="utf-8") as handle:
+    sources = json.load(handle)
+md = MarkdownIt("commonmark")
+print(json.dumps(['<img src="attachment:probe.png"' in md.render(s) for s in sources]))
+`
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-cm-oracle-"))
+  const input = path.join(dir, "sources.json")
+  try {
+    fs.writeFileSync(input, JSON.stringify(sources), "utf8")
+    const result = Bun.spawnSync([python!, "-c", script, input], {
+      stdout: "pipe",
+      stderr: "pipe"
+    })
+    if (result.exitCode !== 0) {
+      throw new Error(result.stderr.toString())
     }
-    for (const child of node.children ?? []) visit(child as never)
+    return JSON.parse(result.stdout.toString()) as boolean[]
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
-  visit(fromMarkdown(source) as never)
-  return found
 }
 
 describe("CommonMark 0.31.2 spec corpus", () => {
-  it("expands a trailing attachment exactly when the parser sees it", () => {
+  it.skipIf(!referenceAvailable)(
+    "expands a trailing attachment exactly when markdown-it sees it",
+    () => {
     expect(examples).toHaveLength(652)
-    for (const example of examples) {
-      const source = `${example.markdown}\n\n${probe}\n`
-      const expected = containsProbe(source)
+    const sources = examples.map((example) => `${example.markdown}\n\n${probe}\n`)
+    const expectedAll = referenceProbe(sources)
+    for (let index = 0; index < examples.length; index += 1) {
+      const example = examples[index]!
+      const source = sources[index]!
+      const expected = expectedAll[index]!
       let calls = 0
       const rendered = expandMarkdownAttachments(source, (name) => {
         if (name === "probe.png") calls += 1
@@ -51,11 +77,17 @@ describe("CommonMark 0.31.2 spec corpus", () => {
       )
       expect(rendered.includes("resolved:probe.png")).toBe(expected)
     }
-  })
+    }
+  )
 
-  it("keeps an attachment in an inline code span inert", () => {
-    for (const example of examples) {
-      const source = `${example.markdown}\n\n\`${probe}\`\n`
+  it.skipIf(!referenceAvailable)("keeps an attachment in an inline code span inert", () => {
+    const sources = examples.map(
+      (example) => `${example.markdown}\n\n\`${probe}\`\n`
+    )
+    const expectedAll = referenceProbe(sources)
+    for (let index = 0; index < examples.length; index += 1) {
+      const example = examples[index]!
+      const source = sources[index]!
       let calls = 0
       const rendered = expandMarkdownAttachments(source, (name) => {
         if (name === "probe.png") calls += 1
@@ -63,6 +95,7 @@ describe("CommonMark 0.31.2 spec corpus", () => {
       })
       expect(calls, `example ${example.example}: ${example.section}`).toBe(0)
       expect(rendered.includes("resolved:probe.png")).toBe(false)
+      expect(expectedAll[index]).toBe(false)
     }
   })
 })

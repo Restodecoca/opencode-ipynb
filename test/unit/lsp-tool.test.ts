@@ -124,7 +124,7 @@ describe("ipynb_lsp tool", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
-  it("reapplies the read gate to the canonical target of an alias", async () => {
+  it("binds the read gate to the canonical target of an alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-alias-read-"))
     const file = path.join(dir, process.platform === "win32" ? "Real.ipynb" : "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -152,10 +152,10 @@ describe("ipynb_lsp tool", () => {
     try {
       const result = await runTool(input, context)
       expect(result.metadata?.skipped).toBe("pyright-not-found")
-      expect(asks.map((ask) => ask.permission)).toEqual(["read", "read", "lsp"])
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
       expect(asks[0]?.patterns).toContain(input)
+      expect(asks[0]?.patterns).toContain(fs.realpathSync(file))
       expect(asks[1]?.patterns).toContain(fs.realpathSync(file))
-      expect(asks[2]?.patterns).toContain(fs.realpathSync(file))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

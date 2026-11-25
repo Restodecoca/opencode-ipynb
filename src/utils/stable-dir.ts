@@ -21,6 +21,10 @@ export const openStableDir = async (
 ): Promise<StableDirResult> => {
   if (process.platform !== "linux") return { kind: "unavailable" }
   const expected = path.resolve(directory)
+  const expectedReal = await fsp.realpath(expected).catch((error: unknown) => {
+    sink?.add(warningFrom("cleanup", error, `resolving ${expected}`))
+    return expected
+  })
   const base = "/proc/self/fd"
   const flag =
     fs.constants.O_RDONLY |
@@ -35,7 +39,7 @@ export const openStableDir = async (
   try {
     const actual = await fsp.readlink(stablePath)
     await fsp.stat(`${stablePath}/.`)
-    if (path.resolve(actual) !== expected) {
+    if (path.resolve(actual) !== expectedReal) {
       await handle.close().catch((error: unknown) => {
         sink?.add(warningFrom("cleanup", error, `closing ${expected}`))
       })

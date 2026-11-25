@@ -119,11 +119,41 @@ const plugin: Plugin.Plugin = {
       if (event.status !== "completed") return
       if (event.result?.metadata?.error === true) return
       if (!changedNotebook(event.tool, event.input, event.result?.metadata)) return
-      const filePath = (event.input as { filePath?: unknown } | undefined)?.filePath
-      if (typeof filePath !== "string") return
+      const requestedPath = (event.input as { filePath?: unknown } | undefined)?.filePath
+      if (typeof requestedPath !== "string") return
+      const resultPath = (event.result?.metadata as { filePath?: unknown } | undefined)
+        ?.filePath
+      const filePath =
+        typeof resultPath === "string" && resultPath.length > 0
+          ? resultPath
+          : requestedPath
       const sink = makeWarningSink()
       const result = event.result as MutableResult | undefined
-      const location = await resolveSessionLocation(context, event.sessionID)
+      let location: Awaited<ReturnType<typeof resolveSessionLocation>>
+      let locationFromFallback = false
+      try {
+        location = await resolveSessionLocation(context, event.sessionID)
+      } catch (error) {
+        locationFromFallback = true
+        sink.add(
+          warningFrom("session-lookup", error, "resolving the session location")
+        )
+        location = {
+          directory: context.location.directory,
+          worktree: context.location.project.directory
+        }
+      }
+      if (locationFromFallback && !path.isAbsolute(filePath)) {
+        sink.add(
+          warningFrom(
+            "session-lookup",
+            new Error("the session location is unavailable"),
+            "skipping sidecar and diagnostic work for a relative path"
+          )
+        )
+        attachNotebookWarnings(result, sink.drain())
+        return
+      }
       rememberSessionLocation(location)
       await rpcRegistration.events.emit("changed", { filePath }).catch((error) => {
         sink.add(warningFrom("cleanup", error, "emitting the changed event"))

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import * as path from "node:path"
 import * as fs from "node:fs"
 import { replaceFile } from "../utils/atomic-replace.js"
+import { openStableDir, type StableDir } from "../utils/stable-dir.js"
 import { beforeRenameHook } from "../utils/rename-hook.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 import {
@@ -241,32 +242,29 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
               })
             }
           }
+          const expectedDirReal =
+            allowOutside === true
+              ? undefined
+              : await fsp.realpath(path.dirname(absPath)).catch((error: unknown) => {
+                  reportWalk("resolving the write directory", error)
+                  return undefined
+                })
           const writeTarget = async (target: string): Promise<void> => {
             const targetDir = path.dirname(target)
             const targetName = path.basename(target)
-            let stableHandle: Awaited<ReturnType<typeof fsp.open>> | undefined
+            let stableHandle: StableDir | undefined
             let stableDir = targetDir
             if (process.platform === "linux" && allowOutside !== true) {
-              const oDirectory =
-                (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0
-              try {
-                const handle = await fsp.open(
-                  targetDir,
-                  fs.constants.O_RDONLY | oDirectory
+              const stable = await openStableDir(targetDir, sink)
+              if (stable.kind === "changed") {
+                throw outsideError(
+                  absPath,
+                  "the write directory changed while it was being opened"
                 )
-                try {
-                  await fsp.stat(`/proc/self/fd/${handle.fd}/.`)
-                  stableHandle = handle
-                  stableDir = `/proc/self/fd/${handle.fd}`
-                } catch {
-                  await handle.close().catch((error: unknown) => {
-                    sink?.add(
-                      warningFrom("atomic-replace", error, `closing ${targetDir}`)
-                    )
-                  })
-                }
-              } catch {
-                stableHandle = undefined
+              }
+              if (stable.kind === "stable") {
+                stableHandle = stable.dir
+                stableDir = stable.dir.path
               }
             }
             const stableTarget = path.join(stableDir, targetName)
@@ -295,19 +293,7 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                 ? existing.mode & 0o777
                 : 0o600)
               try {
-                await handle.writeFile(content, "utf8")
-                await handle.sync()
-              } finally {
-                await handle.close()
-              }
-              if (existing !== undefined && !existing.isSymbolicLink()) {
-                await fsp.chmod(temp, existing.mode & 0o777).catch((error: unknown) => {
-                  sink?.add(
-                    warningFrom("atomic-replace", error, `preserving the mode of ${stableTarget}`)
-                  )
-                })
-              }
-              const tempStat = await fsp.stat(temp)
+              const revalidate = async (): Promise<void> => {
               if (allowOutside !== true) {
                 const freshRoot = await fsp.realpath(worktreeResolved).catch((error: unknown) => {
                   reportWalk("resolving the worktree root", error)
@@ -317,7 +303,11 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   reportWalk(`resolving ${targetDir}`, error)
                   return undefined
                 })
-                if (freshDir === undefined || !inside(freshRoot, freshDir)) {
+                if (
+                  freshDir === undefined ||
+                  !inside(freshRoot, freshDir) ||
+                  (expectedDirReal !== undefined && freshDir !== expectedDirReal)
+                ) {
                   throw outsideError(
                     absPath,
                     "path resolves outside of the worktree (symlink swap before rename)"
@@ -356,23 +346,86 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   )
                 }
               }
+              }
+              await revalidate()
+
+                await handle.writeFile(content, "utf8")
+                await handle.sync()
+                await revalidate()
+              } finally {
+                await handle.close()
+              }
+              if (existing !== undefined && !existing.isSymbolicLink()) {
+                await fsp.chmod(temp, existing.mode & 0o777).catch((error: unknown) => {
+                  sink?.add(
+                    warningFrom("atomic-replace", error, `preserving the mode of ${stableTarget}`)
+                  )
+                })
+              }
+              const tempStat = await fsp.stat(temp)
               await beforeRenameHook(stableTarget)
               await replaceFile(temp, stableTarget, sink)
+              if (stableHandle !== undefined && allowOutside !== true) {
+                const landedDir = await stableHandle.readPath().catch((error: unknown) => {
+                  sink?.add(
+                    warningFrom("atomic-replace", error, `resolving ${stableDir}`)
+                  )
+                  return undefined
+                })
+                const landedRoot = await fsp.realpath(worktreeResolved).catch((error: unknown) => {
+                  sink?.add(
+                    warningFrom("atomic-replace", error, `resolving the worktree root`)
+                  )
+                  return worktreeResolved
+                })
+                if (landedDir === undefined || !inside(landedRoot, landedDir)) {
+                  throw outsideError(
+                    absPath,
+                    "the write directory moved outside the worktree"
+                  )
+                }
+              }
               const landed = await fsp.stat(stableTarget).catch((error: unknown) => {
                 sink?.add(warningFrom("atomic-replace", error, `inspecting ${stableTarget}`))
                 return undefined
               })
+              if (landed === undefined) {
+                throw new NotebookWriteError({
+                  message: "the write could not be verified after the rename",
+                  filePath: absPath
+                })
+              }
+              const identityAvailable =
+                tempStat.ino !== 0 && landed.ino !== 0
               if (
-                landed === undefined ||
-                tempStat.ino === 0 ||
-                landed.ino === 0 ||
-                landed.dev !== tempStat.dev ||
-                landed.ino !== tempStat.ino
+                identityAvailable &&
+                (landed.dev !== tempStat.dev || landed.ino !== tempStat.ino)
               ) {
                 throw new NotebookWriteError({
                   message: "the write landed on a different inode",
                   filePath: absPath
                 })
+              }
+              if (!identityAvailable) {
+                const expectedBytes = Buffer.byteLength(content, "utf8")
+                if (landed.size !== expectedBytes) {
+                  throw new NotebookWriteError({
+                    message: "the write could not be verified after the rename",
+                    filePath: absPath
+                  })
+                }
+                const landedText = await fsp.readFile(stableTarget, "utf8").catch((error: unknown) => {
+                  sink?.add(
+                    warningFrom("atomic-replace", error, `reading ${stableTarget} after the write`)
+                  )
+                  return undefined
+                })
+                if (landedText === undefined || landedText !== content) {
+                  throw new NotebookWriteError({
+                    message: "the write could not be verified after the rename",
+                    filePath: absPath
+                  })
+                }
               }
               if (process.platform !== "win32") {
                 if (stableHandle !== undefined) {

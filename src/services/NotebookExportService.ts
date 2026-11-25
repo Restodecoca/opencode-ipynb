@@ -202,14 +202,21 @@ const makeExportImpl = (
       const attachmentUri = (
         mime: string,
         value: string
-      ): { uri: string; omitted: boolean } => {
+      ): { uri: string; omitted: boolean; reason?: string } => {
+        const payload = value.replace(/[\t\n\r ]+/g, "")
+        if (
+          payload.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]*={0,2}$/.test(payload)
+        ) {
+          return { uri: "", omitted: true, reason: "invalid base64 payload" }
+        }
         const prefix = `data:${mime};base64,`
-        const projected = prefix.length + value.length
+        const projected = prefix.length + payload.length
         if (attachmentChars + projected > MAX_EXPORT_ATTACHMENT_CHARS) {
-          return { uri: "", omitted: true }
+          return { uri: "", omitted: true, reason: "export size limit reached" }
         }
         attachmentChars += projected
-        return { uri: prefix + value, omitted: false }
+        return { uri: prefix + payload, omitted: false }
       }
 
       const rewriteAttachments = (
@@ -229,7 +236,7 @@ const makeExportImpl = (
             if (isAttachableImageMime(mime) && typeof value === "string") {
               const attachment = attachmentUri(mime, value)
               return attachment.omitted
-                ? `${ATTACHMENT_OMIT_PREFIX}export size limit reached`
+                ? `${ATTACHMENT_OMIT_PREFIX}${attachment.reason ?? "attachment omitted"}`
                 : attachment.uri
             }
           }
@@ -257,7 +264,7 @@ const makeExportImpl = (
                   const attachment = attachmentUri(mime, value)
                   imageRefs.push(
                     attachment.omitted
-                      ? `(attachment ${sanitizeMarkdownInline(name)} omitted: export size limit reached)`
+                      ? `(attachment ${sanitizeMarkdownInline(name)} omitted: ${sanitizeMarkdownInline(attachment.reason ?? "attachment omitted")})`
                       : `![${sanitizeMarkdownInline(name)}](${attachment.uri})`
                   )
                 }

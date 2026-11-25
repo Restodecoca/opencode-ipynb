@@ -6,6 +6,12 @@
 
 - Session-relative paths now use the session directory while worktree confinement
   still uses the project root.
+- Tool reads are bound to the approved canonical path; downstream edit, shell,
+  and LSP permission checks retain the absolute, relative, and `./` alias
+  spellings. The `execute.after` hook refreshes sidecars and diagnostics from the
+  canonical result path instead of a re-resolved alias.
+- Warm-kernel aliases survive an implicit restart and a repointed alias shuts
+  down the kernel recorded for that spelling rather than the new target.
 - Notebook reads validate the opened file's canonical path and `dev`/`ino`
   identity after opening, closing the ancestor-swap race.
 - Kernel cleanup rechecks idle state under the kernel lock, cancellation settles
@@ -13,7 +19,7 @@
   and one-shot helpers start the parent watchdog.
 - Python output merging enforces incremental caps; skip-execution and empty
   cells are reported as skipped; fractional timeouts use `ceil`; one-shot
-  deadlines match the documented `3T + 5s`; detached descendants are included
+  deadlines follow the documented `3T + 5s` up to the engine timer cap; detached descendants are included
   in process-tree cleanup.
 - Diagnostic temp files use exclusive creation and identity checks; sidecar
   fast paths enforce mode, link count, and size limits.
@@ -24,15 +30,20 @@
   (1 MB/10k-line skip plus same-length delimiter/container/indent
   normalization), honors escaped images, unclosed comments, raw HTML blocks,
   code spans in alt text, inert inline-code spans, container-scoped
-  definitions, and the full HTML entity table.
+  definitions, and the full HTML entity table. A leading BOM no longer shifts
+  replacement offsets; alt text and titles round-trip through a reparse; inline
+  raw-text elements and blockquote-split HTML tags are classified correctly;
+  pathological delimiter/backtick inputs fall back without parsing a heavily
+  rewritten copy.
 - Output sanitization and Markdown truncation normalize lone surrogates with
   `toWellFormed`, and attachment filenames strip bidi/zero-width characters,
   cap length, and avoid Windows device names.
 - Write confinement revalidates parent and temp realpaths in the fallback path.
-  Linux creates and renames the temp through a directory fd and verifies the fd
-  target in the notebook/sidecar path, so a pre-open parent swap fails closed;
-  the export fd path adds post-open realpath checks. Windows/macOS use
-  revalidation plus a post-rename inode check.
+  Linux creates and renames the temp through a verified directory fd for the
+  notebook, sidecar, and export writers, so a pre-open parent swap fails closed;
+  after the rename the fd target is resolved again and a directory that left the
+  worktree is reported instead of success. Windows/macOS use revalidation plus a
+  post-rename inode check.
 - Notebook/revision reads open with `O_NONBLOCK`, enforce a regular-file check,
   and reject any growth after `stat` (even below the 50 MiB limit) instead of
   silently truncating the body.
@@ -41,8 +52,9 @@
 - Reference-style attachment images and list-continuation images are expanded;
   block and inline classification uses bundled `mdast`/`micromark`
   (CommonMark), with HTML image rewriting inside raw HTML blocks. Linux uses
-  `/proc/self/fd` with an fd target check; macOS/Windows use revalidation plus a
-  post-rename inode check because a verified directory-fd path is unavailable.
+  `/proc/self/fd` with an fd target check for export, notebook, and sidecar
+  writes; macOS/Windows use revalidation plus a post-rename inode check because
+  a verified directory-fd path is unavailable.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
   cells no longer report stale outputs or execution counts.
@@ -50,23 +62,28 @@
   indentation lookup is linear in the changed depth.
 - Export attachment expansion checks the projected data-URI size before building
   it, joins segments linearly, and recognizes fences nested in list and
-  blockquote prefixes; kernel init failures retain the helper's stderr tail.
+  blockquote prefixes; kernel init failures retain the helper's structured
+  `ename`/`evalue`/traceback and fall back to its stderr tail.
 - Byte-stable writes preserve lone-surrogate `\uXXXX` escapes in untouched
   metadata instead of normalizing them through a re-encode.
+- Markdown export preserves leading indentation and code blocks in cell source
+  instead of trimming the first and last lines.
 - JSON Schema defaults and mode-specific requirements now match the tool
   contracts.
 
 ### Tooling and assurance
 
 - Coverage now enforces a per-source-file line floor in addition to the
-  aggregate threshold, so an almost-untested module cannot hide behind a large
+  aggregate threshold and fails when a `src/` file is never loaded by a test, so
+  an almost-untested or unreferenced module cannot hide behind a large
   well-tested one.
 - Attachment expansion is checked against all 652 CommonMark 0.31.2 spec
   examples with trailing attachment and inline-code probes.
 - Node 20+ with `--harmony-temporal` and Bun are differentially checked for
   Temporal `PlainDate`, `ZonedDateTime`, `Duration`, `Instant`, and `PlainTime`
-  operations, alongside `Object.keys` and UTF-16 well-formedness; the Temporal
-  check skips if either engine lacks Temporal.
+  operations, alongside `Object.keys` and UTF-16 well-formedness; CI fails if
+  either engine lacks Temporal, and only per-operation comparisons skip when an
+  operation is unavailable.
 - POSIX-only and root-only tests are marked with `skipIf` instead of returning
   early; Windows and root runs report the platform boundary as a skip rather
   than a pass.
@@ -74,8 +91,9 @@
 - Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
   covers npm, GitHub Actions, and pip.
 - Release publishing verifies the exact commit against all required CI gates.
-- Branch protection requires the full test, formal, audit, Linux, Windows, and
-  macOS matrix.
+- Branch protection requires the test, formal, audit, Linux (Python 3.10 and
+  3.13), Windows, and macOS jobs; the workflow uses static job names so the
+  check names match the policy exactly.
 - TLC exit codes are enforced, vacuity probes must be reached after the initial
   state, every `.tla` must have a `.cfg`, and the Lean gate rejects `sorry`,
   `admit`, `native_decide`, `unsafe`, and new axioms.

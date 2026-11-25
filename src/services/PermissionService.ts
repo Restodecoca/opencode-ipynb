@@ -23,6 +23,36 @@ export interface AliasResolutionOptions {
   readonly warningSink?: WarningSink | undefined
 }
 
+const approvedAliasRegistry = new Map<string, Set<string>>()
+const MAX_ALIAS_REGISTRY = 2_048
+
+export const recordPermissionAlias = (
+  canonical: string,
+  requested: string,
+  base: string
+): void => {
+  const key = path.resolve(canonical)
+  const absoluteRequested = path.isAbsolute(requested)
+    ? path.resolve(requested)
+    : path.resolve(base, requested)
+  const values = new Set<string>([absoluteRequested])
+  const relative = path.relative(base, absoluteRequested)
+  if (relative.length > 0 && relative !== ".") values.add(relative)
+  if (!path.isAbsolute(requested)) values.add(requested)
+  let aliases = approvedAliasRegistry.get(key)
+  if (aliases === undefined) {
+    if (approvedAliasRegistry.size >= MAX_ALIAS_REGISTRY) {
+      const oldest = approvedAliasRegistry.keys().next().value
+      if (oldest !== undefined) approvedAliasRegistry.delete(oldest)
+    }
+    aliases = new Set()
+    approvedAliasRegistry.set(key, aliases)
+  }
+  for (const value of values) {
+    if (value !== key) aliases.add(value)
+  }
+}
+
 export const resolveDeepReal = async (
   target: string,
   options: AliasResolutionOptions = {}
@@ -68,6 +98,11 @@ export const permissionAliases = async (
   }
   addWithSlashes(absolute)
   if (resolved !== absolute) addWithSlashes(resolved)
+  for (const candidate of [absolute, resolved]) {
+    const recorded = approvedAliasRegistry.get(path.resolve(candidate))
+    if (recorded === undefined) continue
+    for (const alias of recorded) addWithSlashes(alias)
+  }
   for (const root of bases) {
     const roots = new Set<string>([path.resolve(root)])
     const realRoot = await fsp.realpath(root).catch((error: unknown) => {

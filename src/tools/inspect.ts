@@ -105,7 +105,7 @@ export const ipynbInspectTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       if (
         input.checkMissingPackages === true &&
         services.pythonPathError !== undefined
@@ -144,7 +144,7 @@ export const ipynbInspectTool = tool({
           })
         }
       }
-      const result = await runToolEffect(run(services, input, context.abort))
+      const result = await runToolEffect(run(services, { ...input, filePath: readPath }, context.abort))
       return {
         title: `Inspect ${input.filePath}`,
         output: result.output,

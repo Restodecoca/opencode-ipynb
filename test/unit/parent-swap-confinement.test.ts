@@ -6,6 +6,7 @@ import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
+import { makePathService } from "../../src/services/PathService.js"
 import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
 
 const fsp = fs.promises
@@ -392,6 +393,92 @@ describe.skipIf(process.platform === "win32")("a failed parent-swap write leaves
       }
     } finally {
       setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(process.platform !== "linux")("a pinned directory moved outside the worktree after the open", () => {
+  it("fails the notebook write instead of reporting success", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-moveout-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-moveout-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# A"))
+    setBeforeRenameHook(() => {
+      fs.renameSync(sub, path.join(outside, "sub"))
+    })
+    try {
+      const svc = makeNotebookFileService({ worktree: dir })
+      const read = await Effect.runPromise(svc.readWithText(file))
+      const edited = {
+        ...read.notebook,
+        cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
+      }
+      const exit = await Effect.runPromiseExit(
+        svc.writeAtomic(file, edited as never, {
+          format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("fails an export write instead of reporting success", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-moveout-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-moveout-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "notes.md")
+    fs.writeFileSync(file, "OLD")
+    setBeforeRenameHook(() => {
+      fs.renameSync(sub, path.join(outside, "sub"))
+    })
+    try {
+      const svc = makePathService({
+        directory: dir,
+        worktree: dir,
+        platform: process.platform
+      })
+      const exit = await Effect.runPromiseExit(
+        svc.writeFileSafe(file, "SECRET", { noFollowFinal: true })
+      )
+      expect(exit._tag).toBe("Failure")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("fails sidecar materialization instead of returning an outside path", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-sidecar-moveout-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-sidecar-moveout-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# A"))
+    setBeforeRenameHook(() => {
+      fs.renameSync(sub, path.join(outside, "sub"))
+    })
+    try {
+      const document = buildNotebookVirtualDocument(
+        JSON.parse(notebook("# A")) as never,
+        { filePath: file }
+      )
+      let failure: unknown
+      try {
+        await materializeVirtualDocument(document, dir)
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).toBeDefined()
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }

@@ -68,7 +68,23 @@ const parse = (sources: ReadonlyArray<string>): string[][] => {
 
 const attachmentSources = (source: string): string[] => {
   const rendered = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
-  return [...rendered.matchAll(/resolved:([^)>"'\s]+)/g)].map((match) => match[1]!)
+  return [...rendered.matchAll(/resolved:([^)>"'\s]+)/g)].map((match) =>
+    match[1]!
+      .replace(/&amp;/g, "&")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+  )
+}
+
+const firstImage = (root: any): any => {
+  if (root?.type === "image") return root
+  for (const child of root?.children ?? []) {
+    const found = firstImage(child)
+    if (found !== undefined) return found
+  }
+  return undefined
 }
 
 describe("CommonMark image conformance", () => {
@@ -211,6 +227,217 @@ describe("CommonMark image conformance", () => {
         .sort()
       const actual = attachmentSources(cases[index]!.source).sort()
       expect(actual, cases[index]!.name).toEqual(expected)
+    }
+  })
+
+  it("keeps offsets aligned when the source starts with a BOM", () => {
+    const inline = expandMarkdownAttachments(
+      "\uFEFF![x](attachment:x.png)",
+      (name) => `resolved:${name}`
+    )
+    expect(inline).toBe("\uFEFF![x](resolved:x.png)")
+    const html = expandMarkdownAttachments(
+      '\uFEFF<img src="attachment:x.png">',
+      (name) => `resolved:${name}`
+    )
+    expect(html).toBe('\uFEFF<img src="resolved:x.png">')
+    const reference = expandMarkdownAttachments(
+      "\uFEFF[r]: attachment:r.png\n\n![x][r]",
+      (name) => `resolved:${name}`
+    )
+    expect(reference).toContain("![x](resolved:r.png)")
+    expect(reference).not.toContain(")]")
+  })
+
+  it("round-trips alt text and titles through Markdown", () => {
+    const cases = [
+      "![a\\`b](attachment:x.png) and `later`",
+      "![a \\&copy; b](attachment:x.png)",
+      '![a](attachment:x.png "\\&copy;")',
+      "![a\nb](attachment:x.png)"
+    ]
+    for (const source of cases) {
+      const rendered = expandMarkdownAttachments(
+        source,
+        (name) => `resolved:${name}`
+      )
+      const original = firstImage(fromMarkdown(source) as any)
+      const exported = firstImage(fromMarkdown(rendered) as any)
+      expect(exported, source).toBeDefined()
+      expect(exported.alt, source).toBe(original.alt)
+      expect(exported.title ?? null, source).toBe(original.title ?? null)
+    }
+  })
+
+  it("does not rewrite Markdown images inside inline raw-text elements", () => {
+    for (const tag of ["script", "style", "textarea", "title"]) {
+      for (const source of [
+        `a <${tag}>![x](attachment:x.png)</${tag}> b`,
+        `a <${tag}>![x][r]</${tag}> b\n\n[r]: attachment:x.png`
+      ]) {
+        let calls = 0
+        const rendered = expandMarkdownAttachments(source, (name) => {
+          calls += 1
+          return `resolved:${name}`
+        })
+        expect(calls, `${tag}: ${source}`).toBe(0)
+        expect(rendered).toBe(source)
+      }
+    }
+  })
+
+  it("does not rewrite images inside inline raw-text elements", () => {
+    for (const tag of ["script", "style", "textarea", "title"]) {
+      const calls: string[] = []
+      const source = `a <${tag}><img src="attachment:x.png"></${tag}> b`
+      const rendered = expandMarkdownAttachments(source, (name) => {
+        calls.push(name)
+        return `resolved:${name}`
+      })
+      expect(calls, tag).toEqual([])
+      expect(rendered).toBe(source)
+    }
+  })
+
+  it("rewrites a multi-line HTML image split by blockquote markers", () => {
+    const calls: string[] = []
+    const rendered = expandMarkdownAttachments(
+      '> <img\n> src="attachment:x.png">',
+      (name) => {
+        calls.push(name)
+        return `resolved:${name}`
+      }
+    )
+    expect(calls).toEqual(["x.png"])
+    expect(rendered).toContain('src="resolved:x.png"')
+  })
+
+  it("does not expand an image that normalization turned into code", () => {
+    const depth = expandMarkdownAttachments(
+      `${"> ".repeat(65)}    ![x](attachment:x.png)`,
+      (name) => `resolved:${name}`
+    )
+    expect(depth).not.toContain("resolved:x.png")
+
+    const fence =
+      "`a` ".repeat(128).trimEnd() +
+      "\n\n```\n![x](attachment:x.png)\n"
+    const escaped = expandMarkdownAttachments(
+      fence,
+      (name) => `resolved:${name}`
+    )
+    expect(escaped).not.toContain("resolved:x.png")
+  })
+
+  it("does not expand list-nested indented code at the marker budget", () => {
+    for (const depth of [65, 66]) {
+      const source = `${"- ".repeat(depth)}    ![x](attachment:x.png)`
+      const rendered = expandMarkdownAttachments(
+        source,
+        (name) => `resolved:${name}`
+      )
+      expect(rendered, `depth ${depth}`).not.toContain("resolved:x.png")
+    }
+  })
+
+  it("keeps an image after a container-nested HTML block with a fence line", () => {
+    const blocks = [
+      { open: "<div>", close: "</div>" },
+      { open: "<x-foo>", close: "</x-foo>" },
+      { open: '<img src="a">', close: "" },
+      { open: '<x-foo data-code="a > b">', close: "</x-foo>" },
+      { open: "<x-foo a='b < c'>", close: "</x-foo>" },
+      { open: "<![CDATA[", close: "]]>" },
+      { open: "<?x", close: "?>" },
+      { open: "<!DOCTYPE foo", close: ">" }
+    ]
+    for (const container of ["", "- ", "> ", "> - "]) {
+      for (const block of blocks) {
+        const source =
+          `${" ".repeat(65)}trigger\n\n` +
+          `${container}${block.open}\n` +
+          `${container}  \`\`\`\n` +
+          (block.close === "" ? "" : `${container}  ${block.close}\n`) +
+          `\n` +
+          `${container}  ![y](attachment:y.png)\n`
+        const calls: string[] = []
+        const rendered = expandMarkdownAttachments(source, (name) => {
+          calls.push(name)
+          return `resolved:${name}`
+        })
+        expect(calls, `${JSON.stringify(container)} ${block.open}`).toEqual([
+          "y.png"
+        ])
+        expect(rendered).toContain("resolved:y.png")
+      }
+    }
+  })
+
+  it("keeps a blockquote list continuation after an unrelated trigger", () => {
+    for (const marker of ["-", "1."]) {
+      const source =
+        `${" ".repeat(65)}trigger\n\n` +
+        `> ${marker} item\n>     ![x](attachment:x.png)`
+      const calls: string[] = []
+      const rendered = expandMarkdownAttachments(source, (name) => {
+        calls.push(name)
+        return `resolved:${name}`
+      })
+      expect(calls, marker).toEqual(["x.png"])
+      expect(rendered).toContain("resolved:x.png")
+    }
+  })
+
+  it("still expands a normal image in a large cell", () => {
+    const source =
+      "`a` ".repeat(129).trimEnd() +
+      "\n\n" +
+      `${"a".repeat(280_000)} ![z](attachment:z.png)`
+    const calls: string[] = []
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls.push(name)
+      return `resolved:${name}`
+    })
+    expect(calls).toEqual(["z.png"])
+    expect(rendered).toContain("resolved:z.png")
+  })
+
+  it("keeps a visible nested-list image after an unrelated normalization trigger", () => {
+    const source =
+      `${" ".repeat(65)}trigger\n\n` +
+      "- - ```md\n    code\n    ```\n    ![y](attachment:y.png)\ntop\n"
+    const calls: string[] = []
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls.push(name)
+      return `resolved:${name}`
+    })
+    expect(calls).toEqual(["y.png"])
+    expect(rendered).toContain("resolved:y.png")
+  })
+
+  it("skips expansion when a large input exhausts the delimiter budget", () => {
+    const source = "![".repeat(200_000)
+    let calls = 0
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(calls).toBe(0)
+    expect(rendered).toBe(source)
+  })
+
+  it("bounds pathological one-megabyte inputs", () => {
+    const cases = [
+      "[".repeat(300_000) + "](x)".repeat(100_000) + ")".repeat(300_000),
+      "`![a](a)` ".repeat(100_000),
+      "![a][r] ".repeat(100_000) + "\n\n[r]: attachment:r.png",
+      "![".repeat(500_000),
+      "<a".repeat(500_000)
+    ]
+    for (const source of cases) {
+      const started = performance.now()
+      expandMarkdownAttachments(source, (name) => `resolved:${name}`)
+      expect(performance.now() - started).toBeLessThan(5_000)
     }
   })
 

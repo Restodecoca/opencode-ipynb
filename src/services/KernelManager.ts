@@ -11,7 +11,11 @@ import {
   type RunResponse
 } from "../domain/execution.js"
 import { helperSpawnEnv } from "./PythonService.js"
-import { MAX_HELPER_STDOUT_BYTES, requestBudgetMs } from "../utils/limits.js"
+import {
+  MAX_HELPER_STDOUT_BYTES,
+  requestBudgetMs,
+  timerDelayMs
+} from "../utils/limits.js"
 import {
   type Warning,
   type WarningSink,
@@ -193,7 +197,7 @@ const withTimeout = <T>(
             })
           )
         }),
-      timeoutMs
+      timerDelayMs(timeoutMs)
     )
     if (signal?.aborted) {
       abort()
@@ -386,17 +390,41 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       }
       if (!state.readyResolved && m.ready === undefined && m.error) {
         state.readyResolved = true
+        const errorObject =
+          typeof m.error === "object" && m.error !== null
+            ? (m.error as {
+                message?: unknown
+                detail?: unknown
+                ename?: unknown
+                evalue?: unknown
+                traceback?: unknown
+              })
+            : undefined
+        const ename =
+          typeof errorObject?.ename === "string" ? errorObject.ename : undefined
+        const evalue =
+          typeof errorObject?.evalue === "string" ? errorObject.evalue : ""
         const message =
-          typeof m.error === "object" && m.error !== null && "message" in m.error
-            ? String((m.error as { message: unknown }).message ?? "kernel init failed")
-            : "kernel init failed"
+          errorObject !== undefined && errorObject.message !== undefined
+            ? String(errorObject.message ?? "kernel init failed")
+            : ename !== undefined
+              ? `${ename}: ${evalue}`
+              : "kernel init failed"
+        const structuredDetail =
+          typeof errorObject?.traceback === "string"
+            ? errorObject.traceback
+            : Array.isArray(errorObject?.traceback)
+              ? errorObject.traceback
+                  .filter((line): line is string => typeof line === "string")
+                  .join("\n")
+              : ""
         const reportedDetail =
-          typeof m.error === "object" && m.error !== null && "detail" in m.error
-            ? String((m.error as { detail: unknown }).detail ?? "")
-            : ""
+          errorObject !== undefined && errorObject.detail !== undefined
+            ? String(errorObject.detail ?? "")
+            : structuredDetail
         const detail =
           reportedDetail.length > 0
-            ? reportedDetail
+            ? reportedDetail.slice(-4_000)
             : state.stderrTail.slice(-8).join("\n").slice(-4_000)
         state.rejectReady(
           new PythonRunnerError({
@@ -704,7 +732,8 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     })
 
   const canonicalPathForKernel = async (
-    filePath: string
+    filePath: string,
+    record = true
   ): Promise<string> => {
     let canonical: string
     let resolved = false
@@ -720,7 +749,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       }
       canonical = filePath
     }
-    if (resolved) {
+    if (resolved && record) {
       canonicalAliases.set(filePath, canonical)
       canonicalAliases.set(canonical, canonical)
     }
@@ -729,11 +758,9 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
 
   const killKernel = async (inputPath: string, expectedState?: KernelState): Promise<void> => {
     const recorded = canonicalAliases.get(inputPath)
-    const canonical = await canonicalPathForKernel(inputPath)
+    const canonical = await canonicalPathForKernel(inputPath, false)
     const filePath =
-      !states.has(canonical) && recorded !== undefined && states.has(recorded)
-        ? recorded
-        : canonical
+      recorded !== undefined && states.has(recorded) ? recorded : canonical
     return withKernelLock(filePath, () => killKernelUnlocked(filePath, expectedState))
   }
 
@@ -774,6 +801,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     options?: {
       readonly signal?: AbortSignal
       readonly warningSink?: WarningSink
+      readonly aliasPath?: string
     }
   ) {
       if (options?.signal?.aborted) {
@@ -791,7 +819,11 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
             detail: err instanceof Error ? err.message : String(err)
           })
       })
-      state.reportedPath = filePath
+      state.reportedPath = options?.aliasPath ?? filePath
+      if (options?.aliasPath !== undefined) {
+        canonicalAliases.set(options.aliasPath, state.filePath)
+      }
+      canonicalAliases.set(state.filePath, state.filePath)
       const requestSink = options?.warningSink
       const timeoutMs = request.timeoutMs ?? opts.defaultTimeoutMs
       state.inflight += 1
@@ -1055,6 +1087,7 @@ export interface KernelManagerShape {
     options?: {
       readonly signal?: AbortSignal
       readonly warningSink?: WarningSink
+      readonly aliasPath?: string
     }
   ) => Effect.Effect<RunResponse, NotebookError>
   readonly isRunning: (filePath: string) => boolean

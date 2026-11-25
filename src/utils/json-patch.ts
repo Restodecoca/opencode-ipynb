@@ -229,6 +229,11 @@ export const jsonEqual = (left: unknown, right: unknown): boolean => {
     return a.every((item, index) => jsonEqual(item, b[index]))
   }
   if (typeof left === "object") {
+    const plain = (value: object): boolean => {
+      const prototype = Object.getPrototypeOf(value)
+      return prototype === Object.prototype || prototype === null
+    }
+    if (!plain(left) || !plain(right as object)) return false
     const leftKeys = Object.keys(left as object)
     const rightKeys = Object.keys(right as object)
     if (leftKeys.length !== rightKeys.length) return false
@@ -307,39 +312,19 @@ const indentAt = (text: string, pos: number): string => {
   return /^[ \t]*$/.test(prefix) ? prefix : ""
 }
 
-const newlineOffsetsOf = (text: string): ReadonlyArray<number> => {
-  const offsets: number[] = []
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-    offsets.push(index)
+const isMultiline = (layout: Layout, node: JsonNode): boolean => {
+  if (layout.firstNewline === -1) return false
+  if (node.end <= layout.firstNewline || node.start > layout.lastNewline) {
+    return false
   }
-  return offsets
+  return layout.text.indexOf("\n", node.start) < node.end
 }
-
-const newlineWithin = (
-  offsets: ReadonlyArray<number>,
-  from: number,
-  to: number
-): boolean => {
-  let low = 0
-  let high = offsets.length
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (offsets[middle]! < from) {
-      low = middle + 1
-    } else {
-      high = middle
-    }
-  }
-  return low < offsets.length && offsets[low]! < to
-}
-
-const isMultiline = (layout: Layout, node: JsonNode): boolean =>
-  newlineWithin(layout.newlineOffsets, node.start, node.end)
 
 interface Layout {
   readonly text: string
   readonly style: JsonTextStyle
-  readonly newlineOffsets: ReadonlyArray<number>
+  readonly firstNewline: number
+  readonly lastNewline: number
 }
 
 const childIndentForArray = (layout: Layout, node: ArrayNode): string => {
@@ -369,6 +354,11 @@ const formatValue = (
   }
   if (typeof value === "boolean") return String(value)
   if (typeof value === "string") return encodeString(value, style.ensureAscii)
+  if (typeof value !== "object") {
+    throw new TypeError(
+      `value of type ${typeof value} cannot be represented in JSON`
+    )
+  }
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]"
     if (!multiline) {
@@ -379,6 +369,10 @@ const formatValue = (
     return `[${style.newline}${value
       .map((item) => `${childIndent}${formatValue(item, childIndent, true, layout)}`)
       .join(separator)}${style.newline}${indent}]`
+  }
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError("only plain objects can be represented in JSON")
   }
   const record = value as Record<string, unknown>
   const keys = Object.keys(record)
@@ -467,39 +461,70 @@ const patchArray = (
     ? `,${layout.style.newline}${childIndent}`
     : layout.style.itemSeparator
 
-  let rawByKey: Map<string, string> | undefined
-  const rawIndex = (): Map<string, string> => {
+  let rawByKey: Map<string, Array<{ readonly item: unknown; readonly raw: string }>> | undefined
+  const rawIndex = (): Map<string, Array<{ readonly item: unknown; readonly raw: string }>> => {
     if (rawByKey === undefined) {
       rawByKey = new Map()
       for (let index = 0; index < node.items.length; index += 1) {
         const source = node.items[index]!
-        rawByKey.set(
-          canonicalJson(oldItems[index]),
-          layout.text.slice(source.start, source.end)
-        )
+        const key = canonicalJson(oldItems[index])
+        const bucket = rawByKey.get(key)
+        const entry = { item: oldItems[index], raw: layout.text.slice(source.start, source.end) }
+        if (bucket === undefined) {
+          rawByKey.set(key, [entry])
+        } else {
+          bucket.push(entry)
+        }
       }
     }
     return rawByKey
   }
   const rawFor = (item: unknown): string | undefined => {
-    const raw = rawIndex().get(canonicalJson(item))
+    const candidates = rawIndex().get(canonicalJson(item))
+    const raw = candidates?.find((entry) => jsonEqual(entry.item, item))?.raw
     if (raw === undefined) return undefined
     return raw.includes("\n") && !fileMultiline ? undefined : raw
   }
+  const oldMiddleValues = oldItems.slice(prefix, oldItems.length - suffix)
+  const permutationOrder = (): number[] | undefined => {
+    const buckets = new Map<string, number[]>()
+    for (let index = 0; index < oldMiddleValues.length; index += 1) {
+      const key = canonicalJson(oldMiddleValues[index])
+      const bucket = buckets.get(key)
+      if (bucket === undefined) buckets.set(key, [index])
+      else bucket.push(index)
+    }
+    const order: number[] = []
+    for (const item of newMiddle) {
+      const bucket = buckets.get(canonicalJson(item))
+      const position = bucket?.findIndex((candidateIndex) =>
+        jsonEqual(oldMiddleValues[candidateIndex], item)
+      )
+      if (bucket === undefined || position === undefined || position < 0) {
+        return undefined
+      }
+      order.push(bucket[position]!)
+      bucket.splice(position, 1)
+    }
+    return order
+  }
 
   if (oldMiddle.length > 0 && newMiddle.length === oldMiddle.length) {
-    const reordered =
-      oldMiddle.length > 1 &&
-      !oldMiddle.every((item, i) => jsonEqual(item, newMiddle[i]))
-    if (reordered) {
-      edits.push({
-        start: oldMiddle[0]!.start,
-        end: oldMiddle[oldMiddle.length - 1]!.end,
-        text: newMiddle
-          .map((item) => rawFor(item) ?? formatValue(item, childIndent, fileMultiline, layout))
-          .join(separator)
-      })
-      return
+    if (oldMiddle.length > 1) {
+      const order = permutationOrder()
+      if (order !== undefined) {
+        edits.push({
+          start: oldMiddle[0]!.start,
+          end: oldMiddle[oldMiddle.length - 1]!.end,
+          text: order
+            .map((index) => {
+              const source = oldMiddle[index]!
+              return layout.text.slice(source.start, source.end)
+            })
+            .join(separator)
+        })
+        return
+      }
     }
     for (let i = 0; i < oldMiddle.length; i += 1) {
       patchNode(
@@ -612,7 +637,7 @@ const patchObject = (
       edits.push({
         start: node.start,
         end: node.end,
-        text: formatValue(value, indent, multiline || layout.newlineOffsets.length > 0, layout)
+        text: formatValue(value, indent, multiline || layout.firstNewline !== -1, layout)
       })
       return
     }
@@ -636,7 +661,7 @@ const patchObject = (
 
   const added = Object.keys(value).filter((key) => !byKey.has(key))
   if (added.length > 0) {
-    const fileMultiline = multiline || layout.newlineOffsets.length > 0
+    const fileMultiline = multiline || layout.firstNewline !== -1
     const render = (key: string): string =>
       `${encodeString(key, layout.style.ensureAscii)}${
         layout.style.keySeparator
@@ -776,7 +801,13 @@ export const patchJsonTextDetailed = (
     if (error instanceof DepthExceededError) return { reason: "too-deep" }
     return { reason: "parse-failed" }
   }
-  const layout: Layout = { text, style: options.style, newlineOffsets: newlineOffsetsOf(text) }
+  const firstNewline = text.indexOf("\n")
+  const layout: Layout = {
+    text,
+    style: options.style,
+    firstNewline,
+    lastNewline: firstNewline === -1 ? -1 : text.lastIndexOf("\n")
+  }
   const edits: Edit[] = []
   try {
     patchNode(next, previous, root, edits, layout, "")
@@ -830,5 +861,10 @@ export const formatJsonValue = (
       `value nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`
     )
   }
-  return formatValue(value, "", multiline, { text: "", style, newlineOffsets: [] })
+  return formatValue(value, "", multiline, {
+    text: "",
+    style,
+    firstNewline: -1,
+    lastNewline: -1
+  })
 }

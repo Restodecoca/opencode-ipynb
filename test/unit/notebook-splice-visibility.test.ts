@@ -36,6 +36,14 @@ const setup = (dir: string) => {
   return makeEditImpl(pathSvc, fileSvc, makePermissionService(ctx(dir)))
 }
 
+const notebookForMetadata = (): string =>
+  JSON.stringify({
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {},
+    cells: [{ cell_type: "markdown", metadata: {}, source: "# A" }]
+  })
+
 const notebook = `{
  "cells": [
   {
@@ -82,10 +90,11 @@ describe("write mode is observable", () => {
     }
   })
 
-  it("reports fallback with a reason when the splice cannot be trusted", async () => {
+  it("refuses a fallback whose round-trip verification fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "splice-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, notebook)
+    const before = fs.readFileSync(file, "utf8")
     const sink = makeWarningSink()
     try {
       const fileSvc = makeNotebookFileService({ warningSink: sink })
@@ -98,15 +107,87 @@ describe("write mode is observable", () => {
         metadata: { ...document.metadata, ans: NaN }
       }
       const read = await Effect.runPromise(fileSvc.readWithText(file))
-      const outcome = await Effect.runPromise(
+      const exit = await Effect.runPromiseExit(
         fileSvc.writeAtomic(file, next as never, {
           format: read.format,
           previousText: read.text
         })
       )
-      expect(outcome.mode).toBe("fallback")
-      expect(outcome.reason).toBe("verification-failed")
-      expect(sink.drain().some((warning: { source: string }) => warning.source === "json-patch")).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(file, "utf8")).toBe(before)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses Date and Map metadata on a new file", async () => {
+    for (const value of [new Date(0), new Map([["a", 1]])]) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "splice-"))
+      const file = path.join(dir, "new.ipynb")
+      try {
+        const fileSvc = makeNotebookFileService()
+        const notebook = JSON.parse(notebookForMetadata()) as {
+          metadata: Record<string, unknown>
+        }
+        notebook.metadata["value"] = value
+        const exit = await Effect.runPromiseExit(
+          fileSvc.writeAtomic(file, notebook as never)
+        )
+        expect(exit._tag).toBe("Failure")
+        expect(fs.existsSync(file)).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it("refuses replacing an empty object with a Date", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "splice-"))
+    const file = path.join(dir, "n.ipynb")
+    const initial = JSON.parse(notebookForMetadata()) as {
+      metadata: Record<string, unknown>
+    }
+    initial.metadata["slot"] = {}
+    fs.writeFileSync(file, JSON.stringify(initial))
+    const before = fs.readFileSync(file, "utf8")
+    try {
+      const fileSvc = makeNotebookFileService()
+      const document = JSON.parse(before) as {
+        metadata: Record<string, unknown>
+      }
+      const read = await Effect.runPromise(fileSvc.readWithText(file))
+      document.metadata["slot"] = new Date(0)
+      const exit = await Effect.runPromiseExit(
+        fileSvc.writeAtomic(file, document as never, {
+          format: read.format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(file, "utf8")).toBe(before)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses Date metadata on an existing file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "splice-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, notebook)
+    try {
+      const fileSvc = makeNotebookFileService()
+      const document = JSON.parse(notebook) as {
+        metadata: Record<string, unknown>
+      }
+      const read = await Effect.runPromise(fileSvc.readWithText(file))
+      document.metadata["when"] = new Date(0)
+      const exit = await Effect.runPromiseExit(
+        fileSvc.writeAtomic(file, document as never, {
+          format: read.format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

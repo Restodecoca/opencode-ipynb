@@ -127,13 +127,20 @@ export const rewriteNotebookTextDetailed = (
     return { text: patched.text, mode: "patched" }
   }
   const text = stringifyNotebook(notebook, format)
-  const reason = patched.reason ?? "not-representable"
   try {
     if (!jsonEqual(JSON.parse(text), notebook)) {
-      return { text, mode: "fallback", reason }
+      return {
+        text,
+        mode: "fallback",
+        reason: "verification-failed"
+      }
     }
   } catch {
-    return { text, mode: "fallback", reason }
+    return {
+      text,
+      mode: "fallback",
+      reason: "verification-failed" as PatchFailureReason
+    }
   }
   return {
     text,

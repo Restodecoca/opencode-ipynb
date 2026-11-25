@@ -105,10 +105,10 @@ the TypeScript and Python implementations.
 
 ## Accepted verification boundaries
 
-No open implementation gaps remain in the audited scope. The boundaries below
-are verification limits that require an external environment or are explicitly
-outside the product contract; each has an executable check, a CI job, or a
-documented disposition.
+No known open P0/P1/P2 findings from the independent reviews remain in the
+audited scope. The boundaries below are verification limits that require an
+external environment or are explicitly outside the product contract; each has
+an executable check, a CI job, or a documented disposition.
 
 - host permission prompts and OpenCode session lifecycle;
 - Windows junction/symlink races and macOS filesystem spelling;
@@ -122,8 +122,10 @@ documented disposition.
 - npm tarball installation and import resolution; the smoke checks file
   presence and runtime imports, not a TypeScript consumer compile.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
-  check runs at publish time, so a tag push can race in-progress checks and
-  fails closed.
+  check runs at publish time and requires a completed, successful run from the
+  GitHub Actions app for every policy context, plus a commit that is an ancestor
+  of the default branch. CI uses static job names (no matrix) so the check names
+  match the policy exactly.
 - Engine binary behavior is checked differentially against the installed
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys),
   `toWellFormed`/`JSON.stringify`, and Temporal operations. Node 20+ runs with
@@ -142,18 +144,33 @@ documented disposition.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
 - Write confinement revalidates the parent and temp realpaths in the fallback
-  path. The Linux stable path verifies the opened fd target before writing and
-  otherwise pins the original directory; the export fd path adds post-open
-  realpath checks. macOS and Windows have no verified directory-fd path and rely
-  on revalidation plus a post-rename `dev`/`ino` check. The macOS `/dev/fd`
-  route is intentionally unsupported. macOS uses the portable fallback; a
-  darwin-gated test asserts that selection and is part of the macOS CI job.
-  A native `renameat` addon would be required to remove the last-instruction
-  window, which is outside this package's supported surface.
+  path. The Linux stable path is used by the export, notebook, and sidecar
+  writers: it verifies the opened fd target before writing, pins the original
+  directory, and after the rename resolves the fd again so a directory that was
+  moved outside the worktree is reported as a failure. macOS and Windows have no
+  verified directory-fd path and rely on revalidation plus a post-rename
+  `dev`/`ino` check. The macOS `/dev/fd` route is intentionally unsupported.
+  macOS uses the portable fallback; a darwin-gated test asserts that selection
+  and is part of the macOS CI job. The fallback revalidates the parent, temp,
+  and target realpaths before writing temp content and again immediately
+  before the rename, so a swap detected by either check cannot produce a final
+  outside write. An empty temp can still be created outside; if the pinned
+  directory is moved while the temp content is being written, that temp can be
+  outside until cleanup, and a swap after the last check remains the documented
+  last-instruction window. The contract covers the final target write, not
+  temp-content confidentiality during that concurrent move. A native `renameat` addon would be required to remove that window,
+  which is outside this package's supported surface.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat
   model.
+- Filesystems that report `dev`/`ino` as zero cannot be bound by inode identity.
+  On Linux, reads resolve `/proc/self/fd/<fd>` for the opened handle and require
+  it to stay inside the worktree. On macOS such reads are refused. On Windows
+  they re-open the resolved path and compare the bytes with the opened handle;
+  a concurrent directory-junction swap remains inside the documented Windows
+  junction/symlink boundary. Writes use a content read-back of the just-written
+  size in the same situation.
 - Permission pattern glob semantics are host-defined; the plugin sends lexical
   and real aliases without escaping glob metacharacters in file names.
 - Attachment expansion parses CommonMark with `mdast`/`micromark`, so inline
@@ -166,10 +183,15 @@ documented disposition.
   64 container markers per line (512 total), or 64 leading whitespace columns
   (tabs scored as four) are replaced with inert characters
   in a same-length parse copy, preserving source offsets while bounding parser
-  work. Attachment and reference-image syntax (multiline alt delimiters,
+  work. When more than 131,072 characters of the sanitized copy differ from
+  the source, expansion is skipped and the source is returned unchanged rather
+  than parsing a heavily rewritten copy. Attachment and reference-image syntax (multiline alt delimiters,
   shortcut references, definitions inside blockquotes/lists, code spans inside
-  alt text, and HTML `<img>` tags) is protected from that replacement; emphasis
-  characters inside alt text may still be normalized. HTML tags/comments and
+  alt text, and HTML `<img>` tags) is protected from that replacement. Alt text
+  and titles are re-emitted with escapes for backslashes, brackets, code spans,
+  HTML metacharacters, entities, and emphasis markers, so a reparse preserves
+  the decoded alt/title. A leading BOM is excluded from the parse input and its
+  offset is added back to every replacement. HTML tags/comments and
   inline link syntax are also preserved so backticks in their attributes or
   destinations cannot create false code spans. HTML `src` entities use the
   complete named-character-reference table. Candidates longer than 4,096
@@ -190,7 +212,8 @@ documented disposition.
 - Root-only permission-denial tests use `skipIf` as well; they run on the
   non-root Linux CI jobs.
 - Bun's coverage report exposes functions and lines only. The CI gate enforces
-  aggregate functions/lines and a per-source-file line floor; branch coverage is
-  not available from this runner.
+  aggregate functions/lines, a per-source-file line floor, and fails when a
+  `src/` file is absent from the report because no test loaded it; branch
+  coverage is not available from this runner.
 - The macOS job runs the same suite but does not add case-insensitive path
   aliasing scenarios beyond the existing unit tests.

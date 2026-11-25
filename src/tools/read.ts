@@ -96,7 +96,7 @@ export const ipynbReadTool = tool({
     const input = parsed.data
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
-      await assertReadPermission(context, input.filePath)
+      const readPath = await assertReadPermission(context, input.filePath)
       const pluginOpts = resolveToolOptions(context)
       const requestOptions = {
         ...input,
@@ -107,10 +107,10 @@ export const ipynbReadTool = tool({
       const result = await runToolEffect(
         Effect.gen(function* () {
           if (input.cellIndex !== undefined) {
-            return yield* services.read.readCell(input.filePath, input.cellIndex, requestOptions)
+            return yield* services.read.readCell(readPath, input.cellIndex, requestOptions)
           }
           if (input.start !== undefined && input.end !== undefined) {
-            return yield* services.read.readRange(input.filePath, input.start, input.end, requestOptions)
+            return yield* services.read.readRange(readPath, input.start, input.end, requestOptions)
           }
           throw new Error("Provide either cellIndex or both start and end")
         })

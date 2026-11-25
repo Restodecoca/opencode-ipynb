@@ -1,5 +1,6 @@
 import {
   sanitizeErrorText,
+  sanitizeInline,
   sanitizeMarkdownInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
@@ -105,9 +106,9 @@ const formatEnvSection = (
     ]
   }
   return [
-    `- version: \`${sanitizeMarkdownInline(env.pythonVersion)}\``,
-    `- executable: \`${sanitizeMarkdownInline(env.pythonExecutable)}\``,
-    `- platform: \`${sanitizeMarkdownInline(env.platform)}\``
+    `- version: \`${sanitizeInline(env.pythonVersion)}\``,
+    `- executable: \`${sanitizeInline(env.pythonExecutable)}\``,
+    `- platform: \`${sanitizeInline(env.platform)}\``
   ]
 }
 
@@ -362,8 +363,8 @@ export const ipynbReproTool = tool({
           metadata: { error: true, message }
         }
       }
-      await assertReadPermission(context, input.filePath)
-      const result = await runToolEffect(run(services, input, context.abort))
+      const readPath = await assertReadPermission(context, input.filePath)
+      const result = await runToolEffect(run(services, { ...input, filePath: readPath }, context.abort))
       return {
         title: `ipynb_repro ${input.filePath}`,
         output: result.output,

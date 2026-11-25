@@ -22,7 +22,7 @@ const renderCell = (
 ): string[] => {
   const out: string[] = []
   if (cell.cell_type === "markdown") {
-    out.push(cell.source.trim())
+    out.push(cell.source.replace(/\n$/, ""))
   } else if (cell.cell_type === "code") {
     const source = cell.source.replace(/\n$/, "")
     const fence = codeFence(source)
@@ -75,7 +75,7 @@ export const formatNotebookAsMarkdown = (params: {
   params.cells.forEach((cell, idx) => {
     out.push(...renderCell(cell, idx, options))
   })
-  return out.join("\n").trim() + "\n"
+  return out.join("\n").replace(/\n+$/, "") + "\n"
 }
 
 export const formatNotebookAsPython = (params: {
