@@ -1152,6 +1152,28 @@ describe("defaults respect the file's existing key order", () => {
     ])
   })
 
+  it("keeps astral metadata key order through an actual write", async () => {
+    await withTempRepo(async (dir) => {
+      const file = path.join(dir, "astral-write.ipynb")
+      const { applyNotebookDefaults } = await import("../../src/domain/notebook.js")
+      const withDefaults = applyNotebookDefaults({
+        cells: [],
+        "\u{10000}b": 2,
+        "\u{FFFD}a": 1,
+        nbformat: 4,
+        nbformat_minor: 5
+      } as never) as Record<string, unknown>
+      await runOrThrow(
+        makeNotebookFileService().writeAtomic(file, withDefaults as never)
+      )
+      const after = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>
+      const astral = Object.keys(after).filter(
+        (key) => key === "\u{10000}b" || key === "\u{FFFD}a"
+      )
+      expect(astral).toEqual(["\u{10000}b", "\u{FFFD}a"])
+    })
+  })
+
   it("appends instead of reordering an unsorted object", async () => {
     const out = await apply({
       cells: [

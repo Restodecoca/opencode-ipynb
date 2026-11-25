@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import * as path from "node:path"
 import * as fs from "node:fs"
 import { replaceFile } from "../utils/atomic-replace.js"
+import { beforeRenameHook } from "../utils/rename-hook.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 import {
   NotebookNotFoundError,
@@ -242,15 +243,44 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
           }
           const writeTarget = async (target: string): Promise<void> => {
             const targetDir = path.dirname(target)
+            const targetName = path.basename(target)
+            let stableHandle: Awaited<ReturnType<typeof fsp.open>> | undefined
+            let stableDir = targetDir
+            if (process.platform === "linux" && allowOutside !== true) {
+              const oDirectory =
+                (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0
+              try {
+                stableHandle = await fsp.open(
+                  targetDir,
+                  fs.constants.O_RDONLY | oDirectory
+                )
+                stableDir = `/proc/self/fd/${stableHandle.fd}`
+              } catch {
+                stableHandle = undefined
+              }
+            }
+            const stableTarget = path.join(stableDir, targetName)
             const temp = path.join(
-              targetDir,
-              `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
+              stableDir,
+              `.${targetName}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`
             )
             try {
-              const existing = await fsp.lstat(target).catch((error: unknown) => {
-                reportWalk(`inspecting ${target}`, error)
+              const existing = await fsp.lstat(stableTarget).catch((error: unknown) => {
+                reportWalk(`inspecting ${stableTarget}`, error)
                 return undefined
               })
+              if (existing?.isDirectory()) {
+                throw new NotebookWriteError({
+                  message: `cannot overwrite a directory: ${stableTarget}`,
+                  filePath: absPath
+                })
+              }
+              if (existing !== undefined && existing.nlink > 1) {
+                throw new NotebookWriteError({
+                  message: "refusing to write a path with multiple hard links",
+                  filePath: absPath
+                })
+              }
               const handle = await fsp.open(temp, "wx", existing !== undefined && !existing.isSymbolicLink()
                 ? existing.mode & 0o777
                 : 0o600)
@@ -263,14 +293,8 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
               if (existing !== undefined && !existing.isSymbolicLink()) {
                 await fsp.chmod(temp, existing.mode & 0o777).catch((error: unknown) => {
                   sink?.add(
-                    warningFrom("atomic-replace", error, `preserving the mode of ${target}`)
+                    warningFrom("atomic-replace", error, `preserving the mode of ${stableTarget}`)
                   )
-                })
-              }
-              if (existing?.isDirectory()) {
-                throw new NotebookWriteError({
-                  message: `cannot overwrite a directory: ${target}`,
-                  filePath: absPath
                 })
               }
               if (allowOutside !== true) {
@@ -299,8 +323,8 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   )
                 }
                 if (options?.noFollowFinal === true) {
-                  const current = await fsp.lstat(target).catch((error: unknown) => {
-                    reportWalk(`inspecting ${target}`, error)
+                  const current = await fsp.lstat(stableTarget).catch((error: unknown) => {
+                    reportWalk(`inspecting ${stableTarget}`, error)
                     return undefined
                   })
                   if (current?.isSymbolicLink()) {
@@ -310,8 +334,8 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                     })
                   }
                 }
-                const freshTarget = await fsp.realpath(target).catch((error: unknown) => {
-                  reportWalk(`resolving ${target}`, error)
+                const freshTarget = await fsp.realpath(stableTarget).catch((error: unknown) => {
+                  reportWalk(`resolving ${stableTarget}`, error)
                   return undefined
                 })
                 if (freshTarget !== undefined && !inside(freshRoot, freshTarget)) {
@@ -321,25 +345,38 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   )
                 }
               }
-              await replaceFile(temp, target, sink)
+              await beforeRenameHook(stableTarget)
+              await replaceFile(temp, stableTarget, sink)
               if (process.platform !== "win32") {
-                await fsp.open(path.dirname(target), "r").then(async (dirHandle) => {
-                  try {
-                    await dirHandle.sync()
-                  } finally {
-                    await dirHandle.close()
-                  }
-                }).catch((error: unknown) => {
-                  sink?.add(
-                    warningFrom("atomic-replace", error, `syncing the directory of ${target}`)
-                  )
-                })
+                if (stableHandle !== undefined) {
+                  await stableHandle.sync().catch((error: unknown) => {
+                    sink?.add(
+                      warningFrom("atomic-replace", error, `syncing the directory of ${stableTarget}`)
+                    )
+                  })
+                } else {
+                  await fsp.open(path.dirname(target), "r").then(async (dirHandle) => {
+                    try {
+                      await dirHandle.sync()
+                    } finally {
+                      await dirHandle.close()
+                    }
+                  }).catch((error: unknown) => {
+                    sink?.add(
+                      warningFrom("atomic-replace", error, `syncing the directory of ${target}`)
+                    )
+                  })
+                }
               }
             } catch (error) {
               await fsp.rm(temp, { force: true }).catch((cleanupError: unknown) => {
                 sink?.add(warningFrom("temp-unlink", cleanupError, `left ${temp}`))
               })
               throw error
+            } finally {
+              await stableHandle?.close().catch((error: unknown) => {
+                sink?.add(warningFrom("cleanup", error, `closing ${targetDir}`))
+              })
             }
           }
 

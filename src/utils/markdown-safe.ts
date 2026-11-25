@@ -1,8 +1,15 @@
 import { stripAnsi } from "./ansi.js"
 import { codePointLength, sliceCodePoints } from "./truncate.js"
 
+const wellFormed = (text: string): string => {
+  const candidate = text as { toWellFormed?: () => string }
+  return typeof candidate.toWellFormed === "function"
+    ? candidate.toWellFormed()
+    : text
+}
+
 export const sanitizeInline = (text: string): string =>
-  stripAnsi(text)
+  wellFormed(stripAnsi(text))
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/[`<>]/g, "'")
@@ -13,7 +20,7 @@ export const sanitizeMarkdownInline = (text: string): string =>
     .replace(/([\\[\]()*_~!])/g, "\\$1")
 
 export const sanitizeErrorText = (text: string): string =>
-  stripAnsi(text)
+  wellFormed(stripAnsi(text))
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/&/g, "&amp;")
@@ -23,7 +30,7 @@ export const sanitizeErrorText = (text: string): string =>
     .replace(/([\\[\]*_~])/g, "\\$1")
 
 export const sanitizeAttachmentFilename = (name: string): string => {
-  const basename = name.split(/[\\/]/).pop() ?? ""
+  const basename = wellFormed(name).split(/[\\/]/).pop() ?? ""
   const cleaned = basename
     .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
     .replace(/[<>:"|?*]/g, "_")
@@ -76,7 +83,7 @@ export const truncateMarkdown = (
   maxChars: number,
   hint: string
 ): string => {
-  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+  const normalized = wellFormed(text.replace(/\r\n/g, "\n").replace(/\r/g, "\n"))
   if (codePointLength(normalized) <= maxChars) return normalized
   const budget = Math.max(0, maxChars - codePointLength(hint) - MAX_FENCE * 2)
   let cut = sliceCodePoints(normalized, budget)

@@ -166,7 +166,7 @@ Note that a tool-level `edit: deny` also removes tools that declare `options.per
 
 Notebooks can be enormous. By default the plugin never dumps a full notebook into context:
 
-- `ipynb_inspect` returns a table with a truncated first-line preview of every cell (200 characters by default; `maxCells` is hard-capped at 1 000), plus aggregate counts. It never includes the full source.
+- `ipynb_inspect` returns a table with a truncated first-line preview of every cell (240 characters by default; `maxCells` is hard-capped at 1 000), plus aggregate counts. It never includes the full source.
 - `ipynb_read` defaults to **not** including outputs. Set `includeOutputs: true` to opt in. Images/base64 are omitted by default; set `includeImages: true` to receive them as file attachments (the text block still only contains a size notice).
 - `maxSourceChars` (default 12 000) and `maxOutputChars` (default 6 000) cap per-cell source/output; tracebacks have their own 8 000-character cap.
 - `ipynb_export` markdown without outputs prepends YAML front matter (`source`, `kernel`, `language`, cell counts). Its attachment budget is cumulative across the export: data URIs are inlined until 4 MiB, then replaced by an omission notice.

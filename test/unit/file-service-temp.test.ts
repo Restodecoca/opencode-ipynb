@@ -91,6 +91,27 @@ describe("revision re-check reporting", () => {
     })
   })
 
+  it.skipIf(process.platform === "win32")("refuses to write a notebook that is hard-linked outside the worktree", async () => {
+    await withTempDir(async (dir) => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hardlink-out-"))
+      const outsideFile = path.join(outside, "n.ipynb")
+      const text = `${JSON.stringify(notebook(), null, 1)}\n`
+      fs.writeFileSync(outsideFile, text)
+      const linked = path.join(dir, "n.ipynb")
+      fs.linkSync(outsideFile, linked)
+      const svc = makeNotebookFileService()
+      try {
+        const exit = await Effect.runPromiseExit(
+          svc.writeAtomic(linked, { ...notebook(), metadata: { changed: true } } as never)
+        )
+        expect(exit._tag).toBe("Failure")
+        expect(fs.readFileSync(outsideFile, "utf8")).toBe(text)
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true })
+      }
+    })
+  })
+
   it.skipIf(process.platform === "win32")("does not block when a FIFO is swapped into the revision path", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "n.ipynb")

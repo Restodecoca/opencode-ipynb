@@ -22,9 +22,17 @@
 - Error messages preserve operators and parentheses while neutralizing links and
   HTML entities; the attachment scanner has a bounded work budget for unclosed
   image starts and honors escaped images and unclosed comments.
+- Output sanitization and Markdown truncation normalize lone surrogates with
+  `toWellFormed`, and attachment filenames strip bidi/zero-width characters,
+  cap length, and avoid Windows device names.
 - `writeFileSafe` revalidates the parent and temp realpaths immediately before
-  the rename, and notebook/revision reads open with `O_NONBLOCK`, enforce a
-  regular-file check, and use a bounded read that detects growth after `stat`.
+  the rename, and on Linux creates and renames the temp through a directory fd
+  so a parent swap cannot redirect the export write.
+- Notebook/revision reads open with `O_NONBLOCK`, enforce a regular-file check,
+  and reject any growth after `stat` (even below the 50 MiB limit) instead of
+  silently truncating the body.
+- Writes refuse targets with multiple hard links, and a sparse oversized
+  notebook is rejected from `stat` without allocating its body.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
   cells no longer report stale outputs or execution counts.

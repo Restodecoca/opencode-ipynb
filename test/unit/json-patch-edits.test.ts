@@ -65,6 +65,32 @@ describe("applyEdits", () => {
     expect(applyEdits("x".repeat(200), edits)).toBeUndefined()
   })
 
+  it("rejects every arbitrary unsorted list that contains an overlap", () => {
+    let state = 12345
+    const rnd = (): number => {
+      state = (state * 1664525 + 1013904223) >>> 0
+      return state / 4294967296
+    }
+    for (let round = 0; round < 200; round += 1) {
+      const edits = Array.from({ length: 20 }, (_, index) => {
+        const start = Math.floor(rnd() * 200)
+        return {
+          start,
+          end: start + 1 + Math.floor(rnd() * 20),
+          text: String(index)
+        }
+      })
+      const ordered = [...edits].sort(
+        (a, b) => a.start - b.start || a.end - b.end
+      )
+      const overlaps = ordered.some(
+        (edit, index) => index > 0 && edit.start < ordered[index - 1]!.end
+      )
+      const result = applyEdits("x".repeat(300), edits)
+      expect(result === undefined).toBe(overlaps)
+    }
+  })
+
   it("returns the text untouched for an empty edit list", () => {
     expect(applyEdits("abc", [])).toBe("abc")
   })

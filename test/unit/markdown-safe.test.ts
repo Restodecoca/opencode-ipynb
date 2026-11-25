@@ -240,9 +240,12 @@ describe("truncateMarkdown never emits a lone surrogate", () => {
     expect(offenders).toEqual([])
   })
 
-  it("also stays well-formed when a hint is appended", () => {
-    const astral = "\u{1D11E}".repeat(40)
-    const result = truncateMarkdown(astral, 65, "... (truncated)")
-    expect((result as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+  it("replaces a lone surrogate already present in the input", () => {
+    const text = sanitizeInline("a\uD800b")
+    expect(text).toBe("a\uFFFDb")
+    expect((text as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+    const truncated = truncateMarkdown("a\uD800b", 100, "")
+    expect(truncated).toBe("a\uFFFDb")
+    expect((truncated as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
   })
 })

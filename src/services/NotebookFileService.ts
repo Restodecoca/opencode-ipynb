@@ -141,6 +141,13 @@ const readHandleBounded = async (
       issues: ["the file grew after its size was checked"]
     })
   }
+  if (total > size) {
+    throw new NotebookValidationError({
+      message: "the notebook changed while it was being read",
+      filePath,
+      issues: ["the file grew after its size was checked"]
+    })
+  }
   return buffer.subarray(0, total)
 }
 
@@ -643,6 +650,15 @@ const buildFileService = (
           const existingMode = targetStat?.mode !== undefined
             ? targetStat.mode & 0o777
             : undefined
+          if (targetStat !== undefined && targetStat.nlink > 1) {
+            throw new NotebookValidationError({
+              message: "refusing to write a notebook with multiple hard links",
+              filePath,
+              issues: [
+                "the target inode is linked from more than one path; remove the extra link first"
+              ]
+            })
+          }
           const tmp = path.join(
             targetDir,
             `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`

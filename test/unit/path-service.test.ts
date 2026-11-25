@@ -4,6 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { makePathService } from "../../src/services/PathService.js"
+import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 
@@ -355,6 +356,60 @@ describe("PathService.writeFileSafe", () => {
       expect(fs.readdirSync(outside).filter((name) => name.endsWith(".tmp"))).toEqual([])
     } finally {
       spy.mockRestore()
+      fs.rmSync(worktree, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform !== "linux")("keeps the rename in the original directory when the parent is swapped after revalidation", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-dirfd-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-dirfd-out-"))
+    const sub = path.join(worktree, "sub")
+    const parked = path.join(worktree, "sub-parked")
+    fs.mkdirSync(sub)
+    fs.writeFileSync(path.join(sub, "notes.md"), "ORIGINAL")
+    fs.writeFileSync(path.join(outside, "notes.md"), "OUTSIDE")
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    setBeforeRenameHook(() => {
+      if (fs.existsSync(sub) && !fs.lstatSync(sub).isSymbolicLink()) {
+        fs.renameSync(sub, parked)
+        fs.symlinkSync(outside, sub)
+      }
+    })
+    try {
+      await runOrThrow(pathSvc.writeFileSafe(path.join(sub, "notes.md"), "SECRET"))
+      expect(fs.readFileSync(path.join(outside, "notes.md"), "utf8")).toBe("OUTSIDE")
+      expect(fs.readFileSync(path.join(parked, "notes.md"), "utf8")).toBe("SECRET")
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(worktree, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("refuses to write through a hard link to a file outside the worktree", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-out-"))
+    const outsideFile = path.join(outside, "notes.md")
+    const link = path.join(worktree, "notes.md")
+    fs.writeFileSync(outsideFile, "OUTSIDE")
+    fs.linkSync(outsideFile, link)
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    try {
+      const result = await Effect.runPromiseExit(
+        pathSvc.writeFileSafe(link, "SECRET")
+      )
+      expect(result._tag).toBe("Failure")
+      expect(fs.readFileSync(outsideFile, "utf8")).toBe("OUTSIDE")
+    } finally {
       fs.rmSync(worktree, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }
