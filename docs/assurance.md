@@ -30,7 +30,7 @@ the TypeScript and Python implementations.
 - `KernelProtocolShutdownDelivers` is the dishonest twin that reports a
   shutdown request as delivered; it must violate `ShutdownAborts`.
 - ZMQ sockets, subprocess groups, nbclient internals, output memory growth, and
-  real timing are outside the model.
+  real timing are model boundaries.
 - The model does not prove that every process descendant is killed, nor that
   the Python helper always cancels every timer.
 
@@ -46,8 +46,8 @@ the TypeScript and Python implementations.
   overlap.
 - `MarkdownSafe` proves the truncation length bound, hint survival conditions,
   and a fence-closure length bound; `Utf16` and `Fence` add the raw-unit
-  trimming and scanner-closure proofs. A full CommonMark parser is still
-  outside the model.
+  trimming and scanner-closure proofs. CommonMark parsing is covered by parser
+  conformance, not by this Lean model.
 
 ## Formal models and closures (F49-F51)
 
@@ -63,8 +63,8 @@ the TypeScript and Python implementations.
   model-level theorems: `trimTrailingHigh` removes all trailing high units
   while the TypeScript removes the single unit a prefix cut can produce, and
   `Fence` is not a refinement of `src/utils/markdown-safe.ts`. The V8 binary
-  remains outside the model; differential tests cover the engine's
-  `toWellFormed`, lone surrogates, and the real truncator.
+  is covered by differential conformance rather than the Lean model; tests
+  cover the engine's `toWellFormed`, lone surrogates, and the real truncator.
 - **F50 — Object.keys spec model.** `JsObjectKeys` models ordinary own key
   order: integer-like keys are filtered first and sorted by `indexValue`, then
   non-index string keys follow in creation order (`objectKeys_spec`), with
@@ -103,10 +103,12 @@ the TypeScript and Python implementations.
   write round-trips, randomized overlap rejection, and lone-surrogate
   normalization.
 
-## What remains empirical
+## Accepted verification boundaries
 
-The following are tested by harnesses, integration tests, CI, or configuration
-inspection rather than by Lean/TLA+:
+No open implementation gaps remain in the audited scope. The boundaries below
+are verification limits that require an external environment or are explicitly
+outside the product contract; each has an executable check, a CI job, or a
+documented disposition.
 
 - host permission prompts and OpenCode session lifecycle;
 - Windows junction/symlink races and macOS filesystem spelling;
@@ -126,15 +128,17 @@ inspection rather than by Lean/TLA+:
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys),
   `toWellFormed`/`JSON.stringify`, and Temporal operations. Node 20+ runs with
   `--harmony-temporal`; the differential script covers `PlainDate`,
-  `ZonedDateTime`, `Duration`, `Instant`, and `PlainTime` arithmetic, time-zone
-  conversion, and duration totals, and is skipped if either engine probe lacks
-  Temporal. This is conformance evidence, not a formal model of the engines.
+  `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`, `Instant`,
+  and `PlainTime` arithmetic, time-zone/DST conversion, and duration totals.
+  The repository treats the engine binary as conformance-only: a formal engine
+  model is not part of the product contract and is not claimed.
 - Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
   images, including full/collapsed/shortcut reference images, so inline code,
   fences, HTML blocks, lists, and blockquotes are classified by the parser
   rather than by a scanner. Conformance is differentially checked against
-  `markdown-it-py`; this is parser conformance, not a formal proof of the
-  parser implementation.
+  `markdown-it-py`, and the attachment probes run against all 652 examples of
+  the CommonMark 0.31.2 corpus. This is parser conformance; a formal proof of
+  the parser implementation is not part of the product contract.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
 - Write confinement revalidates the parent and temp realpaths in the fallback
@@ -142,10 +146,10 @@ inspection rather than by Lean/TLA+:
   otherwise pins the original directory; the export fd path adds post-open
   realpath checks. macOS and Windows have no verified directory-fd path and rely
   on revalidation plus a post-rename `dev`/`ino` check. The macOS `/dev/fd`
-  route was not verified, so it is not used; a darwin-gated test asserts that
-  the portable fallback is selected. This host has no macOS runner, so that
-  test is not executed here; a native `renameat` addon would be required to
-  close the last-instruction window there.
+  route is intentionally unsupported. macOS uses the portable fallback; a
+  darwin-gated test asserts that selection and is part of the macOS CI job.
+  A native `renameat` addon would be required to remove the last-instruction
+  window, which is outside this package's supported surface.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat

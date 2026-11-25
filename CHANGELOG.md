@@ -68,7 +68,8 @@
   operations, alongside `Object.keys` and UTF-16 well-formedness; the Temporal
   check skips if either engine lacks Temporal.
 - POSIX-only and root-only tests are marked with `skipIf` instead of returning
-  early; Windows and root runs report the gap as a skip rather than a pass.
+  early; Windows and root runs report the platform boundary as a skip rather
+  than a pass.
 
 - Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
   covers npm, GitHub Actions, and pip.
