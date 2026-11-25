@@ -780,6 +780,30 @@ const codeRanges = (source: string): CodeRange[] => {
   return ranges
 }
 
+const astCodeRanges = (root: MarkdownNode): CodeRange[] => {
+  const ranges: CodeRange[] = []
+  const stack = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (
+      (node.type === "code" || node.type === "inlineCode") &&
+      start !== undefined &&
+      end !== undefined
+    ) {
+      ranges.push({ start, end })
+    }
+    const children = node.children
+    if (children !== undefined) {
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        stack.push(children[index]!)
+      }
+    }
+  }
+  return ranges
+}
+
 const insideCode = (
   offset: number | undefined,
   ranges: ReadonlyArray<CodeRange>
@@ -855,7 +879,9 @@ export const expandMarkdownAttachments = (
   } catch {
     return source
   }
-  const code = codeRanges(source)
+  const parserCode = astCodeRanges(root)
+  const code =
+    bounded === source ? parserCode : parserCode.concat(codeRanges(source))
   const definitions = new Map<string, Definition>()
   collectDefinitions(root, definitions, code)
   const replacements = collectReplacements(

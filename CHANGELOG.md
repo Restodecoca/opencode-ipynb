@@ -61,6 +61,8 @@
 - Coverage now enforces a per-source-file line floor in addition to the
   aggregate threshold, so an almost-untested module cannot hide behind a large
   well-tested one.
+- Attachment expansion is checked against all 652 CommonMark 0.31.2 spec
+  examples with trailing attachment and inline-code probes.
 - POSIX-only and root-only tests are marked with `skipIf` instead of returning
   early; Windows and root runs report the gap as a skip rather than a pass.
 

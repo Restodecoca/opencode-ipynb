@@ -168,10 +168,13 @@ inspection rather than by Lean/TLA+:
   destinations cannot create false code spans. HTML `src` entities use the
   complete named-character-reference table. Candidates longer than 4,096
   characters are skipped without disabling protection for later images.
-  Replacements whose original position falls inside a closed fenced code block
-  are discarded before the resolver is called; inline code spans containing
-  image syntax keep their backticks in the parse copy and remain inert.
-  Indented code is left to the parser.
+  Replacements whose original position falls inside an MDAST `code` or
+  `inlineCode` node are discarded before the resolver is called. When
+  normalization changes the source, closed fenced ranges from the original
+  text are also discarded; inline code spans containing image syntax keep their
+  backticks in the parse copy and remain inert. The trailing attachment probe
+  and inline-code probe are checked against all 652 examples of the CommonMark
+  0.31.2 spec corpus.
 
 ## Test and CI reporting caveats
 
