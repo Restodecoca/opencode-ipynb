@@ -123,10 +123,12 @@ inspection rather than by Lean/TLA+:
   check runs at publish time, so a tag push can race in-progress checks and
   fails closed.
 - Engine binary behavior is checked differentially against the installed
-  Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys) and
-  `toWellFormed`/`JSON.stringify`. The installed Node/V8 and Bun builds do not
-  expose `Temporal`, so no Temporal API is exercised; this is conformance
-  evidence, not a formal model of the engines.
+  Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys),
+  `toWellFormed`/`JSON.stringify`, and Temporal operations. Node 20+ runs with
+  `--harmony-temporal`; the differential script covers `PlainDate`,
+  `ZonedDateTime`, `Duration`, `Instant`, and `PlainTime` arithmetic, time-zone
+  conversion, and duration totals, and is skipped if either engine probe lacks
+  Temporal. This is conformance evidence, not a formal model of the engines.
 - Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
   images, including full/collapsed/shortcut reference images, so inline code,
   fences, HTML blocks, lists, and blockquotes are classified by the parser

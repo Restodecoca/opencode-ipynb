@@ -63,6 +63,10 @@
   well-tested one.
 - Attachment expansion is checked against all 652 CommonMark 0.31.2 spec
   examples with trailing attachment and inline-code probes.
+- Node 20+ with `--harmony-temporal` and Bun are differentially checked for
+  Temporal `PlainDate`, `ZonedDateTime`, `Duration`, `Instant`, and `PlainTime`
+  operations, alongside `Object.keys` and UTF-16 well-formedness; the Temporal
+  check skips if either engine lacks Temporal.
 - POSIX-only and root-only tests are marked with `skipIf` instead of returning
   early; Windows and root runs report the gap as a skip rather than a pass.
 
