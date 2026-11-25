@@ -16,7 +16,7 @@ import {
   MAX_METADATA_CHARS,
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
-import { sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { cellSource } from "../domain/notebook.js"
 import { extractImportNames, isRelativeImport, isStdlibModule } from "../utils/imports.js"
 import type { CellRaw } from "../domain/cell.js"
@@ -344,10 +344,10 @@ export const formatInspectSummary = (summary: InspectSummary): string => {
   for (const c of summary.cells) {
     const exec = c.executionCount === null ? "not run" : String(c.executionCount)
     const out = includeOutputsSummary
-      ? sanitizeInline(c.outputSummary).replace(/\|/g, "\\|")
+      ? sanitizeMarkdownInline(c.outputSummary).replace(/\|/g, "\\|")
       : "-"
     lines.push(
-      `| ${c.index} | ${c.cellType} | ${exec} | ${c.sourceLines} | ${out} | ${sanitizeInline(c.firstLine).replace(/\|/g, "\\|")} |`
+      `| ${c.index} | ${c.cellType} | ${exec} | ${c.sourceLines} | ${out} | ${sanitizeMarkdownInline(c.firstLine).replace(/\|/g, "\\|")} |`
     )
   }
   lines.push("")
@@ -372,7 +372,7 @@ export const formatInspectSummary = (summary: InspectSummary): string => {
     lines.push("(none)")
   } else {
     for (const w of warnings) {
-      lines.push(`- ${sanitizeInline(w)}`)
+      lines.push(`- ${sanitizeMarkdownInline(w)}`)
     }
   }
   lines.push("")
@@ -392,7 +392,7 @@ export const formatInspectSummary = (summary: InspectSummary): string => {
     lines.push("(none — or not requested)")
   } else {
     for (const w of missing) {
-      lines.push(`- ${sanitizeInline(w)}`)
+      lines.push(`- ${sanitizeMarkdownInline(w)}`)
     }
   }
   return truncateMarkdown(

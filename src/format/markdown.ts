@@ -1,13 +1,14 @@
 import { truncate } from "../utils/truncate.js"
 import { cellSource } from "../domain/notebook.js"
 import type { CellRaw, CodeCellRaw, MarkdownCellRaw, RawCellRaw } from "../domain/cell.js"
-import { formatOutputs, formatOutputsDetailed, type FormattedOutput, type OutputFormatOptions } from "./outputs.js"
+import { formatOutputs, formatOutputsDetailed, boundJsonValue, normalizeMimeValue, type FormattedOutput, type OutputFormatOptions } from "./outputs.js"
 import type { ToolAttachment } from "../tool.js"
 import { formatAttachment } from "../utils/attachments.js"
 import { isAttachableImageMime } from "../utils/mime.js"
 import { codeFence } from "../utils/fence.js"
 import { sanitizeTerminal } from "../utils/ansi.js"
 import { truncateMarkdown } from "../utils/markdown-safe.js"
+import { sanitizeAttachmentFilename } from "../utils/markdown-safe.js"
 
 export interface MarkdownReadOptions {
   readonly includeOutputs: boolean
@@ -57,16 +58,23 @@ interface CellCollector {
   attachments: ToolAttachment[]
 }
 
+const formatMetadata = (metadata: unknown, maxChars: number) =>
+  truncate(
+    JSON.stringify(boundJsonValue(metadata, Math.max(1, maxChars * 2)), null, 2),
+    maxChars,
+    {
+      key: "json",
+      paramName: "maxSourceChars"
+    }
+  )
+
 const formatCodeCell = (cell: CodeCellRaw, index: number, opts: MarkdownReadOptions): string => {
   const lines: string[] = []
   lines.push(`### Cell [${index}]`)
   lines.push(`Type: code`)
   lines.push(`Execution: ${cell.execution_count ?? "not run"}`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = truncate(JSON.stringify(cell.metadata, null, 2), opts.maxSourceChars, {
-      key: "json",
-      paramName: "maxSourceChars"
-    })
+    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
     const fence = codeFence(metadata.text)
     lines.push("Metadata:")
     lines.push(`${fence}json`)
@@ -118,10 +126,7 @@ const formatCodeCellDetailed = async (
   lines.push(`Type: code`)
   lines.push(`Execution: ${cell.execution_count ?? "not run"}`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = truncate(JSON.stringify(cell.metadata, null, 2), opts.maxSourceChars, {
-      key: "json",
-      paramName: "maxSourceChars"
-    })
+    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
     const fence = codeFence(metadata.text)
     lines.push("Metadata:")
     lines.push(`${fence}json`)
@@ -176,10 +181,7 @@ const formatMarkdownCell = (cell: MarkdownCellRaw, index: number, opts: Markdown
   lines.push(`### Cell [${index}]`)
   lines.push(`Type: markdown`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = truncate(JSON.stringify(cell.metadata, null, 2), opts.maxSourceChars, {
-      key: "json",
-      paramName: "maxSourceChars"
-    })
+    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
     const fence = codeFence(metadata.text)
     lines.push("Metadata:")
     lines.push(`${fence}json`)
@@ -202,10 +204,7 @@ const formatRawCell = (cell: RawCellRaw, index: number, opts: MarkdownReadOption
   lines.push(`### Cell [${index}]`)
   lines.push(`Type: raw`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = truncate(JSON.stringify(cell.metadata, null, 2), opts.maxSourceChars, {
-      key: "json",
-      paramName: "maxSourceChars"
-    })
+    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
     const fence = codeFence(metadata.text)
     lines.push("Metadata:")
     lines.push(`${fence}json`)
@@ -260,9 +259,10 @@ export const formatCellMarkdownDetailed = async (
     ) {
       for (const [name, data] of Object.entries(cell.attachments)) {
         if (data === null || typeof data !== "object") continue
-        for (const [mime, value] of Object.entries(data as Record<string, unknown>)) {
+        for (const [mime, rawValue] of Object.entries(data as Record<string, unknown>)) {
+          const value = normalizeMimeValue(mime, rawValue)
           if (isAttachableImageMime(mime) && typeof value === "string") {
-            collector.attachments.push(formatAttachment(mime, value, name))
+            collector.attachments.push(formatAttachment(mime, value, sanitizeAttachmentFilename(name)))
           }
         }
       }
@@ -276,9 +276,10 @@ export const formatCellMarkdownDetailed = async (
   ) {
     for (const [name, data] of Object.entries(cell.attachments)) {
       if (data === null || typeof data !== "object") continue
-      for (const [mime, value] of Object.entries(data as Record<string, unknown>)) {
+      for (const [mime, rawValue] of Object.entries(data as Record<string, unknown>)) {
+        const value = normalizeMimeValue(mime, rawValue)
         if (isAttachableImageMime(mime) && typeof value === "string") {
-          collector.attachments.push(formatAttachment(mime, value, name))
+          collector.attachments.push(formatAttachment(mime, value, sanitizeAttachmentFilename(name)))
         }
       }
     }

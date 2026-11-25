@@ -307,30 +307,50 @@ const indentAt = (text: string, pos: number): string => {
   return /^[ \t]*$/.test(prefix) ? prefix : ""
 }
 
-const newlineWithin = (text: string, from: number, to: number): boolean => {
-  for (let index = from; index < to; index += 1) {
-    if (text.charCodeAt(index) === 10) return true
+const newlineOffsetsOf = (text: string): ReadonlyArray<number> => {
+  const offsets: number[] = []
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+    offsets.push(index)
   }
-  return false
+  return offsets
 }
 
-const isMultiline = (text: string, node: JsonNode): boolean =>
-  newlineWithin(text, node.start, node.end)
+const newlineWithin = (
+  offsets: ReadonlyArray<number>,
+  from: number,
+  to: number
+): boolean => {
+  let low = 0
+  let high = offsets.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (offsets[middle]! < from) {
+      low = middle + 1
+    } else {
+      high = middle
+    }
+  }
+  return low < offsets.length && offsets[low]! < to
+}
+
+const isMultiline = (layout: Layout, node: JsonNode): boolean =>
+  newlineWithin(layout.newlineOffsets, node.start, node.end)
 
 interface Layout {
   readonly text: string
   readonly style: JsonTextStyle
+  readonly newlineOffsets: ReadonlyArray<number>
 }
 
 const childIndentForArray = (layout: Layout, node: ArrayNode): string => {
   const first = node.items[0]
-  if (first === undefined || !isMultiline(layout.text, node)) return ""
+  if (first === undefined || !isMultiline(layout, node)) return ""
   return indentAt(layout.text, first.start)
 }
 
 const childIndentForObject = (layout: Layout, node: ObjectNode): string => {
   const first = node.entries[0]
-  if (first === undefined || !isMultiline(layout.text, node)) return ""
+  if (first === undefined || !isMultiline(layout, node)) return ""
   return indentAt(layout.text, first.keyStart)
 }
 
@@ -431,7 +451,7 @@ const patchArray = (
   layout: Layout,
   indent: string
 ): void => {
-  const multiline = isMultiline(layout.text, node)
+  const multiline = isMultiline(layout, node)
   const oldItems = node.value
   const nodeAt = (index: number): JsonNode => {
     const span = node.items[index]!
@@ -559,7 +579,7 @@ const patchObject = (
   layout: Layout,
   indent: string
 ): void => {
-  const multiline = isMultiline(layout.text, node)
+  const multiline = isMultiline(layout, node)
   const childIndent = childIndentForObject(layout, node) || `${indent}${layout.style.unit}`
   const separator = multiline
     ? `,${layout.style.newline}${childIndent}`
@@ -592,7 +612,7 @@ const patchObject = (
       edits.push({
         start: node.start,
         end: node.end,
-        text: formatValue(value, indent, multiline || layout.text.includes("\n"), layout)
+        text: formatValue(value, indent, multiline || layout.newlineOffsets.length > 0, layout)
       })
       return
     }
@@ -616,7 +636,7 @@ const patchObject = (
 
   const added = Object.keys(value).filter((key) => !byKey.has(key))
   if (added.length > 0) {
-    const fileMultiline = multiline || layout.text.includes("\n")
+    const fileMultiline = multiline || layout.newlineOffsets.length > 0
     const render = (key: string): string =>
       `${encodeString(key, layout.style.ensureAscii)}${
         layout.style.keySeparator
@@ -706,7 +726,7 @@ const patchNode = (
   edits.push({
     start: node.start,
     end: node.end,
-    text: formatValue(value, indent, isMultiline(layout.text, node), layout)
+    text: formatValue(value, indent, isMultiline(layout, node), layout)
   })
 }
 
@@ -755,7 +775,7 @@ export const patchJsonTextDetailed = (
     if (error instanceof DepthExceededError) return { reason: "too-deep" }
     return { reason: "parse-failed" }
   }
-  const layout: Layout = { text, style: options.style }
+  const layout: Layout = { text, style: options.style, newlineOffsets: newlineOffsetsOf(text) }
   const edits: Edit[] = []
   try {
     patchNode(next, previous, root, edits, layout, "")
@@ -809,5 +829,5 @@ export const formatJsonValue = (
       `value nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`
     )
   }
-  return formatValue(value, "", multiline, { text: "", style })
+  return formatValue(value, "", multiline, { text: "", style, newlineOffsets: [] })
 }

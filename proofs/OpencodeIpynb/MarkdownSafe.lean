@@ -1,3 +1,5 @@
+import OpencodeIpynb.InsertSorted
+
 namespace OpencodeIpynb
 
 def MAX_FENCE : Nat := 32
@@ -121,6 +123,21 @@ theorem truncateMarkdownWith_clamped
     (truncateMarkdownWith normalize squash stripTrailing scanFence text maxChars hint).length ≤
       maxChars :=
   truncateMarkdownWith_length_le normalize squash stripTrailing scanFence text maxChars hint
+
+theorem closingFenceBalances
+    (scanFence : List Char → Option (Char × Nat))
+    (chars : List Char) (fenceChar : Char) (run : Nat)
+    (hscan : scanFence chars = some (fenceChar, run))
+    (hbounded : run ≤ MAX_FENCE) :
+    (closingOf (scanFence chars)).length ≤ MAX_FENCE + 2 := by
+  rw [hscan]
+  simp [closingOf]
+  omega
+
+theorem utf16PrefixWellFormed (chars : List Char) (count : Nat) :
+    ∀ c ∈ chars.take count, c.val.isValidChar := by
+  intro c _
+  exact c.valid
 
 /- The TS now trims a trailing high surrogate after slicing (`wellFormedPrefix`),
    so the UTF-16 result is always well formed. The model here counts code

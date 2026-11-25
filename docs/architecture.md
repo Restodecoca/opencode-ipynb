@@ -145,7 +145,7 @@ state.
 
 ## Known technical debt
 
-- The services use Effect **4.0.6**, the same version OpenCode 2's plugin SDK
+- The services use Effect **4.1.5**, the same version OpenCode 2's plugin SDK
   uses. It is declared as a `peerDependency` so the host and the plugin share
   one Effect runtime; the build marks `effect` (and `effect/*`) external and
   never bundles it into `dist`. Keep the API usage

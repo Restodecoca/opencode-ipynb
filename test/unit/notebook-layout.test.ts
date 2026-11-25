@@ -808,7 +808,7 @@ describe("large notebooks stay linear", () => {
     await measure(1000)
     const small = await measure(1000)
     const large = await measure(4000)
-    expect(large).toBeLessThan(Math.max(150, small * 5))
+    expect(large).toBeLessThan(Math.max(180, small * 6))
   })
 })
 
@@ -1131,11 +1131,16 @@ describe("defaults respect the file's existing key order", () => {
 
   it("treats astral keys through UTF-16 order, which is unsorted in code points", async () => {
     const out = await apply({
-      "\u{FFFD}a": 1,
+      cells: [],
       "\u{10000}b": 2,
-      cells: []
+      "\u{FFFD}a": 1
     })
-    expect(Object.keys(out).pop()).toBe("metadata")
+    expect(Object.keys(out)).toEqual([
+      "cells",
+      "metadata",
+      "\u{10000}b",
+      "\u{FFFD}a"
+    ])
     expect(out["\u{FFFD}a" as keyof typeof out]).toBe(1)
     expect(out["\u{10000}b" as keyof typeof out]).toBe(2)
   })

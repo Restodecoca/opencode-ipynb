@@ -237,12 +237,8 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   }
 
   const stopKernelIfIdle = (filePath: string, state: KernelState): void => {
-    if (state.pending.size > 0 || state.inflight > 0) return
-    stopKernelInBackground(filePath)
-  }
-
-  const stopKernelInBackground = (filePath: string): void => {
-    void killKernel(filePath).catch((error: unknown) => {
+    if (states.get(filePath) !== state || state.pending.size > 0 || state.inflight > 0) return
+    void killKernel(filePath, state).catch((error: unknown) => {
       currentSink()?.add(warningFrom("cleanup", error, `stopping the warm kernel for ${filePath}`))
     })
   }
@@ -728,22 +724,27 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     return canonical
   }
 
-  const killKernel = async (inputPath: string): Promise<void> => {
+  const killKernel = async (inputPath: string, expectedState?: KernelState): Promise<void> => {
     const recorded = canonicalAliases.get(inputPath)
     const canonical = await canonicalPathForKernel(inputPath)
     const filePath =
       !states.has(canonical) && recorded !== undefined && states.has(recorded)
         ? recorded
         : canonical
-    return withKernelLock(filePath, () => killKernelUnlocked(filePath))
+    return withKernelLock(filePath, () => killKernelUnlocked(filePath, expectedState))
   }
 
-  const killKernelUnlocked = async (filePath: string): Promise<void> => {
+  const killKernelUnlocked = async (
+    filePath: string,
+    expectedState?: KernelState
+  ): Promise<void> => {
     const state = states.get(filePath)
     if (!state) {
       forgetState(filePath)
       return
     }
+    if (expectedState !== undefined && state !== expectedState) return
+    if (expectedState !== undefined && (state.pending.size > 0 || state.inflight > 0)) return
     forgetState(filePath)
     if (!state.alive) return
     await sendShutdown(state)
@@ -807,8 +808,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
             state.readyPromise,
             timeoutMs,
             "warm kernel did not become ready before the timeout",
-            options?.signal,
-            () => stopKernelIfIdle(kernelPath, state)
+            options?.signal
           ),
         catch: (err) =>
           err instanceof PythonRunnerError
@@ -817,7 +817,10 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
                 message: "warm kernel failed to become ready",
                 detail: err instanceof Error ? err.message : String(err)
               })
-      }).pipe(Effect.ensuring(Effect.sync(releaseReady)))
+      }).pipe(
+        Effect.ensuring(Effect.sync(releaseReady)),
+        Effect.tapError(() => Effect.sync(() => stopKernelIfIdle(kernelPath, state)))
+      )
       state.inflight += 1
       const releaseInflight = (): void => {
         state.inflight = Math.max(0, state.inflight - 1)
@@ -828,52 +831,52 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         try: () =>
           new Promise<RunResponse>((resolve, reject) => {
             let timer: NodeJS.Timeout | undefined
-            const armTimer = (): void => {
-              if (timer !== undefined) return
-              timer = setTimeout(() => {
-                const handler = state.pending.get(id)
-                handler?.cleanup?.()
-                state.pending.delete(id)
-                stopKernelIfIdle(kernelPath, state)
-                reject(
-                  new PythonRunnerError({
-                    message: `warm kernel request timed out after ${timeoutMs}ms`,
-                    detail: `filePath=${kernelPath} id=${id}`
-                  })
-                )
-              }, 2 * timeoutMs + 5_000)
-              timer.unref?.()
-            }
+            let requestClosed = false
             let cleanupStdinError: (() => void) | undefined
             let cleanupAbort: (() => void) | undefined
-            state.pending.set(id, {
+            const cleanupRequest = (): void => {
+              if (requestClosed) return
+              requestClosed = true
+              if (timer !== undefined) clearTimeout(timer)
+              cleanupStdinError?.()
+              cleanupAbort?.()
+              state.pending.delete(id)
+              releaseInflight()
+            }
+            const handler: PendingRequest = {
               resolve: (r) => {
-                cleanupStdinError?.()
-                cleanupAbort?.()
-                releaseInflight()
+                cleanupRequest()
                 resolve(r)
               },
               reject: (e) => {
-                cleanupStdinError?.()
-                cleanupAbort?.()
-                releaseInflight()
+                cleanupRequest()
                 reject(e)
               },
-              timer,
-              cleanup: () => {
-                cleanupStdinError?.()
-                cleanupAbort?.()
-                releaseInflight()
-              },
+              timer: undefined,
+              cleanup: cleanupRequest,
               ...(requestSink === undefined ? {} : { sink: requestSink }),
               nonce
-            })
+            }
+            state.pending.set(id, handler)
+            const armTimer = (): void => {
+              if (timer !== undefined) return
+              timer = setTimeout(() => {
+                if (requestClosed) return
+                cleanupRequest()
+                stopKernelIfIdle(kernelPath, state)
+                reject(
+                  new PythonRunnerError({
+                    message: `warm kernel request timed out after ${3 * timeoutMs + 5_000}ms`,
+                    detail: `filePath=${kernelPath} id=${id} cellTimeoutMs=${timeoutMs}`
+                  })
+                )
+              }, 3 * timeoutMs + 5_000)
+              timer.unref?.()
+              handler.timer = timer
+            }
             const onAbort = () => {
-              if (timer !== undefined) clearTimeout(timer)
-              state.pending.delete(id)
-              cleanupAbort?.()
-              cleanupStdinError?.()
-              releaseInflight()
+              if (requestClosed) return
+              cleanupRequest()
               stopKernelIfIdle(kernelPath, state)
               reject(
                 new PythonRunnerError({
@@ -894,8 +897,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
                 JSON.stringify({ ...request, filePath: kernelPath, id, nonce }) + "\n"
               const stdin = state.proc.stdin
               if (!stdin || !stdin.writable) {
-                state.pending.delete(id)
-                clearTimeout(timer)
+                cleanupRequest()
                 reject(
                   new PythonRunnerError({
                     message: "kernel stdin is closed",
@@ -905,10 +907,8 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
                 return
               }
               const onStdinError = (): void => {
-                cleanupStdinError?.()
-                cleanupAbort?.()
-                state.pending.delete(id)
-                clearTimeout(timer)
+                if (requestClosed) return
+                cleanupRequest()
                 reject(
                   new PythonRunnerError({
                     message: "kernel stdin is closed",
@@ -921,9 +921,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
               armTimer()
               stdin.write(payload)
             } catch (err) {
-              cleanupStdinError?.()
-              state.pending.delete(id)
-              clearTimeout(timer)
+              cleanupRequest()
               reject(
                 new PythonRunnerError({
                   message: "failed to write to warm kernel stdin",

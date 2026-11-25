@@ -246,6 +246,28 @@ theorem unitLtFrom_irrefl (a : List Nat) : unitLtFrom a a = false := by
   | nil => rfl
   | cons x xs ih => simp [unitLtFrom, Nat.lt_irrefl, ih]
 
+theorem unitLtFrom_trans (a b c : List Nat)
+    (hab : unitLtFrom a b = true) (hbc : unitLtFrom b c = true) :
+    unitLtFrom a c = true := by
+  induction a generalizing b c with
+  | nil =>
+      cases b with
+      | nil => simp [unitLtFrom] at hab
+      | cons y ys =>
+        cases c with
+        | nil => simp [unitLtFrom] at hbc
+        | cons z zs => simp [unitLtFrom]
+  | cons x xs ih =>
+      cases b with
+      | nil => simp [unitLtFrom] at hab
+      | cons y ys =>
+        cases c with
+        | nil => simp [unitLtFrom] at hbc
+        | cons z zs =>
+          simp only [unitLtFrom] at hab hbc ⊢
+          split at hab <;> split at hbc <;> simp_all <;> try omega
+          exact Or.inr ⟨by omega, ih ys zs hab.2 hbc.2⟩
+
 theorem insertSortedBy_units_sorted (keys : List (List Nat)) (key : List Nat)
     (hnc : ¬ hasKey keys key = true) (hs : isSortedBy unitLtFrom keys = true) :
     isSortedBy unitLtFrom (insertSortedBy unitLtFrom hasKey keys key) = true :=
@@ -263,3 +285,118 @@ def utf16Units (s : String) : List Nat :=
     else
       let n := c.toNat - 0x10000
       [0xD800 + n / 0x400, 0xDC00 + n % 0x400]).flatten
+
+/-- JavaScript string relational comparison is UTF-16 code-unit lexicographic
+order. Lean's native String order is UTF-8 byte order, so the JavaScript
+semantics are represented explicitly by `unitLtFrom`. -/
+def javascriptGt (candidate key : String) : Bool :=
+  unitLtFrom (utf16Units key) (utf16Units candidate)
+
+theorem javascriptGtIsUnitLt (candidate key : String) :
+    javascriptGt candidate key = unitLtFrom (utf16Units key) (utf16Units candidate) :=
+  rfl
+
+omit [BEq α] [LawfulBEq α] in
+theorem isSortedBy_all_lt (lt : α → α → Bool)
+    (htrans : ∀ a b c, lt a b = true → lt b c = true → lt a c = true)
+    (head : α) :
+    ∀ tail : List α,
+      isSortedBy lt (head :: tail) = true →
+      ∀ member ∈ tail, lt head member = true := by
+  intro tail
+  induction tail generalizing head with
+  | nil => simp [isSortedBy]
+  | cons next rest ih =>
+      intro hsorted member hmem
+      have hhead := isSortedBy_cons_head lt head next rest hsorted
+      have htail := isSortedBy_cons_tail lt head next rest hsorted
+      rcases List.mem_cons.mp hmem with heq | htailmem
+      · subst member
+        exact hhead
+      · exact htrans head next member hhead (ih next htail member htailmem)
+
+theorem insertSortedAux_firstGreater (lt : α → α → Bool)
+    (htrans : ∀ a b c, lt a b = true → lt b c = true → lt a c = true)
+    (hconn : ∀ a b, ¬ lt a b = true → a = b ∨ lt b a = true)
+    (key : α) :
+    ∀ keys : List α,
+      isSortedBy lt keys = true →
+      ¬ hasKey keys key = true →
+      ∃ pre post : List α,
+        insertSortedAux lt key keys = pre ++ [key] ++ post ∧
+        keys = pre ++ post ∧
+        (∀ k ∈ pre, ¬ lt key k = true) ∧
+        (∀ k ∈ post, lt key k = true) := by
+  intro keys
+  induction keys with
+  | nil =>
+      intro _ _
+      exact ⟨[], [], rfl, rfl, by simp, by simp⟩
+  | cons k rest ih =>
+      intro hsorted hnc
+      have hkne : k ≠ key := by
+        intro heq
+        subst heq
+        exact hnc (hasKey_cons_true k rest k (beq_self_eq_true k))
+      have hrestnc : ¬ hasKey rest key = true := by
+        intro hmem
+        cases hk : k == key with
+        | true => exact hnc (hasKey_cons_true k rest key hk)
+        | false => exact hnc (hasKey_cons_tail_true k rest key (by simp [hk]) hmem)
+      have hrestsorted : isSortedBy lt rest = true := by
+        cases rest with
+        | nil => simp [isSortedBy]
+        | cons m ms => exact isSortedBy_cons_tail lt k m ms hsorted
+      by_cases h : lt key k = true
+      · refine ⟨[], k :: rest, ?_, rfl, by simp, ?_⟩
+        · simp only [insertSortedAux]
+          rw [ite_eq_left h]
+          rfl
+        · intro member hmem
+          rcases List.mem_cons.mp hmem with heq | htail
+          · subst member
+            exact h
+          · exact htrans key k member h
+              (isSortedBy_all_lt lt htrans k rest hsorted member htail)
+      · have hklt : lt k key = true := by
+          rcases hconn key k h with heq | hreverse
+          · exact absurd heq.symm hkne
+          · exact hreverse
+        obtain ⟨pre, post, hres, hkeys, hpre, hpost⟩ := ih hrestsorted hrestnc
+        refine ⟨k :: pre, post, ?_, ?_, ?_, hpost⟩
+        · simp only [insertSortedAux]
+          rw [ite_eq_right h, hres]
+          simp [List.cons_append]
+        · rw [hkeys]
+          simp [List.cons_append]
+        · intro member hmem
+          rcases List.mem_cons.mp hmem with heq | htail
+          · subst member
+            exact h
+          · exact hpre member htail
+
+theorem insertSortedBy_firstGreater (lt : α → α → Bool) (present : List α → α → Bool)
+    (hsound : ∀ keys : List α, ∀ key : α, hasKey keys key = true → present keys key = true)
+    (htrans : ∀ a b c, lt a b = true → lt b c = true → lt a c = true)
+    (hconn : ∀ a b, ¬ lt a b = true → a = b ∨ lt b a = true)
+    (keys : List α) (key : α)
+    (hnc : ¬ present keys key = true) (hs : isSortedBy lt keys = true) :
+    ∃ pre post : List α,
+      insertSortedBy lt present keys key = pre ++ [key] ++ post ∧
+      keys = pre ++ post ∧
+      (∀ k ∈ pre, ¬ lt key k = true) ∧
+      (∀ k ∈ post, lt key k = true) := by
+  have hnc' : ¬ hasKey keys key = true := fun hmem => hnc (hsound keys key hmem)
+  simp only [insertSortedBy]
+  rw [ite_eq_right hnc, ite_eq_left hs]
+  exact insertSortedAux_firstGreater lt htrans hconn key keys hs hnc'
+
+theorem insertSortedBy_units_firstGreater (keys : List (List Nat)) (key : List Nat)
+    (hnc : ¬ hasKey keys key = true) (hs : isSortedBy unitLtFrom keys = true) :
+    ∃ pre post : List (List Nat),
+      insertSortedBy unitLtFrom hasKey keys key = pre ++ [key] ++ post ∧
+      keys = pre ++ post ∧
+      (∀ k ∈ pre, ¬ unitLtFrom key k = true) ∧
+      (∀ k ∈ post, unitLtFrom key k = true) :=
+  insertSortedBy_firstGreater unitLtFrom hasKey (fun _ _ hmem => hmem)
+    unitLtFrom_trans unitLtFrom_conn keys key hnc hs

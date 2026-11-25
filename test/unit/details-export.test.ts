@@ -99,4 +99,18 @@ describe("formatNotebookAsPython", () => {
     const out = formatNotebookAsPython({ cells })
     expect(out).toContain("# %%")
   })
+
+  it("normalizes lone CR and CRLF in Python cell sources and comments", () => {
+    const out = formatNotebookAsPython({
+      header: "# generated\rheader",
+      cells: [
+        { cell_type: "code", source: "a = 1\rb = 2\r\nc = 3" },
+        { cell_type: "markdown", source: "title\rsubtitle\r\nend" }
+      ]
+    })
+
+    expect(out).not.toContain("\r")
+    expect(out).toContain("a = 1\nb = 2\nc = 3")
+    expect(out).toContain("# title\n# subtitle\n# end")
+  })
 })

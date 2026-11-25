@@ -3,6 +3,7 @@ import type { PluginOptions } from "./plugin-options.js"
 import { resolvePythonPath } from "./plugin-options.js"
 import { buildNotebookVirtualDocument, type NotebookVirtualDocument } from "./lsp.js"
 import { makeNotebookFileService, makePathService } from "./services/index.js"
+import { realpathWithRetry } from "./utils/realpath.js"
 import { runToolEffect } from "./tool.js"
 
 export interface LoadDocumentContext {
@@ -11,6 +12,7 @@ export interface LoadDocumentContext {
   readonly allowOutsideWorktree?: boolean
   readonly options: PluginOptions
   readonly resolvePython?: boolean
+  readonly assertReadPermission?: (canonicalPath: string) => Promise<void>
 }
 
 export const loadNotebookDocument = async (
@@ -25,14 +27,16 @@ export const loadNotebookDocument = async (
   })
   const absolute = await runToolEffect(paths.resolve(filePath))
   await runToolEffect(paths.ensureInsideWorktree(absolute))
+  const canonical = await realpathWithRetry(absolute).catch(() => absolute)
+  await context.assertReadPermission?.(canonical)
   const notebook = await runToolEffect(
     makeNotebookFileService(
       context.allowOutsideWorktree === true
         ? {}
         : { worktree: context.worktree }
-    ).read(absolute)
+    ).read(canonical)
   )
-  const notebookUri = pathToFileURL(absolute).href
+  const notebookUri = pathToFileURL(canonical).href
   let pythonPath: string | undefined
   if (context.resolvePython !== false) {
     try {
@@ -42,7 +46,7 @@ export const loadNotebookDocument = async (
     }
   }
   return buildNotebookVirtualDocument(notebook, {
-    filePath: absolute,
+    filePath: canonical,
     notebookUri,
     cellUri: (cellIndex) => `${notebookUri}#cell=${cellIndex}`,
     ...(pythonPath === undefined ? {} : { pythonPath })

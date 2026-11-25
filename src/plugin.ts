@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import * as path from "node:path"
 import { disposeSharedKernelManager, resolveOptionsFromEnv } from "./services/index.js"
-import { registerV2Tools } from "./plugin-v2.js"
+import { registerV2Tools, resolveSessionLocation } from "./plugin-v2.js"
 import { parsePluginOptions } from "./plugin-options.js"
 import {
   resolvePyrightCommand,
@@ -58,17 +58,29 @@ const plugin: Plugin.Plugin = {
   async setup(context) {
     const options = parsePluginOptions(context.options)
     const effectiveOptions = resolveOptionsFromEnv(options)
+    const sessionDirectories = new Set<string>([context.location.directory])
+    const rememberSessionLocation = (location: { directory: string }): void => {
+      sessionDirectories.add(location.directory)
+    }
     const registration = await registerV2Tools(
       context,
       v2ToolRegistrations,
-      effectiveOptions
+      effectiveOptions,
+      rememberSessionLocation
     )
 
-    const loadDocument = (filePath: string) =>
+    const pluginLocation: { directory: string; worktree: string } = {
+      directory: context.location.directory,
+      worktree: context.location.project.directory
+    }
+    const loadDocument = (
+      filePath: string,
+      location: typeof pluginLocation = pluginLocation
+    ) =>
       loadNotebookDocument(
         {
-          directory: context.location.directory,
-          worktree: context.location.project.directory,
+          directory: location.directory,
+          worktree: location.worktree,
           allowOutsideWorktree: effectiveOptions.allowOutsideWorktree === true,
           options: effectiveOptions
         },
@@ -99,7 +111,11 @@ const plugin: Plugin.Plugin = {
       }
     })
 
-    const hookRegistration = await context.tool.hook("execute.after", async (event) => {
+    let disposed = false
+    const activeHooks = new Set<Promise<void>>()
+    const hookRegistration = await context.tool.hook("execute.after", (event) => {
+      if (disposed) return
+      const pending = (async (): Promise<void> => {
       if (event.status !== "completed") return
       if (event.result?.metadata?.error === true) return
       if (!changedNotebook(event.tool, event.input, event.result?.metadata)) return
@@ -107,33 +123,35 @@ const plugin: Plugin.Plugin = {
       if (typeof filePath !== "string") return
       const sink = makeWarningSink()
       const result = event.result as MutableResult | undefined
-      void rpcRegistration.events.emit("changed", { filePath }).catch((error) => {
+      const location = await resolveSessionLocation(context, event.sessionID)
+      rememberSessionLocation(location)
+      await rpcRegistration.events.emit("changed", { filePath }).catch((error) => {
         sink.add(warningFrom("cleanup", error, "emitting the changed event"))
       })
 
       const name = toolName(event.tool)
       const absoluteForMaterialized = path.isAbsolute(filePath)
         ? filePath
-        : path.resolve(context.location.directory, filePath)
+        : path.resolve(location.directory, filePath)
       const codeChange = changesCode(name, event.result?.metadata)
       let document: Awaited<ReturnType<typeof loadDocument>> | undefined
       try {
         if (
           codeChange &&
           (await hasMaterializedDocument(
-            context.location.directory,
+            location.directory,
             absoluteForMaterialized,
             { warningSink: sink }
           ))
         ) {
-          document = await loadDocument(filePath)
+          document = await loadDocument(filePath, location)
           const sidecar = materializedPath(
             document.filePath,
-            context.location.directory
+            location.directory
           )
           const sidecarPaths = await permissionAliases(sidecar, [
-            context.location.directory,
-            context.location.project.directory
+            location.directory,
+            location.worktree
           ])
           await context.permission.assert({
             sessionID: event.sessionID,
@@ -151,7 +169,7 @@ const plugin: Plugin.Plugin = {
               operation: "materialize-refresh"
             }
           })
-          await refreshMaterializedDocument(document, context.location.directory, {
+          await refreshMaterializedDocument(document, location.directory, {
             warningSink: sink
           })
         }
@@ -177,24 +195,24 @@ const plugin: Plugin.Plugin = {
       }
       let permissionDenied = false
       try {
-        document ??= await loadDocument(filePath)
+        document ??= await loadDocument(filePath, location)
         if (document.languageId !== "python") return
         const displayPath =
-          path.relative(context.location.directory, document.filePath) ||
+          path.relative(location.directory, document.filePath) ||
           document.filePath
         const tempFile = diagnosticTempPath(document.filePath)
         const fallbackTemp = diagnosticFallbackTempPath(document.filePath)
         const tempPaths = await permissionAliases(tempFile, [
-          context.location.directory,
-          context.location.project.directory
+          location.directory,
+          location.worktree
         ])
         const fallbackPaths = await permissionAliases(fallbackTemp, [
-          context.location.directory,
-          context.location.project.directory
+          location.directory,
+          location.worktree
         ])
         const lspPaths = await permissionAliases(document.filePath, [
-          context.location.directory,
-          context.location.project.directory
+          location.directory,
+          location.worktree
         ])
         try {
           await context.permission.assert({
@@ -355,16 +373,34 @@ const plugin: Plugin.Plugin = {
       } finally {
         attachNotebookWarnings(result, sink.drain())
       }
+      })()
+      activeHooks.add(pending)
+      void pending.then(
+        () => activeHooks.delete(pending),
+        () => activeHooks.delete(pending)
+      )
+      return pending
     })
 
     return async () => {
       const sink = makeWarningSink()
+      disposed = true
+      await Promise.allSettled([...activeHooks])
       try {
         await bestEffort(sink, "cleanup", "hook dispose", () => hookRegistration.dispose())
         await bestEffort(sink, "cleanup", "rpc dispose", () => rpcRegistration.dispose())
         await bestEffort(sink, "cleanup", "tool dispose", () => registration.dispose())
         await bestEffort(sink, "sidecar-cleanup", "virtual documents", () =>
           cleanupVirtualDocuments(context.location.directory, { warningSink: sink })
+        )
+        await Promise.all(
+          [...sessionDirectories]
+            .filter((directory) => directory !== context.location.directory)
+            .map((directory) =>
+              bestEffort(sink, "sidecar-cleanup", "session virtual documents", () =>
+                cleanupVirtualDocuments(directory, { warningSink: sink })
+              )
+            )
         )
       } finally {
         for (const warning of sink.drain()) {

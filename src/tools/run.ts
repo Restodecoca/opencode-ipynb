@@ -8,7 +8,7 @@ import { stripAnsi } from "../utils/ansi.js"
 import { MAX_RUN_RESPONSE_CHARS } from "../utils/limits.js"
 import { truncate } from "../utils/truncate.js"
 import { truncateMarkdown } from "../utils/markdown-safe.js"
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeInline, sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -27,7 +27,7 @@ const args = {
     .positive()
     .optional()
     .describe(
-      "Timeout in milliseconds for each executed cell (default 120000, from plugin options). A request is aborted once it exceeds twice this budget plus five seconds, so a multi-cell run should keep its total work within that window."
+      "Timeout in milliseconds for each executed cell (default 120000, from plugin options). A one-shot request is aborted after 3 × this budget plus five seconds; a cold warm-kernel request may additionally spend up to this budget becoming ready."
     ),
   save: z.boolean().optional().default(true).describe("Persist outputs to the notebook (default: true)"),
   workingDirectory: z.string().optional().describe("Working directory for the one-shot Python runner (not supported with warmKernel)"),
@@ -53,7 +53,7 @@ export const ipynbRunTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: `ipynb_run ${input.mode} on ${input.filePath} (error)`,
-          output: `Error: ${message}`,
+          output: `Error: ${sanitizeMarkdownInline(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -88,13 +88,13 @@ export const ipynbRunTool = tool({
       lines.push("")
       for (const out of result.response.outputs) {
         lines.push(`- cell [${out.cellIndex}] ${out.status}`)
-        if (out.stdout) lines.push(`  stdout: ${sanitizeInline(out.stdout)}`)
-        if (out.stderr) lines.push(`  stderr: ${sanitizeInline(out.stderr)}`)
-        if (out.resultPreview) lines.push(`  result: ${sanitizeInline(out.resultPreview)}`)
+        if (out.stdout) lines.push(`  stdout: ${sanitizeMarkdownInline(out.stdout)}`)
+        if (out.stderr) lines.push(`  stderr: ${sanitizeMarkdownInline(out.stderr)}`)
+        if (out.resultPreview) lines.push(`  result: ${sanitizeMarkdownInline(out.resultPreview)}`)
         if (out.displayData && out.displayData.length > 0) {
           const display = out.displayData
             .slice(0, 5)
-            .map((d) => `${sanitizeInline(d.mime)} (${d.sizeBytes} bytes)`)
+            .map((d) => `${sanitizeMarkdownInline(d.mime)} (${d.sizeBytes} bytes)`)
             .join(", ")
           const suffix = out.displayData.length > 5 ? `, +${out.displayData.length - 5} more` : ""
           lines.push(`  display_data: ${display}${suffix}`)
@@ -102,7 +102,7 @@ export const ipynbRunTool = tool({
         if (out.errors && out.errors.length > 0) {
           for (const err of out.errors) {
             lines.push(
-              `  error: ${sanitizeInline(err.ename)}: ${sanitizeInline(err.evalue)}`
+              `  error: ${sanitizeMarkdownInline(err.ename)}: ${sanitizeMarkdownInline(err.evalue)}`
             )
           }
         }
@@ -126,7 +126,7 @@ export const ipynbRunTool = tool({
     } catch (err) {
       rethrowPermissionDenied(err)
       const message = truncate(
-        sanitizeInline(stripAnsi(errorToMessage(err))),
+        sanitizeMarkdownInline(stripAnsi(errorToMessage(err))),
         maxOutputChars,
         { key: "output", paramName: "maxOutputChars" }
       ).text

@@ -280,7 +280,7 @@ describe("NotebookExportService > summary mode grouping", () => {
     const codeLines = codeSection.filter((l) => l.startsWith("- ["))
     expect(codeLines.length).toBe(2)
     expect(codeLines[0]).toBe("- [1] | x = 1 | exec=null | outputs=0")
-    expect(codeLines[1]).toMatch(/^- \[3\] \| def greet\(name\): \| exec=null \| outputs=0$/)
+    expect(codeLines[1]).toMatch(/^- \[3\] \| def greet\\\(name\\\): \| exec=null \| outputs=0$/)
 
     const mdSection = extractSection(result.rendered, "## Markdown cells")
     const mdLines = mdSection.filter((l) => l.startsWith("- ["))
@@ -335,14 +335,13 @@ describe("NotebookExportService > summary mode grouping", () => {
 
       const codeSection = extractSection(result.rendered, "## Code cells")
       const codeLines = codeSection.filter((l) => l.startsWith("- ["))
-      expect(codeLines[0]).toBe("- [1] | print('hi') | exec=3 | outputs=1")
+      expect(codeLines[0]).toBe("- [1] | print\\('hi'\\) | exec=3 | outputs=1")
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it("truncates the first line of each cell to 120 chars with an ellipsis", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-sum-"))
+  it("truncates the first line of each cell to 120 chars with an ellipsis", async () => {    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-sum-"))
     const longLine = "x = " + "a".repeat(200)
     const file = writeNotebook(dir, "long.ipynb", {
       cells: [
@@ -385,6 +384,43 @@ describe("NotebookExportService > summary mode grouping", () => {
       expect(firstLineContent.length).toBe(123)
       expect(firstLineContent.endsWith("...")).toBe(true)
       expect(result.rendered).not.toContain("a".repeat(200))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("truncates summary previews by Unicode code point without splitting astral characters", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-sum-unicode-"))
+    const file = writeNotebook(dir, "emoji.ipynb", {
+      cells: [
+        {
+          cell_type: "code",
+          execution_count: null,
+          metadata: {},
+          outputs: [],
+          source: "😀".repeat(121)
+        }
+      ],
+      metadata: {},
+      nbformat: 4,
+      nbformat_minor: 5
+    })
+    try {
+      const { exportSvc } = buildExport(dir, dir)
+      const result = await runOrThrow(
+        exportSvc.export(file, {
+          format: "summary",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: undefined,
+          maxExportChars: 1_000_000
+        })
+      )
+      const line = extractSection(result.rendered, "## Code cells").find((entry) => entry.startsWith("- ["))
+      const preview = line?.split(" | ")[1] ?? ""
+      expect(Array.from(preview)).toHaveLength(123)
+      expect(preview.endsWith("...")).toBe(true)
+      expect((preview as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

@@ -18,7 +18,8 @@ const allowlist = new Map<string, number>([
   ["services/revision.ts|.catch(() => filePath)", 1],
   ["services/NotebookFileService.ts|.catch(() => worktree)", 2],
   ["services/NotebookFileService.ts|.catch(() => resolved)", 1],
-  ["tools/kernel.ts|.catch(() => abs)", 1]
+  ["tools/kernel.ts|.catch(() => abs)", 1],
+  ["load-document.ts|.catch(() => absolute)", 1]
 ])
 
 const listFiles = (dir: string): string[] =>

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
+import * as fsp from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
@@ -31,6 +32,40 @@ const format = {
 
 afterEach(() => {
   setBeforeRenameHook(undefined)
+})
+
+describe("a parent directory swapped immediately before a read", () => {
+  it("does not read a notebook outside the worktree", async () => {
+    if (process.platform === "win32") return
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-swap-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# INSIDE"))
+    fs.writeFileSync(path.join(outside, "n.ipynb"), notebook("# OUTSIDE_ROOT_SECRET"))
+    const originalOpen = fsp.open
+    let swapped = false
+    const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
+      if (!swapped && String(args[0]) === file) {
+        swapped = true
+        const parked = path.join(dir, "sub-parked")
+        fs.renameSync(sub, parked)
+        fs.symlinkSync(outside, sub)
+      }
+      return (originalOpen as any)(...args)
+    }) as typeof fsp.open)
+    try {
+      const svc = makeNotebookFileService({ worktree: dir })
+      const exit = await Effect.runPromiseExit(svc.readWithText(file))
+      expect(swapped).toBe(true)
+      expect(exit._tag).toBe("Failure")
+    } finally {
+      openSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("a parent directory swapped immediately before the rename", () => {

@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import plugin from "../../src/plugin.js"
-import { registerV2Tools, toV2Result, type V2ToolRegistration } from "../../src/plugin-v2.js"
+import { registerV2Tools, resolveSessionLocation, toV2Result, type V2ToolRegistration } from "../../src/plugin-v2.js"
 import { tool, type ToolContext } from "../../src/tool.js"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
@@ -73,6 +73,9 @@ interface CapturedSetup {
   }>
   hooks: Array<{ name: string; callback: (event: unknown) => Promise<void> | void }>
   emitted: Array<{ name: string; data: unknown }>
+  emit?: (name: string, data: unknown) => Promise<void>
+  sessionDirectory?: string
+  onHookDispose?: () => void
 }
 
 const makeContext = (
@@ -92,6 +95,11 @@ const makeContext = (
       permissionCalls.push(input)
     }
   },
+  session: {
+    get: async ({ sessionID: _sessionID }: { sessionID: string }) => ({
+      location: { directory: setup?.sessionDirectory ?? "/session-dir" }
+    })
+  },
   rpc: {
     register: async (
       definition: { id?: string },
@@ -102,6 +110,9 @@ const makeContext = (
         dispose: async () => {},
         events: {
           emit: async (name: string, data: unknown) => {
+            if (setup?.emit !== undefined) {
+              await setup.emit(name, data)
+            }
             setup?.emitted.push({ name, data })
           }
         }
@@ -130,7 +141,11 @@ const makeContext = (
       callback: (event: unknown) => Promise<void> | void
     ) => {
       setup?.hooks.push({ name, callback })
-      return { dispose: async () => {} }
+      return {
+        dispose: async () => {
+          setup?.onHookDispose?.()
+        }
+      }
     }
   }
 })
@@ -371,6 +386,68 @@ describe("V2 tool adapter", () => {
     expect(result.metadata?.error).toBe(true)
   })
 
+  it("fails closed when a session location cannot be resolved", async () => {
+    const context = {
+      location: { directory: "/plugin", project: { directory: "/workspace" } }
+    } as never
+    await expect(resolveSessionLocation(context, "ses_1")).rejects.toThrow()
+  })
+
+  it("refuses a captured tool executor after its registration is disposed", async () => {
+    let calls = 0
+    const definition = tool({
+      description: "Lifecycle probe",
+      args: {},
+      async execute() {
+        calls += 1
+        return "ran"
+      }
+    })
+    const registered: CapturedTool[] = []
+    const registration = await registerV2Tools(makeContext(registered) as never, [
+      { name: "lifecycle_probe", definition }
+    ])
+    await registration.dispose()
+    const result = await registered[0]!.execute({}, makeToolContext())
+    expect(calls).toBe(0)
+    expect(result.metadata?.error).toBe(true)
+    expect(String(result.content)).toContain("disposed")
+  })
+
+  it("does not execute a tool that was awaiting session lookup when disposed", async () => {
+    let calls = 0
+    let releaseSession!: () => void
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve
+    })
+    const definition = tool({
+      description: "Suspended lifecycle probe",
+      args: {},
+      async execute() {
+        calls += 1
+        return "ran"
+      }
+    })
+    const registered: CapturedTool[] = []
+    const context = makeContext(registered) as {
+      session: { get: (input: { sessionID: string }) => Promise<unknown> }
+    } & Record<string, unknown>
+    context.session.get = async () => {
+      await sessionGate
+      return { location: { directory: "/session-dir" } }
+    }
+    const registration = await registerV2Tools(context as never, [
+      { name: "suspended_lifecycle_probe", definition }
+    ])
+    const pending = registered[0]!.execute({}, makeToolContext())
+    await registration.dispose()
+    releaseSession()
+    const result = await pending
+    expect(calls).toBe(0)
+    expect(result.metadata?.error).toBe(true)
+    expect(String(result.content)).toContain("disposed")
+  })
+
   it("declares the requested permission on the V2 definition", async () => {
     const definition = tool({
       description: "Writes",
@@ -552,10 +629,287 @@ describe("LSP integration", () => {
         input: { filePath: file },
         result: { metadata: { cellType: "code" } }
       })
+      await hook?.callback({
+        tool: "third_party.ipynb_cell_move",
+        status: "completed",
+        input: { filePath: file, fromIndex: 0, toIndex: 1 },
+        result: { metadata: { cellType: "code" } }
+      })
+      expect(setup.emitted).toEqual([])
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("uses the session directory when refreshing a notebook sidecar", async () => {
+    const pluginDir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-plugin-location-"))
+    const sessionDir = path.join(pluginDir, "sub")
+    fs.mkdirSync(sessionDir)
+    const file = path.join(sessionDir, "notebook.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {
+        kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+        language_info: { name: "python", file_extension: ".py" }
+      },
+      cells: [{ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: "x = 1" }]
+    }))
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: sessionDir }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: pluginDir, project: { directory: pluginDir, canonical: pluginDir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const sidecar = await materializeVirtualDocument(
+        buildNotebookVirtualDocument(JSON.parse(fs.readFileSync(file, "utf8")) as never, { filePath: file }),
+        sessionDir
+      )
+      const edited = JSON.parse(fs.readFileSync(file, "utf8")) as { cells: Array<{ source: string }> }
+      edited.cells[0]!.source = "x = 2"
+      fs.writeFileSync(file, JSON.stringify(edited))
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result: { metadata: { changed: true, cellType: "code" } }
+      })
+      expect(fs.readFileSync(sidecar.path, "utf8")).toContain("x = 2")
+      expect(setup.emitted).toEqual([{ name: "changed", data: { filePath: file } }])
+      await cleanup?.()
+      expect(fs.existsSync(sidecar.path)).toBe(false)
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(pluginDir, { recursive: true, force: true })
+      fs.rmSync(sessionDir, { recursive: true, force: true })
+    }
+  })
+
+  it("drains an in-flight hook before disposing its registration", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-lifecycle-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "markdown", metadata: {}, source: "# Title" }]
+    }))
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    let hookDisposed = false
+    setup.onHookDispose = () => { hookDisposed = true }
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { entered = resolve })
+    setup.emit = async () => {
+      entered()
+      await gate
+    }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const pending = Promise.resolve(hook?.callback({
+        tool: "ipynb_edit",
+        status: "completed",
+        input: { filePath: file },
+        result: { metadata: { changed: true, cellType: "markdown" } }
+      }))
+      await started
+      const disposing = Promise.resolve(cleanup?.())
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+      expect(hookDisposed).toBe(false)
+      release()
+      await pending
+      await disposing
+      expect(hookDisposed).toBe(true)
+    } finally {
+      release()
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("waits for the changed event before completing the hook", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-changed-wait-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "markdown", metadata: {}, source: "# Title" }]
+    }))
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { entered = resolve })
+    setup.emit = async () => {
+      entered()
+      await gate
+    }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      let completed = false
+      const pending = Promise.resolve(hook?.callback({
+        tool: "ipynb_edit",
+        status: "completed",
+        input: { filePath: file },
+        result: { metadata: { changed: true, cellType: "code" } }
+      })).then(() => { completed = true })
+      await started
+      const completedBeforeRelease = await Promise.race([
+        pending.then(() => true),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), 50))
+      ])
+      expect(completedBeforeRelease).toBe(false)
+      release()
+      await pending
+      expect(completed).toBe(true)
       expect(setup.emitted).toEqual([{ name: "changed", data: { filePath: file } }])
     } finally {
       if (cleanup) await cleanup()
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("attaches a changed-event emission failure to the result", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-changed-fail-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "markdown", metadata: {}, source: "# Title" }]
+    }))
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = {
+      rpc: [],
+      hooks: [],
+      emitted: [],
+      emit: async () => { throw new Error("changed emit failed") }
+    }
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }, setup),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const result: { content: string; metadata: Record<string, unknown> } = {
+        content: "Edited",
+        metadata: { changed: true, cellType: "markdown" }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        status: "completed",
+        input: { filePath: file },
+        result
+      })
+      expect(result.metadata.notebookWarnings).toEqual([
+        expect.objectContaining({ source: "cleanup", message: "changed emit failed" })
+      ])
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("RPC document errors", () => {
+  const setupRpc = async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-rpc-errors-"))
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    const context = {
+      ...makeContext([], [], { value: false }, { lspDiagnostics: false }, setup),
+      location: {
+        directory: dir,
+        project: { directory: dir, canonical: dir }
+      }
+    }
+    const cleanup = await plugin.setup(context as never)
+    const dispose = typeof cleanup === "function" ? cleanup : async () => {}
+    const document = setup.rpc[0]!.handlers.document!
+    const errors: Array<{ code: string; message: string; data: unknown }> = []
+    const rpcContext = {
+      error: (code: string, message: string, data: unknown) => {
+        errors.push({ code, message, data })
+        return { error: code, message, data }
+      }
+    }
+    return {
+      dir,
+      cleanup: dispose,
+      errors,
+      call: (filePath: string) => document({ filePath }, rpcContext)
+    }
+  }
+
+  it("returns outside_worktree for a path outside the session root", async () => {
+    const rpc = await setupRpc()
+    try {
+      const result = await rpc.call(path.join(rpc.dir, "..", "outside.ipynb"))
+      expect(result).toEqual({
+        error: "outside_worktree",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      expect(rpc.errors[0]?.code).toBe("outside_worktree")
+      expect(rpc.errors[0]?.data).toEqual({ message: rpc.errors[0]?.message })
+    } finally {
+      await rpc.cleanup()
+      fs.rmSync(rpc.dir, { recursive: true, force: true })
+    }
+  })
+
+  it("returns not_found for a missing notebook inside the session root", async () => {
+    const rpc = await setupRpc()
+    try {
+      const result = await rpc.call(path.join(rpc.dir, "missing.ipynb"))
+      expect(result).toEqual({
+        error: "not_found",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      expect(rpc.errors[0]?.code).toBe("not_found")
+      expect(rpc.errors[0]?.data).toEqual({ message: rpc.errors[0]?.message })
+    } finally {
+      await rpc.cleanup()
+      fs.rmSync(rpc.dir, { recursive: true, force: true })
+    }
+  })
+
+  it("returns invalid_notebook for malformed JSON inside the session root", async () => {
+    const rpc = await setupRpc()
+    try {
+      const file = path.join(rpc.dir, "broken.ipynb")
+      fs.writeFileSync(file, "{not json")
+      const result = await rpc.call(file)
+      expect(result).toEqual({
+        error: "invalid_notebook",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      expect(rpc.errors[0]?.code).toBe("invalid_notebook")
+      expect(rpc.errors[0]?.data).toEqual({ message: rpc.errors[0]?.message })
+    } finally {
+      await rpc.cleanup()
+      fs.rmSync(rpc.dir, { recursive: true, force: true })
     }
   })
 })

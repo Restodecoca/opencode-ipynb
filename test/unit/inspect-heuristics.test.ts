@@ -16,6 +16,7 @@ import {
 } from "../../src/services/NotebookInspectService.js"
 import type { CodeCellRaw, MarkdownCellRaw, RawCellRaw } from "../../src/domain/cell.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
+import { inspectCell } from "../../src/format/diagnostics.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 
@@ -297,6 +298,24 @@ describe("formatInspectSummary > reproducibility section", () => {
     expect(sectionStart).toBeGreaterThan(-1)
     expect(sectionStart).toBeGreaterThan(tableEnd)
   })
+describe("inspectCell > source lines", () => {
+  it("counts physical lines for CR, LF, CRLF, empty, and trailing-newline sources", () => {
+    const cases: ReadonlyArray<readonly [string, number, string]> = [
+      ["", 0, "(empty)"],
+      ["one", 1, "one"],
+      ["one\n", 1, "one"],
+      ["one\r\ntwo\r", 2, "one"],
+      ["one\u2028two", 2, "one"],
+      ["\n\n", 2, "(empty)"]
+    ]
+    for (const [source, sourceLines, firstLine] of cases) {
+      const inspected = inspectCell(markdownCell(source), 0)
+      expect(inspected.sourceLines).toBe(sourceLines)
+      expect(inspected.firstLine).toBe(firstLine)
+    }
+  })
+})
+
 describe("formatInspectSummary > bounded metadata", () => {
   it("truncates metadata JSON to the configured cap", () => {
     const notebook = buildNotebook([codeCell("x = 1")])

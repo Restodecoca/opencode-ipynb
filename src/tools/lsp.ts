@@ -1,4 +1,5 @@
 import { z } from "zod"
+import * as path from "node:path"
 import {
   rethrowPermissionDenied,
   tool,
@@ -48,6 +49,9 @@ export const ipynbLspTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     context.abort.throwIfAborted()
     const pluginOpts = resolveToolOptions(context)
+    const requestedAbsolute = path.isAbsolute(input.filePath)
+      ? input.filePath
+      : path.resolve(context.directory, input.filePath)
     try {
       await assertReadPermission(context, input.filePath)
     } catch (error) {
@@ -74,7 +78,12 @@ export const ipynbLspTool = tool({
           worktree: context.worktree,
           allowOutsideWorktree: pluginOpts.allowOutsideWorktree === true,
           options: pluginOpts,
-          resolvePython: input.operation !== "materialize"
+          resolvePython: input.operation !== "materialize",
+          assertReadPermission: async (canonicalPath) => {
+            if (canonicalPath !== requestedAbsolute) {
+              await assertReadPermission(context, canonicalPath)
+            }
+          }
         },
         input.filePath
       )

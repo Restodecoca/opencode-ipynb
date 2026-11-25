@@ -1,0 +1,151 @@
+import { describe, expect, it } from "bun:test"
+import { formatCellMarkdown, formatCellMarkdownDetailed } from "../../src/format/markdown.js"
+import { boundJsonValue, formatOutputs, formatOutputsDetailed } from "../../src/format/outputs.js"
+import type { CodeCellRaw } from "../../src/domain/cell.js"
+
+const codeCell = (outputs: ReadonlyArray<Record<string, unknown>>): CodeCellRaw => ({
+  cell_type: "code",
+  execution_count: 1,
+  metadata: {},
+  outputs: [...outputs],
+  source: "x"
+})
+
+describe("boundJsonValue > UTF-16 budgets", () => {
+  it("counts code points and never emits a lone surrogate", () => {
+    const bounded = boundJsonValue("😀😀", 2) as string
+    expect(bounded).toBe("😀😀")
+    expect((bounded as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+    const one = boundJsonValue("😀😀", 1) as string
+    expect(one).toBe("😀…")
+    expect((one as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+  })
+})
+
+describe("formatOutputs > text MIME arrays", () => {
+  it("joins text/* arrays instead of pretty-printing a JSON array", async () => {
+    const cell = codeCell([
+      {
+        output_type: "display_data",
+        data: {
+          "text/html": ["<b>first</b>", "\n<b>second</b>"],
+          "TEXT/PLAIN": ["first\n", "second"],
+          "application/javascript": ["first();", "\nsecond();"],
+          "application/json": [{ keep: "json" }]
+        },
+        metadata: {}
+      }
+    ])
+
+    const rendered = formatOutputs(cell)
+    expect(rendered).toContain("<b>first</b>\n<b>second</b>")
+    expect(rendered).toContain("first\nsecond")
+    expect(rendered).toContain("first();\nsecond();")
+    expect(rendered).toContain('"keep": "json"')
+    expect(rendered).not.toContain('"first\\n"')
+    expect(rendered).not.toContain('"<b>first</b>"')
+
+    const detailed = await formatOutputsDetailed(cell)
+    expect(detailed.rendered).toContain("<b>first</b>\n<b>second</b>")
+    expect(detailed.rendered).not.toContain('"<b>first</b>"')
+  })
+})
+
+describe("formatOutputs > MIME case handling", () => {
+  it("recognizes uppercase image MIME types and omits their payload", () => {
+    const rendered = formatOutputs(
+      codeCell([
+        {
+          output_type: "display_data",
+          data: { "IMAGE/PNG": "QUJDRA==" },
+          metadata: {}
+        }
+      ])
+    )
+
+    expect(rendered).toContain("IMAGE/PNG")
+    expect(rendered).toContain("omitted by default")
+    expect(rendered).not.toContain("QUJDRA==")
+  })
+})
+
+describe("formatOutputs > bounded JSON objects", () => {
+  it("preserves an own __proto__ key without changing the bounded object's prototype", () => {
+    const value = JSON.parse('{"__proto__":{"polluted":"yes"},"keep":1}') as Record<string, unknown>
+    const rendered = formatOutputs(
+      codeCell([
+        {
+          output_type: "display_data",
+          data: { "application/json": value },
+          metadata: {}
+        }
+      ]),
+      { maxOutputChars: 4_000 }
+    )
+
+    expect(rendered).toContain('"__proto__": {')
+    expect(rendered).toContain('"polluted": "yes"')
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+  })
+})
+
+describe("formatCellMarkdownDetailed > attachment names", () => {
+  it("uses a safe basename for attachment filenames", async () => {
+    const formatted = await formatCellMarkdownDetailed(
+      {
+        cell_type: "markdown",
+        metadata: {},
+        source: "![x](attachment:plot.png)",
+        attachments: {
+          "plot.png": {
+            "image/png": "QUJD"
+          }
+        }
+      },
+      0,
+      { output: { includeImages: true } }
+    )
+    expect(formatted.attachments[0]?.filename).toBe("plot.png")
+
+    const unsafe = await formatCellMarkdownDetailed(
+      {
+        cell_type: "markdown",
+        metadata: {},
+        source: "![x](attachment:evil.png)",
+        attachments: JSON.parse(
+          '{"evil.png":{"image/png":"QUJD"},"../evil]\\n.png":{"image/png":"QUJD"}}'
+        )
+      },
+      0,
+      { output: { includeImages: true } }
+    )
+    expect(unsafe.attachments.map((attachment) => attachment.filename ?? "")).toContain("evil].png")
+    expect(unsafe.attachments.every((attachment) => !(attachment.filename ?? "").includes("/"))).toBe(true)
+    expect(unsafe.attachments.every((attachment) => !(attachment.filename ?? "").includes("\\"))).toBe(true)
+    expect(unsafe.attachments.every((attachment) => !/[\r\n]/.test(attachment.filename ?? ""))).toBe(true)
+  })
+})
+
+describe("formatCellMarkdown > metadata bounding", () => {
+  it("bounds the metadata structure before invoking whole-value JSON serialization", () => {
+    const metadata = JSON.parse('{"blob":{}}') as Record<string, unknown>
+    let wholeValueSerializations = 0
+    Object.defineProperty(metadata["blob"], "toJSON", {
+      value: () => {
+        wholeValueSerializations += 1
+        return "x".repeat(1_000_000)
+      }
+    })
+
+    const rendered = formatCellMarkdown(
+      { ...codeCell([]), metadata },
+      0,
+      { includeMetadata: true, maxSourceChars: 200 }
+    )
+
+    expect(wholeValueSerializations).toBe(0)
+    expect(rendered).toContain("Metadata:")
+    expect(rendered.length).toBeLessThan(2_000)
+    expect(rendered).not.toContain("x".repeat(1_000))
+  })
+})

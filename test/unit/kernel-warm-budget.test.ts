@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -28,6 +28,42 @@ process.stdin.on("data", async (c) => {
 `
 
 describe("warm kernel request budget", () => {
+  it("arms a total request budget of three cell timeouts plus five seconds", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-budget-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, "{}")
+    const helper = path.join(dir, "helper.mjs")
+    fs.writeFileSync(helper, helperSource)
+    const manager = makeKernelManager({
+      pythonPath: process.execPath,
+      helperPath: helper,
+      workingDirectory: dir,
+      defaultTimeoutMs: 60_000
+    })
+    const originalSetTimeout = globalThis.setTimeout
+    const delays: number[] = []
+    const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number, ...args: unknown[]) => {
+      if (delay !== undefined) delays.push(delay)
+      return Reflect.apply(originalSetTimeout, globalThis, [callback, delay, ...args])
+    }) as typeof setTimeout)
+    try {
+      await Effect.runPromise(
+        manager.execute(file, {
+          filePath: file,
+          mode: "cell",
+          timeoutMs: 700,
+          save: false,
+          maxOutputChars: 2_000
+        })
+      )
+      expect(delays).toContain(3 * 700 + 5_000)
+    } finally {
+      timeoutSpy.mockRestore()
+      await Effect.runPromise(manager.disposeAll())
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   it("counts the timeout per cell, not across the whole batch", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-budget-"))
     const file = path.join(dir, "n.ipynb")

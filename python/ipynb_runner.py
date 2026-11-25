@@ -26,9 +26,14 @@ from __future__ import annotations
 MAX_ERROR_TEXT = 8_000
 MAX_RAW_OUTPUT_BYTES = 32 * 1024 * 1024
 MAX_RAW_OUTPUT_TOTAL_BYTES = 48 * 1024 * 1024
+MAX_SUMMARY_DISPLAY_ITEMS = 50
+MAX_SUMMARY_ERRORS = 20
+OUTPUT_TRUNCATION_SUFFIX = "\n... (truncated, use maxOutputChars to increase)"
 
 import json
+import math
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -82,9 +87,7 @@ def _read_request_line() -> Dict[str, Any]:
     return json.loads(line)
 
 
-def _write_response(
-    response: Dict[str, Any], nonce: Optional[str] = None
-) -> None:
+def _write_response(response: Dict[str, Any], nonce: Optional[str] = None) -> None:
     if nonce is not None:
         response["nonce"] = nonce
     sys.stdout.write(json.dumps(response))
@@ -124,13 +127,14 @@ def _run_pip_freeze(python_executable: str, timeout_s: int = 30) -> List[str]:
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     try:
-        raw = subprocess.check_output(
-            [python_executable, "-E", "-c", PIP_FREEZE_CODE],
-            cwd=tempfile.gettempdir(),
-            env=env,
-            stderr=subprocess.PIPE,
-            timeout=timeout_s,
-        )
+        with tempfile.TemporaryDirectory(prefix="opencode-ipynb-pip-") as private_cwd:
+            raw = subprocess.check_output(
+                [python_executable, "-E", "-c", PIP_FREEZE_CODE],
+                cwd=private_cwd,
+                env=env,
+                stderr=subprocess.PIPE,
+                timeout=timeout_s,
+            )
     except subprocess.CalledProcessError:
         # A venv created with --without-pip (or a bare interpreter) can still
         # run notebooks; the package list is diagnostic, so report it as empty
@@ -142,7 +146,12 @@ def _run_pip_freeze(python_executable: str, timeout_s: int = 30) -> List[str]:
 
 def _teardown_client(client: Any) -> None:
     """Release whatever the installed nbclient version exposes."""
-    for name in ("shutdown_kernel", "cleanup_kernel", "cleanup_resources"):
+    for name in (
+        "_cleanup_kernel",
+        "cleanup_kernel",
+        "cleanup_resources",
+        "shutdown_kernel",
+    ):
         method = getattr(client, name, None)
         if callable(method):
             try:
@@ -160,16 +169,60 @@ def _kernel_pid(client: Any) -> Optional[int]:
     return pid if isinstance(pid, int) and pid > 0 else None
 
 
+def _descendant_pids(root_pid: int) -> List[int]:
+    parent_of: Dict[int, int] = {}
+    proc = pathlib.Path("/proc")
+    if proc.is_dir():
+        for entry in proc.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / "stat").read_text()
+                pid = int(entry.name)
+                rest = stat[stat.rfind(")") + 2 :].split()
+                parent_of[pid] = int(rest[1])
+            except (OSError, ValueError, IndexError):
+                continue
+    else:
+        try:
+            output = subprocess.check_output(
+                ["ps", "-eo", "pid=,ppid="], text=True, timeout=5
+            )
+            for line in output.splitlines():
+                parts = line.split()
+                if len(parts) == 2:
+                    parent_of[int(parts[0])] = int(parts[1])
+        except Exception:
+            return []
+    children: Dict[int, List[int]] = {}
+    for pid, parent in parent_of.items():
+        children.setdefault(parent, []).append(pid)
+    found: List[int] = []
+    stack = list(children.get(root_pid, []))
+    while stack:
+        pid = stack.pop()
+        found.append(pid)
+        stack.extend(children.get(pid, []))
+    return found
+
+
 def _kill_kernel_process_group(client: Any) -> None:
     """Kill the kernel and every process it started.
 
     Jupyter starts the kernel in its own session, so killing the helper's
-    process group is not enough. The kernel is the leader of its own group.
+    process group is not enough. Descendants that call setsid() leave even
+    the kernel's group, so walk the process tree and kill those PIDs too.
     """
     pid = _kernel_pid(client)
     if pid is None:
         return
     kill_signal = getattr(signal, "SIGKILL", signal.SIGTERM)
+    descendants = _descendant_pids(pid)
+    for child in reversed(descendants):
+        try:
+            os.kill(child, kill_signal)
+        except Exception:
+            pass
     try:
         if hasattr(os, "killpg") and hasattr(os, "getpgid"):
             os.killpg(os.getpgid(pid), kill_signal)
@@ -418,15 +471,36 @@ def _summarize_output(out: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
-def _merge_summaries(target: Dict[str, Any], addition: Dict[str, Any]) -> None:
+def _append_bounded(existing: str, addition: str, limit: int) -> str:
+    combined = existing + addition
+    if len(combined) <= limit:
+        return combined
+    keep = max(0, limit - len(OUTPUT_TRUNCATION_SUFFIX))
+    return combined[:keep] + OUTPUT_TRUNCATION_SUFFIX
+
+
+def _merge_summaries(
+    target: Dict[str, Any],
+    addition: Dict[str, Any],
+    max_output_chars: Optional[int] = None,
+) -> None:
     """Merge a per-output summary into the per-cell accumulator."""
     for key, value in addition.items():
         if key in ("stdout", "stderr", "resultPreview"):
-            target[key] = (target.get(key, "") or "") + (value or "")
+            combined = (target.get(key, "") or "") + (value or "")
+            if max_output_chars is not None:
+                combined = _append_bounded("", combined, max_output_chars)
+            target[key] = combined
         elif key == "displayData":
             target.setdefault("displayData", []).extend(value)
+            if len(target["displayData"]) > MAX_SUMMARY_DISPLAY_ITEMS:
+                target["displayData"] = target["displayData"][
+                    -MAX_SUMMARY_DISPLAY_ITEMS:
+                ]
         elif key == "errors":
             target.setdefault("errors", []).extend(value)
+            if len(target["errors"]) > MAX_SUMMARY_ERRORS:
+                target["errors"] = target["errors"][-MAX_SUMMARY_ERRORS:]
 
 
 def _build_cell_summary(
@@ -458,14 +532,9 @@ def _build_cell_summary(
             summary["rawOutputsOmitted"] = True
     for out in raw_outputs:
         addition = _summarize_output(out)
-        _merge_summaries(summary, addition)
+        _merge_summaries(summary, addition, max_output_chars)
     if "errors" in summary and summary["errors"]:
         summary["status"] = "error"
-    for key in ("stdout", "stderr", "resultPreview"):
-        if key in summary and len(summary[key]) > max_output_chars:
-            summary[key] = summary[key][:max_output_chars] + (
-                "\n... (truncated, use maxOutputChars to increase)"
-            )
     for err in summary.get("errors") or []:
         for key in ("ename", "evalue"):
             value = str(err.get(key) or "")
@@ -543,6 +612,26 @@ def _cap_raw_outputs(outputs: List[Dict[str, Any]]) -> None:
             remaining -= size
 
 
+def _cell_skip_reason(cell: Dict[str, Any]) -> Optional[str]:
+    source = cell.get("source", "")
+    if isinstance(source, list):
+        source = "".join(str(part) for part in source)
+    if not isinstance(source, str) or not source.strip():
+        return "empty"
+    tags = (cell.get("metadata") or {}).get("tags") or []
+    if isinstance(tags, list) and "skip-execution" in tags:
+        return "skip-execution"
+    return None
+
+
+def _timeout_seconds(timeout_ms: Any) -> int:
+    try:
+        milliseconds = int(timeout_ms)
+    except (TypeError, ValueError):
+        milliseconds = 120_000
+    return max(1, math.ceil(max(1, milliseconds) / 1000))
+
+
 def _run_nbclient(
     req: Dict[str, Any],
     nb: Any,
@@ -581,12 +670,25 @@ def _run_nbclient(
         }
 
     target_code_cells: List[int] = []
+    executable_cells: List[int] = []
+    skipped_cells: Dict[int, str] = {}
     for i in cell_indexes:
-        if nb.cells[i].get("cell_type") == "code":
-            target_code_cells.append(i)
+        cell = nb.cells[i]
+        if cell.get("cell_type") != "code":
+            continue
+        target_code_cells.append(i)
+        reason = _cell_skip_reason(cell)
+        if reason is None:
+            executable_cells.append(i)
+        else:
+            skipped_cells[i] = reason
 
-    timeout_s = max(1, int(req.get("timeoutMs", 120_000) / 1000))
+    timeout_ms = req.get("timeoutMs", 120_000)
+    timeout_s = _timeout_seconds(timeout_ms)
+    total_budget_s = max(0.001, float(timeout_ms) / 1000) * 3 + 5
+    deadline = time.monotonic() + total_budget_s
     kernel_name = _resolve_kernel_name(req, nb) or "python3"
+    durations_ms: Dict[int, int] = {}
     try:
         client = NotebookClient(
             nb,
@@ -603,8 +705,19 @@ def _run_nbclient(
         global _ACTIVE_CLIENT
         _ACTIVE_CLIENT = client
         with client.setup_kernel(env=_kernel_env(req)):
-            for idx in target_code_cells:
+            for idx in executable_cells:
+                if time.monotonic() > deadline:
+                    return _error_response(
+                        req,
+                        started,
+                        "CellExecutionError",
+                        "CellTimeoutError",
+                        "the one-shot request exceeded its total deadline",
+                        idx,
+                    )
+                cell_start = time.monotonic()
                 client.execute_cell(nb.cells[idx], idx)
+                durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
     except Exception as exc:
         if type(exc).__name__ == "CellTimeoutError":
             _kill_kernel_process_group(client)
@@ -636,13 +749,14 @@ def _run_nbclient(
         cell = nb.cells[i]
         if cell.get("cell_type") != "code":
             continue
+        skipped = i in skipped_cells
         outputs.append(
             _build_cell_summary(
                 cell_index=i,
                 cell=cell,
-                status="ok",
+                status="skipped" if skipped else "ok",
                 max_output_chars=int(req.get("maxOutputChars", 12_000)),
-                duration_ms=0,
+                duration_ms=0 if skipped else durations_ms.get(i, 0),
                 include_raw=bool(
                     req.get("save", False) or req.get("includeRawOutputs", False)
                 ),
@@ -652,7 +766,7 @@ def _run_nbclient(
     _cap_raw_outputs(outputs)
     return {
         "success": True,
-        "executedCells": target_code_cells,
+        "executedCells": executable_cells,
         "durationMs": int((time.time() - started) * 1000),
         "saved": False,
         "outputs": outputs,
@@ -775,9 +889,18 @@ def _run_serve_request(
         return response
 
     target_code_cells: List[int] = []
+    executable_cells: List[int] = []
+    skipped_cells: Dict[int, str] = {}
     for i in cell_indexes:
-        if nb.cells[i].get("cell_type") == "code":
-            target_code_cells.append(i)
+        cell = nb.cells[i]
+        if cell.get("cell_type") != "code":
+            continue
+        target_code_cells.append(i)
+        reason = _cell_skip_reason(cell)
+        if reason is None:
+            executable_cells.append(i)
+        else:
+            skipped_cells[i] = reason
 
     if not target_code_cells:
         response = {
@@ -790,11 +913,35 @@ def _run_serve_request(
             response["id"] = req_id
         return response
 
+    if not executable_cells:
+        outputs = [
+            _build_cell_summary(
+                cell_index=i,
+                cell=nb.cells[i],
+                status="skipped",
+                max_output_chars=int(req.get("maxOutputChars", 12_000)),
+                duration_ms=0,
+                include_raw=bool(
+                    req.get("save", False) or req.get("includeRawOutputs", False)
+                ),
+            )
+            for i in target_code_cells
+        ]
+        response = {
+            "success": True,
+            "executedCells": [],
+            "durationMs": int((time.time() - started) * 1000),
+            "outputs": outputs,
+        }
+        if req_id is not None:
+            response["id"] = req_id
+        return response
+
     # nbclient's timeout is per cell; the caller's budget covers the whole
     # request, so the request-level wall clock lives in the TypeScript layer
     # (KernelManager arms it when the payload is written). Giving each cell the
     # full budget here only bounds a runaway single cell.
-    timeout_s = max(1, int(req.get("timeoutMs", 120_000) / 1000))
+    timeout_s = _timeout_seconds(req.get("timeoutMs", 120_000))
     try:
         client.timeout = timeout_s
     except Exception:
@@ -806,7 +953,7 @@ def _run_serve_request(
     try:
         # Run each target cell through the existing kernel via execute_cell.
         # We pass the kernel client explicitly so the kernel stays warm.
-        for idx in target_code_cells:
+        for idx in executable_cells:
             cell = nb.cells[idx]
             cell_start = time.monotonic()
             client.execute_cell(cell, idx)
@@ -860,9 +1007,9 @@ def _run_serve_request(
             _build_cell_summary(
                 cell_index=i,
                 cell=cell,
-                status="ok",
+                status="skipped" if i in skipped_cells else "ok",
                 max_output_chars=int(req.get("maxOutputChars", 12_000)),
-                duration_ms=cell_durations_ms.get(i, 0),
+                duration_ms=0 if i in skipped_cells else cell_durations_ms.get(i, 0),
                 include_raw=bool(
                     req.get("save", False) or req.get("includeRawOutputs", False)
                 ),
@@ -872,7 +1019,7 @@ def _run_serve_request(
     _cap_raw_outputs(outputs)
     response = {
         "success": True,
-        "executedCells": target_code_cells,
+        "executedCells": executable_cells,
         "durationMs": int((time.time() - started) * 1000),
         "outputs": outputs,
     }
@@ -992,7 +1139,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         )
         return 0
 
-    timeout_s = max(1, int(init_req.get("timeoutMs", 120_000) / 1000))
+    timeout_s = _timeout_seconds(init_req.get("timeoutMs", 120_000))
     kernel_name = init_req.get("kernel")
     if not isinstance(kernel_name, str):
         kernel_name = None
@@ -1056,7 +1203,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         # Jupyter starts it in its own session, so the parent cannot reap it
         # from the helper's process group.
         try:
-            client.shutdown_kernel(now=True)
+            _teardown_client(client)
         except Exception:
             pass
         try:
@@ -1089,7 +1236,6 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         ready_response["id"] = init_req["id"]
     _write_response(ready_response)
 
-    _start_parent_watchdog()
     busy = threading.Event()
     incoming = _start_request_reader(client, busy)
     requests_handled = 0
@@ -1169,14 +1315,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         return 0
     finally:
         _kill_kernel_process_group(client)
-        try:
-            client.shutdown_kernel()
-        except Exception:
-            pass
-        try:
-            client.cleanup_kernel()
-        except Exception:
-            pass
+        _teardown_client(client)
     return 0
 
 
@@ -1200,6 +1339,8 @@ def _run() -> int:
         )
         sys.stdout.write("\n")
         return 0
+
+    _start_parent_watchdog()
 
     if isinstance(req, dict) and req.get("mode") == "serve":
         # _serve_mode handles validation itself so it can produce structured

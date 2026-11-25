@@ -25,6 +25,9 @@ const pluginContext = (dir: string): Plugin.Context =>
   ({
     location: { directory: dir, project: { directory: dir } },
     options: {},
+    session: {
+      get: async () => ({ location: { directory: dir } })
+    },
     permission: { assert: async () => {} },
     tool: { transform: async () => ({ dispose: async () => {} }) }
   }) as unknown as Plugin.Context

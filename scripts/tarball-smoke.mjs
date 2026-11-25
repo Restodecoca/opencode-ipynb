@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { pathToFileURL } from "node:url"
+
+const tarball = process.argv[2]
+if (tarball === undefined || !fs.existsSync(tarball)) {
+  console.error("tarball-smoke: a packed npm tarball is required")
+  process.exit(2)
+}
+
+const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-tarball-consumer-"))
+try {
+  fs.writeFileSync(
+    path.join(consumer, "package.json"),
+    JSON.stringify({ private: true, type: "module" }, null, 2) + "\n"
+  )
+  execFileSync(
+    "npm",
+    ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", tarball],
+    { cwd: consumer, stdio: "inherit" }
+  )
+
+  const installed = path.join(consumer, "node_modules", "opencode-ipynb")
+  for (const required of [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/lsp.js",
+    "dist/rpc.js",
+    "server.js",
+    "python/ipynb_runner.py",
+    "python/requirements.txt",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ]) {
+    assert.ok(fs.existsSync(path.join(installed, required)), `installed tarball is missing ${required}`)
+  }
+  for (const forbidden of [".github", "scripts", "specs", "proofs", "test", "docs", "src"]) {
+    assert.ok(!fs.existsSync(path.join(installed, forbidden)), `installed tarball contains ${forbidden}`)
+  }
+
+  fs.writeFileSync(
+    path.join(consumer, "smoke.mjs"),
+    `import assert from "node:assert/strict"
+import plugin, {
+  buildNotebookVirtualDocument,
+  makePositionMapper,
+  NotebookRpc,
+  sanitizeNotebookText,
+  toCellPosition,
+  toVirtualPosition
+} from "opencode-ipynb"
+import * as lsp from "opencode-ipynb/lsp"
+import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
+
+assert.equal(plugin.id, "opencode-ipynb")
+assert.equal(typeof plugin.setup, "function")
+assert.equal(typeof lsp.buildNotebookVirtualDocument, "function")
+assert.equal(typeof RpcExport, "object")
+assert.equal(RpcExport.id, NotebookRpc.id)
+const notebook = {
+  metadata: { language_info: { name: "python" } },
+  cells: [{ cell_type: "code", source: ["x = 1\\n", "print(x)"] }]
+}
+const document = buildNotebookVirtualDocument(notebook, { filePath: "/tmp/notebook.ipynb" })
+assert.equal(document.text, "x = 1\\nprint(x)")
+assert.equal(document.cells[0].cellIndex, 0)
+assert.deepEqual(toCellPosition(document, 1, 2), { cellIndex: 0, line: 1, character: 2 })
+assert.deepEqual(toVirtualPosition(document, 0, 1, 2), { line: 1, character: 2 })
+const mapper = makePositionMapper(document)
+assert.deepEqual(mapper.toCellPosition(0, 1), { cellIndex: 0, line: 0, character: 1 })
+assert.equal(typeof sanitizeNotebookText(document), "string")
+assert.equal(NotebookRpc.id, "opencode-ipynb")
+assert.equal(typeof NotebookRpc.methods.document, "object")
+console.log("tarball-smoke: root, lsp, rpc and server.js imports passed")
+`
+  )
+  execFileSync(process.execPath, [path.join(consumer, "smoke.mjs")], {
+    cwd: consumer,
+    stdio: "inherit"
+  })
+  await import(pathToFileURL(path.join(installed, "server.js")).href)
+  console.log("tarball-smoke: server.js import passed")
+} finally {
+  fs.rmSync(consumer, { recursive: true, force: true })
+}

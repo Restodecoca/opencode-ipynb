@@ -4,7 +4,7 @@ A community [OpenCode](https://opencode.ai) plugin that adds robust support for 
 
 > **OpenCode 2.x only.** The plugin implements the V2 plugin API and does not load on OpenCode 1.x.
 
-The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes fourteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4.0.6](https://effect.website) runtime internally, matching OpenCode 2.
+The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes fourteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4.1.5](https://effect.website) runtime internally, matching OpenCode 2.
 
 > Repository: https://github.com/Restodecoca/opencode-ipynb
 > Issues: https://github.com/Restodecoca/opencode-ipynb/issues
@@ -459,11 +459,12 @@ docs/
   contributing.md         # setup, commands, adding tools, review/release checklist
 ```
 
-The plugin targets `@opencode/plugin` 2.2.x (tested with 2.2.2). It is V2-only; there is no V1 `server()` entrypoint.
+The plugin targets `@opencode/plugin` 2.4.x (tested with 2.4.1). It is V2-only; there is no V1 `server()` entrypoint.
 
 Architecture and contribution notes:
 
 - [Architecture](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/architecture.md)
+- [Assurance](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/assurance.md)
 - [Contributing](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/contributing.md)
 - [`opencode.example.jsonc`](https://github.com/Restodecoca/opencode-ipynb/blob/main/opencode.example.jsonc) is the versioned, machine-independent local config example. The real `opencode.jsonc` is intentionally not versioned because it contains machine-specific paths.
 

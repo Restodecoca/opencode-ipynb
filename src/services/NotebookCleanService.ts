@@ -16,6 +16,8 @@ import {
 import type { CellRaw, CodeCellRaw } from "../domain/cell.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import type { PatchFailureReason, WriteMode } from "../utils/json.js"
+import { estimateBase64Bytes, isImageMime } from "../utils/mime.js"
+import { normalizeMimeValue } from "../format/outputs.js"
 
 export interface CleanOptions {
   readonly clearOutputs: boolean
@@ -180,10 +182,20 @@ const makeCleanImpl = (
                     const newData: Record<string, unknown> = {}
                     let strippedImage = false
                     for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
-                      if (k.startsWith("image/") && typeof v === "string" && v.length * 0.75 > opts.largeImageThresholdBytes) {
+                      const normalizedValue = normalizeMimeValue(k, v)
+                      if (
+                        isImageMime(k) &&
+                        typeof normalizedValue === "string" &&
+                        estimateBase64Bytes(normalizedValue) > opts.largeImageThresholdBytes
+                      ) {
                         strippedImage = true
                       } else {
-                        newData[k] = v
+                        Object.defineProperty(newData, k, {
+                          value: v,
+                          writable: true,
+                          enumerable: true,
+                          configurable: true
+                        })
                       }
                     }
                     if (strippedImage) {

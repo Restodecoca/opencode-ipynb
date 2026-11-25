@@ -18,7 +18,8 @@ import type { PathServiceShape } from "./PathService.js"
 import {
   type PermissionServiceShape
 } from "./PermissionService.js"
-import { formatOutputs, type OutputFormatOptions } from "../format/outputs.js"
+import { formatOutputs, normalizeMimeValue, type OutputFormatOptions } from "../format/outputs.js"
+import { estimateBase64Bytes, isImageMime } from "../utils/mime.js"
 import type { CellRaw, CodeCellRaw } from "../domain/cell.js"
 import type { PatchFailureReason, WriteMode } from "../utils/json.js"
 
@@ -209,14 +210,25 @@ const makeOutputImpl = (
         for (const out of code.outputs) {
           if (out["output_type"] === "error") {
             hasError = true
+            const ename = out["ename"]
+            const evalue = out["evalue"]
+            const traceback = out["traceback"]
+            if (typeof ename === "string") totalBytes += Buffer.byteLength(ename, "utf8")
+            if (typeof evalue === "string") totalBytes += Buffer.byteLength(evalue, "utf8")
+            if (Array.isArray(traceback)) {
+              for (const line of traceback) {
+                if (typeof line === "string") totalBytes += Buffer.byteLength(line, "utf8")
+              }
+            }
           }
           const data = out["data"] as Record<string, unknown> | undefined
           if (data) {
-            for (const [k, v] of Object.entries(data)) {
-              if (k.startsWith("image/")) {
+            for (const [k, rawValue] of Object.entries(data)) {
+              const v = normalizeMimeValue(k, rawValue)
+              if (isImageMime(k)) {
                 hasImage = true
                 if (typeof v === "string") {
-                  totalBytes += Math.floor((v.length * 3) / 4)
+                  totalBytes += estimateBase64Bytes(v)
                 }
               } else if (typeof v === "string") {
                 totalBytes += Buffer.byteLength(v, "utf8")

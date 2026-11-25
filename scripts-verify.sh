@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 echo "== lean proofs =="
 if command -v lake >/dev/null 2>&1; then
@@ -12,6 +14,10 @@ fi
 
 echo "== tla+ model check =="
 if [ -n "${TLA_JAR:-}" ]; then
+  if [ ! -f "$TLA_JAR" ]; then
+    echo "FAIL: TLA_JAR does not exist: $TLA_JAR" >&2
+    exit 1
+  fi
   tlc() { java -cp "$TLA_JAR" tlc2.TLC "$@"; }
 elif command -v tlc >/dev/null 2>&1; then
   tlc() { command tlc "$@"; }
@@ -19,32 +25,44 @@ else
   echo "SKIP: neither tlc nor TLA_JAR is available" >&2
   exit 1
 fi
-export -f tlc 2>/dev/null || true
 
 for cfg in "$root"/specs/*.cfg; do
   name="$(basename "${cfg%.cfg}")"
   expected_file="$root/specs/$name.expect"
+  model_dir="$work/$name"
+  mkdir -p "$model_dir/states"
   echo "-- $name"
-  out="$(cd "$root/specs" && tlc -config "$name.cfg" "$name.tla" -cleanup 2>&1 || true)"
+  set +e
+  out="$(cd "$root/specs" && tlc -metadir "$model_dir/states" -config "$name.cfg" "$name.tla" 2>&1)"
+  status=$?
+  set -e
   if [ -f "$expected_file" ]; then
     want="$(cat "$expected_file")"
-    if printf '%s\n' "$out" | grep -qF "$want"; then
-      echo "   ok (expected: $want)"
-      continue
+    if [ "$status" -eq 0 ] || ! printf '%s\n' "$out" | grep -qF "$want"; then
+      echo "FAIL $name: TLC exited $status; expected nonzero and '$want'" >&2
+      printf '%s\n' "$out" | tail -20 >&2
+      exit 1
     fi
-    echo "FAIL $name: expected '$want'" >&2
+    echo "   ok (TLC exit $status; expected: $want)"
+    continue
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "FAIL $name: TLC exited $status" >&2
     printf '%s\n' "$out" | tail -20 >&2
     exit 1
   fi
-  if printf '%s\n' "$out" | grep -qE '^(Error|Temporal properties were violated)'; then
-    echo "FAIL $name" >&2
+  if ! printf '%s\n' "$out" | grep -q 'Model checking completed. No error has been found.'; then
+    echo "FAIL $name: TLC did not report a completed model check" >&2
+    printf '%s\n' "$out" | tail -20 >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$out" | grep -qE 'states generated'; then
+    echo "FAIL $name: TLC produced no state count" >&2
     printf '%s\n' "$out" | tail -20 >&2
     exit 1
   fi
   printf '%s\n' "$out" | grep -E 'states generated' | tail -1 | sed 's/^/   /'
 done
-
-rm -f "$root"/specs/*_TTrace_*.bin "$root"/specs/*_TTrace_*.tla
 
 echo "== tla+ vacuity probes =="
 "$root/scripts-vacuity.sh"

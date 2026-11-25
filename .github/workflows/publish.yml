@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
   id-token: write
 
 concurrency:
@@ -32,6 +33,11 @@ jobs:
             echo "Release tag $GITHUB_REF_NAME does not match package.json version $VERSION"
             exit 1
           fi
+
+      - name: Verify commit passed all release gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-release-gates.py
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2

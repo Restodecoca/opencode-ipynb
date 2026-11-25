@@ -1,10 +1,28 @@
 import { stripAnsi } from "./ansi.js"
+import { codePointLength, sliceCodePoints } from "./truncate.js"
 
 export const sanitizeInline = (text: string): string =>
   stripAnsi(text)
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/[`<>]/g, "'")
+
+// Inline labels are rendered as Markdown by the host. Keep terminal controls
+// out as above, then escape the delimiters that can turn untrusted output into
+// links, images, emphasis, or entity-decoded markup.
+export const sanitizeMarkdownInline = (text: string): string =>
+  sanitizeInline(text)
+    .replace(/&/g, "&amp;")
+    .replace(/([\\[\]()*_~!])/g, "\\$1")
+
+export const sanitizeAttachmentFilename = (name: string): string => {
+  const basename = name.split(/[\\/]/).pop() ?? ""
+  const cleaned = basename
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
+    .replace(/[<>:"|?*]/g, "_")
+    .trim()
+  return cleaned === "" || /^\.+$/.test(cleaned) ? "attachment" : cleaned
+}
 
 const OPENER = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/
 const CLOSER = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/
@@ -53,15 +71,15 @@ export const truncateMarkdown = (
   hint: string
 ): string => {
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
-  if (normalized.length <= maxChars) return normalized
-  const budget = Math.max(0, maxChars - hint.length - MAX_FENCE * 2)
-  let cut = normalized.slice(0, budget)
+  if (codePointLength(normalized) <= maxChars) return normalized
+  const budget = Math.max(0, maxChars - codePointLength(hint) - MAX_FENCE * 2)
+  let cut = sliceCodePoints(normalized, budget)
   cut = cut.replace(/`{33,}/g, "```").replace(/~{33,}/g, "~~~")
   const open = scanOpenFence(cut)
   const closing =
     open === undefined ? "" : `\n${open.char.repeat(open.length)}\n`
   const result = `${cut.replace(/\n$/, "")}${closing}${hint}`
   return wellFormedPrefix(
-    result.length <= maxChars ? result : result.slice(0, maxChars)
+    codePointLength(result) <= maxChars ? result : sliceCodePoints(result, maxChars)
   )
 }

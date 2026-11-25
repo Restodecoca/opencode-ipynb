@@ -86,6 +86,9 @@ describe("appendWarnings surfaces collected warnings", () => {
 
     const pluginContext = {
       location: { directory: "/tmp", project: { directory: "/tmp" } },
+      session: {
+        get: async () => ({ location: { directory: "/tmp" } })
+      },
       permission: { assert: async () => {} },
       options: {}
     } as never
@@ -98,7 +101,7 @@ describe("appendWarnings surfaces collected warnings", () => {
       progress: async () => {}
     } as never
     const { toToolContext } = await import("../../src/plugin-v2.js")
-    const built = toToolContext(pluginContext, toolContext, undefined, makeWarningSink())
+    const built = await toToolContext(pluginContext, toolContext, undefined, makeWarningSink())
     expect(built.warningSink).toBeDefined()
     expect(toV2Result({ output: "done" })).toBeDefined()
   })

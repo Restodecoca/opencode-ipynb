@@ -131,7 +131,7 @@ read `process.env` for options inside tools/services.
 
 ## Known debt
 
-The services use Effect **4.0.6**, matching OpenCode 2's plugin SDK. It is a
+The services use Effect **4.1.5**, matching OpenCode 2's plugin SDK. It is a
 `peerDependency`: the build marks `effect` (and `effect/*`) external, so the
 host and the plugin share one runtime. Keep new code on the Effect 4 API
 (`Effect.gen`, `Cause.findErrorOption`, `Data.TaggedError`, etc.). Services are
@@ -266,12 +266,10 @@ themselves explicitly rather than staying silent:
   a leak. Bounding it would need an idle-kernel reaper, which changes when a
   warm kernel disappears and is deliberately not done here.
 - **Unreproduced suite failure.** One full-suite run on this branch reported a
-  single failure that was never named. Fifteen further runs (six inside a 2 GB
-  cgroup, nine as three concurrent instances, plus ten earlier ones) were
-  clean, so the cause is not memory pressure or parallelism. CI now retries the
-  suite up to three times, prints and annotates every failing test name, and
-  uploads every attempt's log, so the next occurrence is captured instead of
-  lost. Locally, capture with `bun test 2>&1 | tee run.log`.
+  single failure that was never named. The CI now runs the suite once and
+  preserves the failing log without retrying, so the next occurrence is
+  captured instead of hidden. Locally, capture with
+  `bun test 2>&1 | tee run.log`.
 - **Write-path memory.** A one-cell edit in a 17 MB / 64k-cell notebook
   measured 91-231 MB RSS and 421-585 ms over eighteen runs on this machine.
   Array nodes store item spans and only materialize the child nodes for the

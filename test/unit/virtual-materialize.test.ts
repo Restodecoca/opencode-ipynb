@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
+import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -57,6 +58,123 @@ describe("virtual notebook materialization", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("does not read an oversized existing sidecar into memory", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-large-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const target = materializedPath(file, dir)
+    const descriptor = fs.openSync(target, "w")
+    try {
+      fs.ftruncateSync(descriptor, MAX_NOTEBOOK_BYTES + 1)
+    } finally {
+      fs.closeSync(descriptor)
+    }
+    const original = fs.promises.readFile
+    let sidecarReads = 0
+    const spy = spyOn(fs.promises, "readFile").mockImplementation(((
+      targetPath: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (path.resolve(String(targetPath)) === path.resolve(target)) {
+        sidecarReads += 1
+        return Promise.reject(Object.assign(new Error("unbounded read refused"), { code: "EIO" }))
+      }
+      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(targetPath, ...rest)
+    }) as unknown as typeof fs.promises.readFile)
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      expect(sidecarReads).toBe(0)
+      expect(fs.readFileSync(materialized.path, "utf8")).toBe(document.text)
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("bounds the sidecar read even if the file grows after stat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-grow-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const target = materializedPath(file, dir)
+    fs.writeFileSync(target, "OLD")
+    const original = fs.promises.open
+    let unboundedReads = 0
+    let largestRead = 0
+    const spy = spyOn(fs.promises, "open").mockImplementation((async (...args: any[]) => {
+      const handle = await (original as any)(...args)
+      if (path.resolve(String(args[0])) !== path.resolve(target)) return handle
+      const stat = await handle.stat()
+      return {
+        stat: async () => ({ ...stat, size: 1, isFile: () => stat.isFile() }),
+        readFile: async () => {
+          unboundedReads += 1
+          return Buffer.alloc(MAX_NOTEBOOK_BYTES + 1)
+        },
+        read: async (buffer: Buffer, offset: number, length: number, position: number) => {
+          largestRead = Math.max(largestRead, length)
+          return handle.read(buffer, offset, length, position)
+        },
+        close: () => handle.close()
+      }
+    }) as typeof fs.promises.open)
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      expect(unboundedReads).toBe(0)
+      expect(largestRead).toBeGreaterThan(0)
+      expect(largestRead).toBeLessThanOrEqual(MAX_NOTEBOOK_BYTES + 1)
+      expect(fs.readFileSync(materialized.path, "utf8")).toBe(document.text)
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("fsyncs the sidecar content before rename and its directory afterwards", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-sync-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const originalOpen = fs.promises.open
+    const originalRename = fs.promises.rename
+    const events: string[] = []
+    const openSpy = spyOn(fs.promises, "open").mockImplementation((async (...args: any[]) => {
+      const handle = await (originalOpen as any)(...args)
+      const target = String(args[0])
+      if (!target.endsWith(".tmp") && target !== dir) return handle
+      return {
+        writeFile: (...writeArgs: any[]) => {
+          events.push("write")
+          return handle.writeFile(...writeArgs)
+        },
+        sync: async () => {
+          events.push(target.endsWith(".tmp") ? "sync-file" : "sync-directory")
+          await handle.sync()
+        },
+        close: () => handle.close()
+      }
+    }) as typeof fs.promises.open)
+    const renameSpy = spyOn(fs.promises, "rename").mockImplementation(((
+      from: fs.PathLike,
+      to: fs.PathLike
+    ) => {
+      events.push("rename")
+      return originalRename(from, to)
+    }) as typeof fs.promises.rename)
+    let observedEvents: string[] = []
+    try {
+      await materializeVirtualDocument(document, dir)
+      observedEvents = [...events]
+    } finally {
+      openSpy.mockRestore()
+      renameSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    expect(observedEvents).toEqual(
+      process.platform === "win32"
+        ? ["write", "sync-file", "rename"]
+        : ["write", "sync-file", "rename", "sync-directory"]
+    )
   })
 
   it("removes only the materialized sidecar", async () => {

@@ -3,7 +3,7 @@ import { killWindowsTree } from "./utils/windows.js"
 import { StringDecoder } from "node:string_decoder"
 import { sanitizeInline } from "./utils/markdown-safe.js"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, realpathSync } from "node:fs"
+import { constants as fsConstants, realpathSync, type Stats } from "node:fs"
 import * as os from "node:os"
 import * as fs from "node:fs"
 import { promises as fsp } from "node:fs"
@@ -488,6 +488,12 @@ const realFilePath = (filePath: string): string => {
   }
 }
 
+const canonicalDiagnosticPath = (filePath: string): string => {
+  const absolute = path.resolve(filePath)
+  const real = realFilePath(absolute)
+  return process.platform === "win32" ? real.toLowerCase() : real
+}
+
 export const diagnosticTempPath = (filePath: string): string =>
   path.join(
     path.dirname(realFilePath(filePath)),
@@ -687,19 +693,29 @@ export const diagnoseNotebook = async (
         process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW
       const nonBlock =
         process.platform === "win32" ? 0 : fsConstants.O_NONBLOCK
-      const handle = await fsp.open(
-        file,
-        fsConstants.O_WRONLY |
-          fsConstants.O_CREAT |
-          noFollow |
-          nonBlock,
-        0o600
-      )
+      if (existing !== undefined) {
+        await fsp.unlink(file).catch((error: unknown) => {
+          if (!isMissingPath(error)) throw error
+        })
+      }
+      let handle: Awaited<ReturnType<typeof fsp.open>> | undefined
+      let safeToRemove = false
       try {
-        const opened = await handle.stat()
+        // O_EXCL is the Windows-safe no-follow boundary: if another process
+        // installs a symlink between the checks above and this open, creation
+        // fails instead of truncating the link target.
+        handle = await fsp.open(
+          file,
+          fsConstants.O_WRONLY |
+            fsConstants.O_CREAT |
+            fsConstants.O_EXCL |
+            noFollow |
+            nonBlock,
+          0o600
+        )
+        const opened: Stats = await handle.stat()
         const uid = typeof process.getuid === "function" ? process.getuid() : undefined
         if (!opened.isFile() || opened.nlink > 1) {
-          await closeHandle(handle, file)
           throw new TempFileError(`refusing to write a linked/non-regular temp file at ${file}`)
         }
         if (
@@ -708,17 +724,31 @@ export const diagnoseNotebook = async (
             existing !== undefined &&
             (opened.mode & 0o077) !== 0)
         ) {
-          await closeHandle(handle, file)
           throw new TempFileError(`refusing a temp file with unsafe ownership/mode: ${file}`)
         }
-        await handle.truncate(0)
+        const current = await fsp.lstat(file)
+        if (
+          !current.isFile() ||
+          current.isSymbolicLink() ||
+          current.nlink > 1 ||
+          current.dev !== opened.dev ||
+          (current.ino !== 0 && opened.ino !== 0 && current.ino !== opened.ino)
+        ) {
+          throw new TempFileError(`the diagnostics temp path changed while it was opened: ${file}`)
+        }
+        safeToRemove = true
         await handle.writeFile(text, "utf8")
       } catch (error) {
-        await closeHandle(handle, file)
-        await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
-          record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
-        })
+        if (handle !== undefined) await closeHandle(handle, file)
+        if (safeToRemove) {
+          await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
+            record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
+          })
+        }
         throw error
+      }
+      if (handle === undefined) {
+        throw new TempFileError(`could not open the diagnostics temp file at ${file}`)
       }
       await closeHandle(handle, file)
     }
@@ -813,7 +843,7 @@ export const diagnoseNotebook = async (
         const itemPath = path.isAbsolute(item.file)
           ? item.file
           : path.resolve(directory, item.file)
-        if (itemPath !== path.resolve(tempFile)) continue
+        if (canonicalDiagnosticPath(itemPath) !== canonicalDiagnosticPath(tempFile)) continue
         // pyright omits `range` for a file-level report ("Code is too complex to
         // analyze", syntax errors in the file prologue). Dereferencing it threw,
         // the throw was swallowed, and EVERY diagnostic for the notebook was

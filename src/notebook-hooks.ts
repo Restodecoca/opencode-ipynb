@@ -17,13 +17,7 @@ export const diagnosableTools = new Set([
 ])
 
 export function toolName(tool: string): string {
-  const known = [...notebookMutatingTools, ...diagnosableTools]
-  if (known.includes(tool)) return tool
-  return (
-    known.find(
-      (name) => tool.endsWith(`_${name}`) || tool.endsWith(`.${name}`)
-    ) ?? tool
-  )
+  return tool
 }
 
 export const changedNotebook = (

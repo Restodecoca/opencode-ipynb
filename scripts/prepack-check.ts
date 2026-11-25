@@ -1,14 +1,10 @@
 #!/usr/bin/env bun
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
+import * as os from "node:os"
 import * as path from "node:path"
 
-interface PackFile {
-  readonly path: string
-}
-
 const root = path.resolve(import.meta.dir, "..")
-
 const required = [
   "dist/index.js",
   "dist/index.d.ts",
@@ -24,56 +20,60 @@ const required = [
   "LICENSE"
 ]
 
-const staleMarkers = [
-  "the existing notebook could not be read; refusing to overwrite it",
-  "another process replaced the notebook right after the write",
-  "nothing was changed"
-]
-
 const failures: string[] = []
-
 for (const entry of required) {
   if (!fs.existsSync(path.join(root, entry))) {
     failures.push(`${entry} is missing from the repository; run: bun run build`)
   }
 }
-
-let packed: string[] = []
-try {
-  const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
-    cwd: root,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"]
-  })
-  const parsed = JSON.parse(output) as Array<{ files?: PackFile[] }>
-  packed = (parsed[0]?.files ?? []).map((file) => file.path)
-} catch (error) {
-  failures.push(
-    `npm pack --dry-run failed: ${error instanceof Error ? error.message : String(error)}`
-  )
-}
-
-for (const entry of required) {
-  if (packed.length > 0 && !packed.includes(entry)) {
-    failures.push(`${entry} is not in the packed file set`)
-  }
-}
-
-const bundle = path.join(root, "dist", "index.js")
-if (fs.existsSync(bundle)) {
-  const text = fs.readFileSync(bundle, "utf8")
-  for (const marker of staleMarkers) {
-    if (!text.includes(marker)) {
-      failures.push(
-        `dist/index.js is stale: missing "${marker}" (run: bun run build)`
-      )
-    }
-  }
-}
-
 if (failures.length > 0) {
   for (const failure of failures) console.error(`prepack: ${failure}`)
   process.exit(1)
 }
 
-console.log(`prepack: ${packed.length} packed files, required entries present, dist is current`)
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-prepack-"))
+try {
+  let packed: string[] = []
+  try {
+    const output = execFileSync(
+      "npm",
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", temporary],
+      {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, npm_config_dry_run: "false" }
+      }
+    )
+    const parsed = JSON.parse(output) as Array<{ files?: Array<{ path: string }>; filename?: string }>
+    packed = (parsed[0]?.files ?? []).map((file) => file.path)
+    const filename = parsed[0]?.filename
+    if (filename === undefined) throw new Error("npm pack did not return a tarball filename")
+    for (const entry of required) {
+      if (!packed.includes(entry)) failures.push(`${entry} is not in the packed file set`)
+    }
+    for (const forbidden of [".github/", "scripts/", "specs/", "proofs/", "test/", "docs/"]) {
+      if (packed.some((entry) => entry.startsWith(forbidden))) {
+        failures.push(`${forbidden} must not be shipped`)
+      }
+    }
+    execFileSync(process.execPath, [path.join(root, "scripts", "tarball-smoke.mjs"), path.join(temporary, filename)], {
+      cwd: root,
+      stdio: "inherit",
+      env: { ...process.env, npm_config_dry_run: "false" }
+    })
+  } catch (error) {
+    failures.push(
+      `package verification failed: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+
+  if (failures.length > 0) {
+    for (const failure of failures) console.error(`prepack: ${failure}`)
+    process.exitCode = 1
+  } else {
+    console.log(`prepack: ${packed.length} packed files; rebuilt artifacts and tarball imports verified`)
+  }
+} finally {
+  fs.rmSync(temporary, { recursive: true, force: true })
+}

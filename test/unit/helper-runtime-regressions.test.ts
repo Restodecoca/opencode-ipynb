@@ -1,0 +1,251 @@
+import { describe, expect, it } from "bun:test"
+import * as path from "node:path"
+
+const python = "python"
+const runnerPath = path.resolve("python/ipynb_runner.py")
+
+const runPython = (source: string): { code: number; stdout: string; stderr: string } => {
+  const prelude = `
+import importlib.util
+spec = importlib.util.spec_from_file_location("ipynb_runner", ${JSON.stringify(runnerPath)})
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+`
+  const result = Bun.spawnSync([python, "-c", prelude + source], {
+    cwd: process.cwd(),
+    env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" },
+    stdout: "pipe",
+    stderr: "pipe"
+  })
+  return {
+    code: result.exitCode ?? -1,
+    stdout: result.stdout.toString(),
+    stderr: result.stderr.toString()
+  }
+}
+
+const expectPython = (source: string): void => {
+  const result = runPython(source)
+  expect(result.stderr).toBe("")
+  expect(result.code).toBe(0)
+}
+
+describe("python runner runtime regressions", () => {
+  it("bounds stream summaries while outputs are merged", () => {
+    expectPython(`
+target = {}
+for _ in range(100):
+    runner._merge_summaries(target, {"stdout": "x" * 1000}, 10)
+assert len(target["stdout"]) <= 10 + len("\\n... (truncated, use maxOutputChars to increase)")
+assert target["stdout"].count("truncated") == 1
+`)
+  })
+
+  it("bounds display and error lists while outputs are merged", () => {
+    expectPython(`
+target = {}
+for index in range(200):
+    runner._merge_summaries(target, {
+        "displayData": [{"mime": "image/png", "sizeBytes": index}],
+        "errors": [{"ename": "E", "evalue": str(index), "traceback": []}],
+    }, 100)
+assert len(target["displayData"]) <= 50
+assert len(target["errors"]) <= 20
+`)
+  })
+
+  it("tears down through the nbclient cleanup API", () => {
+    expectPython(`
+calls = []
+class Client:
+    shutdown_kernel = "immediate"
+    def _cleanup_kernel(self):
+        calls.append("cleanup")
+runner._teardown_client(Client())
+assert calls == ["cleanup"], calls
+`)
+  })
+
+  it("reports skip-execution cells as skipped instead of executed", () => {
+    expectPython(`
+import contextlib
+import sys
+import types
+
+class CellTimeoutError(Exception):
+    pass
+
+class Client:
+    def __init__(self, nb, **kwargs):
+        self.nb = nb
+        self.timeout = kwargs["timeout"]
+        self.executed = []
+    @contextlib.contextmanager
+    def setup_kernel(self, **kwargs):
+        yield
+    def execute_cell(self, cell, index):
+        if "skip-execution" in (cell.get("metadata") or {}).get("tags", []):
+            return
+        self.executed.append(index)
+
+nbclient = types.ModuleType("nbclient")
+nbclient.NotebookClient = Client
+exceptions = types.ModuleType("nbclient.exceptions")
+exceptions.CellTimeoutError = CellTimeoutError
+sys.modules["nbclient"] = nbclient
+sys.modules["nbclient.exceptions"] = exceptions
+
+cells = [
+    {"cell_type": "code", "metadata": {"tags": ["skip-execution"]}, "outputs": [], "source": "raise RuntimeError()", "execution_count": None},
+    {"cell_type": "code", "metadata": {}, "outputs": [], "source": "1", "execution_count": 1},
+]
+nb = types.SimpleNamespace(cells=cells, metadata={})
+response = runner._run_nbclient({"mode": "all", "timeoutMs": 1000, "maxOutputChars": 100}, nb, "n.ipynb", runner.time.time())
+assert response["success"] is True, response
+assert response["executedCells"] == [1], response
+assert [item["status"] for item in response["outputs"]] == ["skipped", "ok"], response
+`)
+  })
+
+  it("preserves fractional timeout seconds", () => {
+    expectPython(`
+import contextlib
+import sys
+import types
+
+seen = []
+class Client:
+    def __init__(self, nb, **kwargs):
+        seen.append(kwargs["timeout"])
+    @contextlib.contextmanager
+    def setup_kernel(self, **kwargs):
+        yield
+    def execute_cell(self, cell, index):
+        pass
+
+nbclient = types.ModuleType("nbclient")
+nbclient.NotebookClient = Client
+sys.modules["nbclient"] = nbclient
+nb = types.SimpleNamespace(cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}], metadata={})
+runner._run_nbclient({"mode": "all", "timeoutMs": 1500}, nb, "n.ipynb", runner.time.time())
+assert seen == [2], seen
+`)
+  })
+
+  it("enforces one total deadline across all one-shot cells", () => {
+    expectPython(`
+import contextlib
+import sys
+import types
+
+class CellTimeoutError(Exception):
+    pass
+now = [0.0]
+runner.time.monotonic = lambda: now[0]
+
+class Client:
+    def __init__(self, nb, **kwargs):
+        self.timeout = kwargs["timeout"]
+    @contextlib.contextmanager
+    def setup_kernel(self, **kwargs):
+        yield
+    def execute_cell(self, cell, index):
+        now[0] += 2.0
+
+nbclient = types.ModuleType("nbclient")
+nbclient.NotebookClient = Client
+exceptions = types.ModuleType("nbclient.exceptions")
+exceptions.CellTimeoutError = CellTimeoutError
+sys.modules["nbclient"] = nbclient
+sys.modules["nbclient.exceptions"] = exceptions
+nb = types.SimpleNamespace(cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"} for _ in range(8)], metadata={})
+response = runner._run_nbclient({"mode": "all", "timeoutMs": 100}, nb, "n.ipynb", runner.time.time())
+assert response["success"] is False, response
+assert response["error"]["ename"] == "CellTimeoutError", response
+`)
+  })
+
+  it("kills descendants that escaped the kernel process group with setsid", () => {
+    if (process.platform === "win32") return
+    expectPython(`
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import types
+
+with tempfile.TemporaryDirectory() as directory:
+    pid_file = pathlib.Path(directory) / "escaped.pid"
+    child_code = "import os, subprocess, sys, time; p = subprocess.Popen(['sleep', '30'], start_new_session=True); open(sys.argv[1], 'w').write(str(p.pid)); time.sleep(30)"
+    root = subprocess.Popen([sys.executable, "-c", child_code, str(pid_file)], start_new_session=True)
+    escaped = None
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not pid_file.exists():
+            time.sleep(0.01)
+        assert pid_file.exists(), "child did not start"
+        escaped = int(pid_file.read_text())
+        client = types.SimpleNamespace(km=types.SimpleNamespace(provisioner=types.SimpleNamespace(pid=root.pid)))
+        runner._kill_kernel_process_group(client)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            alive = []
+            for pid in (root.pid, escaped):
+                try:
+                    os.kill(pid, 0)
+                    stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+                    state = stat[stat.rfind(")") + 2:stat.rfind(")") + 3]
+                    if state not in ("Z", "X"):
+                        alive.append(pid)
+                except (ProcessLookupError, FileNotFoundError):
+                    pass
+            if not alive:
+                break
+            time.sleep(0.02)
+        assert not alive, alive
+    finally:
+        for pid in (escaped, root.pid):
+            if pid is not None:
+                try:
+                    os.kill(pid, 9)
+                except ProcessLookupError:
+                    pass
+        root.wait(timeout=5)
+`)
+  })
+
+  it("starts the parent watchdog for one-shot requests too", () => {
+    expectPython(`
+calls = []
+runner._start_parent_watchdog = lambda: calls.append("watchdog")
+runner._read_first_request = lambda: {"filePath": "unused.ipynb", "mode": "env"}
+runner._build_env_report = lambda file_path, started: {"success": True, "executedCells": [], "durationMs": 0, "outputs": []}
+assert runner._run() == 0
+assert calls == ["watchdog"], calls
+`)
+  })
+
+  it("runs pip freeze in a private directory instead of the caller temp directory", () => {
+    expectPython(`
+import pathlib
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as caller_temp:
+    observed = {}
+    runner.tempfile.gettempdir = lambda: caller_temp
+    def check_output(*args, **kwargs):
+        cwd = pathlib.Path(kwargs["cwd"])
+        observed["cwd"] = cwd
+        observed["exists"] = cwd.is_dir()
+        return b""
+    runner.subprocess.check_output = check_output
+    assert runner._run_pip_freeze(sys.executable) == []
+    assert observed["exists"] is True
+    assert observed["cwd"] != pathlib.Path(caller_temp)
+    assert observed["cwd"].exists() is False
+`)
+  })
+})

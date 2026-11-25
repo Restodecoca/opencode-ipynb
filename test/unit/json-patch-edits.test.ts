@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { applyEdits } from "../../src/utils/json-patch.js"
+import { applyEdits, patchJsonTextDetailed, type JsonTextStyle } from "../../src/utils/json-patch.js"
 
 describe("applyEdits", () => {
   it("splices non-overlapping edits in sorted order even when given unsorted", () => {
@@ -56,7 +56,59 @@ describe("applyEdits", () => {
     ).toBe("01234BA")
   })
 
+  it("rejects an arbitrary unsorted list containing any overlap", () => {
+    const edits = Array.from({ length: 40 }, (_, index) => ({
+      start: index * 3,
+      end: index * 3 + 5,
+      text: String(index)
+    })).reverse()
+    expect(applyEdits("x".repeat(200), edits)).toBeUndefined()
+  })
+
   it("returns the text untouched for an empty edit list", () => {
     expect(applyEdits("abc", [])).toBe("abc")
+  })
+})
+
+describe("patchJsonTextDetailed > linear object insertion", () => {
+  const style: JsonTextStyle = {
+    unit: " ",
+    newline: "\n",
+    itemSeparator: ", ",
+    keySeparator: ": ",
+    ensureAscii: false
+  }
+
+  it("does not repeatedly scan nested compact subtrees for newlines", () => {
+    const depth = 300
+    const padding = "x".repeat(2_000)
+    let value: unknown = { leaf: 1 }
+    for (let index = 0; index < depth; index += 1) {
+      value = { padding, next: value }
+    }
+    const text = JSON.stringify(value)
+    const next = JSON.parse(text) as Record<string, unknown>
+    let cursor = next
+    for (let index = 0; index < depth; index += 1) {
+      cursor = cursor["next"] as Record<string, unknown>
+    }
+    cursor["leaf"] = 2
+
+    const boxed = new String(text)
+    let characterReads = 0
+    Object.defineProperty(boxed, "charCodeAt", {
+      value: (index: number) => {
+        characterReads += 1
+        return text.charCodeAt(index)
+      }
+    })
+    const started = performance.now()
+    const result = patchJsonTextDetailed(boxed as unknown as string, next, { style })
+    const elapsed = performance.now() - started
+
+    expect(result.reason).toBeUndefined()
+    expect(JSON.parse(result.text!)).toEqual(next)
+    expect(characterReads).toBeLessThan(text.length * 4)
+    expect(elapsed).toBeLessThan(300)
   })
 })

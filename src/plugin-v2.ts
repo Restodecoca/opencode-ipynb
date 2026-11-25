@@ -28,6 +28,10 @@ export interface V2ToolRegistration {
   readonly permission?: string
 }
 
+export interface V2ToolLifecycle {
+  disposed: boolean
+}
+
 export interface V2FileContent {
   readonly type: "file"
   readonly uri: string
@@ -54,6 +58,30 @@ const conditionalRequirements: Record<string, ReadonlyArray<Record<string, unkno
       properties: { operation: { enum: ["read", "read_error", "clear_cell"] } },
       required: ["cellIndex"]
     }
+  ],
+  ipynb_run: [
+    {
+      properties: { mode: { enum: ["cell", "from"] } },
+      required: ["mode", "cellIndex"]
+    },
+    {
+      properties: { mode: { enum: ["range"] } },
+      required: ["mode", "start", "end"]
+    },
+    {
+      properties: { mode: { enum: ["all"] } },
+      required: ["mode"]
+    }
+  ],
+  ipynb_kernel: [
+    {
+      properties: { action: { enum: ["restart", "shutdown"] } },
+      required: ["action", "filePath"]
+    },
+    {
+      properties: { action: { enum: ["list", "status"] } },
+      required: ["action"]
+    }
   ]
 }
 
@@ -77,22 +105,60 @@ const jsonSchemaFor = (
               { required: ["start", "end"], not: { required: ["cellIndex"] } }
             ]
           }
-        : {
-            anyOf: [
-              {
-                properties: {
-                  operation: { enum: ["read", "read_error", "clear_cell"] }
+        : name === "ipynb_outputs"
+          ? {
+              anyOf: [
+                {
+                  properties: {
+                    operation: { enum: ["read", "read_error", "clear_cell"] }
+                  },
+                  required: ["operation", "cellIndex"]
                 },
-                required: ["operation", "cellIndex"]
-              },
-              {
-                properties: {
-                  operation: { enum: ["list", "clear_all"] }
-                },
-                required: ["operation"]
+                {
+                  properties: {
+                    operation: { enum: ["list", "clear_all"] }
+                  }
+                }
+              ]
+            }
+          : name === "ipynb_run"
+            ? {
+                anyOf: [
+                  {
+                    properties: { mode: { enum: ["cell", "from"] } },
+                    required: ["mode", "cellIndex"],
+                    not: { anyOf: [{ required: ["start"] }, { required: ["end"] }] }
+                  },
+                  {
+                    properties: { mode: { enum: ["range"] } },
+                    required: ["mode", "start", "end"],
+                    not: { required: ["cellIndex"] }
+                  },
+                  {
+                    properties: { mode: { enum: ["all"] } },
+                    required: ["mode"],
+                    not: {
+                      anyOf: [
+                        { required: ["cellIndex"] },
+                        { required: ["start"] },
+                        { required: ["end"] }
+                      ]
+                    }
+                  }
+                ]
               }
-            ]
-          }
+            : {
+                anyOf: [
+                  {
+                    properties: { action: { enum: ["restart", "shutdown"] } },
+                    required: ["action", "filePath"]
+                  },
+                  {
+                    properties: { action: { enum: ["list", "status"] } },
+                    required: ["action"]
+                  }
+                ]
+              }
   return {
     ...generated,
     ...(strict.additionalProperties === false ? { additionalProperties: false } : {}),
@@ -148,46 +214,71 @@ export const toV2Result = (result: ToolResult): V2ToolResult => {
   return Object.keys(metadata).length > 0 ? { content, metadata } : { content }
 }
 
-export const toToolContext = (
+export interface SessionLocation {
+  readonly directory: string
+  readonly worktree: string
+}
+
+export const resolveSessionLocation = async (
+  pluginContext: Plugin.Context,
+  sessionID?: string
+): Promise<SessionLocation> => {
+  if (sessionID === undefined) {
+    return {
+      directory: pluginContext.location.directory,
+      worktree: pluginContext.location.project.directory
+    }
+  }
+  const session = await pluginContext.session.get({ sessionID })
+  return {
+    directory: session.location.directory,
+    worktree: pluginContext.location.project.directory
+  }
+}
+
+export const toToolContext = async (
   pluginContext: Plugin.Context,
   context: V2ToolContext,
   pluginOptions: unknown,
   warningSink?: WarningSink
-): ToolContext => ({
-  sessionID: context.sessionID,
-  messageID: context.messageID,
-  agent: context.agent,
-  directory: pluginContext.location.directory,
-  worktree: pluginContext.location.project.directory,
-  abort: context.signal,
-  pluginOptions,
-  pluginScope: pluginContext,
-  warningSink,
-  metadata: (input) => {
-    void context
-      .progress({
-        ...(input.metadata ?? {}),
-        ...(input.title === undefined ? {} : { title: input.title })
+): Promise<ToolContext> => {
+  const location = await resolveSessionLocation(pluginContext, context.sessionID)
+  return {
+    sessionID: context.sessionID,
+    messageID: context.messageID,
+    agent: context.agent,
+    directory: location.directory,
+    worktree: location.worktree,
+    abort: context.signal,
+    pluginOptions,
+    pluginScope: pluginContext,
+    warningSink,
+    metadata: (input) => {
+      void context
+        .progress({
+          ...(input.metadata ?? {}),
+          ...(input.title === undefined ? {} : { title: input.title })
+        })
+        .catch(() => {})
+    },
+    ask: async (input) => {
+      const action = input.permission === "bash" ? "shell" : input.permission
+      await pluginContext.permission.assert({
+        sessionID: context.sessionID as PermissionAssertInput["sessionID"],
+        agent: context.agent as PermissionAssertInput["agent"],
+        source: {
+          type: "tool",
+          messageID: context.messageID,
+          id: context.id
+        },
+        action,
+        resources: [...input.patterns],
+        save: [...input.always],
+        metadata: input.metadata
       })
-      .catch(() => {})
-  },
-  ask: async (input) => {
-    const action = input.permission === "bash" ? "shell" : input.permission
-    await pluginContext.permission.assert({
-      sessionID: context.sessionID as PermissionAssertInput["sessionID"],
-      agent: context.agent as PermissionAssertInput["agent"],
-      source: {
-        type: "tool",
-        messageID: context.messageID,
-        id: context.id
-      },
-      action,
-      resources: [...input.patterns],
-      save: [...input.always],
-      metadata: input.metadata
-    })
+    }
   }
-})
+}
 
 const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
   const rendered = warnings
@@ -217,9 +308,12 @@ export const toV2Tool = (
   pluginContext: Plugin.Context,
   registration: V2ToolRegistration,
   pluginOptions: unknown = pluginContext.options,
-  warningSink?: WarningSink
+  warningSink?: WarningSink,
+  lifecycle?: V2ToolLifecycle,
+  onSessionLocation?: (location: SessionLocation) => void
 ): V2ToolInfo => {
   const argsSchema = z.object(registration.definition.args).strict()
+  const isDisposed = (): boolean => lifecycle?.disposed === true
   return {
     name: registration.name,
     description: registration.definition.description,
@@ -231,6 +325,10 @@ export const toV2Tool = (
         : { permission: registration.permission })
     },
     async execute(rawInput, context) {
+      if (isDisposed()) {
+        const message = "the plugin registration was disposed; nothing was changed"
+        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      }
       if (context.signal?.aborted) {
         const message = "the request was cancelled; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
@@ -243,9 +341,27 @@ export const toV2Tool = (
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
       const sink = warningSink ?? makeWarningSink()
+      const toolContext = await toToolContext(
+        pluginContext,
+        context,
+        pluginOptions,
+        sink
+      )
+      if (isDisposed()) {
+        const message = "the plugin registration was disposed; nothing was changed"
+        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      }
+      if (context.signal?.aborted) {
+        const message = "the request was cancelled; nothing was changed"
+        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      }
+      onSessionLocation?.({
+        directory: toolContext.directory,
+        worktree: toolContext.worktree
+      })
       const result = await registration.definition.execute(
         parsed.data as never,
-        toToolContext(pluginContext, context, pluginOptions, sink)
+        toolContext
       )
       const warnings = sink.drain()
       if (warnings.length === 0) return toV2Result(result)
@@ -257,12 +373,33 @@ export const toV2Tool = (
 export const registerV2Tools = async (
   context: Plugin.Context,
   registrations: ReadonlyArray<V2ToolRegistration>,
-  pluginOptions: unknown = context.options
-) =>
-  context.tool.transform((editor) => {
-    for (const registration of registrations) {
-      editor.add(toV2Tool(context, registration, pluginOptions))
+  pluginOptions: unknown = context.options,
+  onSessionLocation?: (location: SessionLocation) => void
+) => {
+  const lifecycle: V2ToolLifecycle = { disposed: false }
+  const registration = await context.tool.transform((editor) => {
+    for (const entry of registrations) {
+      editor.add(
+        toV2Tool(
+          context,
+          entry,
+          pluginOptions,
+          undefined,
+          lifecycle,
+          onSessionLocation
+        )
+      )
     }
   })
+  let disposal: Promise<void> | undefined
+  return {
+    dispose: async (): Promise<void> => {
+      if (disposal !== undefined) return disposal
+      lifecycle.disposed = true
+      disposal = registration.dispose()
+      await disposal
+    }
+  }
+}
 
 export type V2Registration = Awaited<ReturnType<typeof registerV2Tools>>

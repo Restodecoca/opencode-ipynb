@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Correctness and safety
+
+- Session-relative paths now use the session directory while worktree confinement
+  still uses the project root.
+- Notebook reads validate the opened file's canonical path and `dev`/`ino`
+  identity after opening, closing the ancestor-swap race.
+- Kernel cleanup rechecks idle state under the kernel lock, cancellation settles
+  in-flight accounting exactly once, request timers are cleared after success,
+  and one-shot helpers start the parent watchdog.
+- Python output merging enforces incremental caps; skip-execution and empty
+  cells are reported as skipped; fractional timeouts use `ceil`; one-shot
+  deadlines match the documented `3T + 5s`; detached descendants are included
+  in process-tree cleanup.
+- Diagnostic temp files use exclusive creation and identity checks; sidecar
+  fast paths enforce mode, link count, and size limits.
+- Export Markdown neutralizes active syntax in labels, summaries, errors, and
+  attachment names; Python export comments are safe against isolated CR.
+- Metadata and attachment expansion are bounded before allocation; JSON patch
+  indentation lookup is linear in the changed depth.
+- JSON Schema defaults and mode-specific requirements now match the tool
+  contracts.
+
+### Tooling and assurance
+
+- Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
+  covers npm, GitHub Actions, and pip.
+- Release publishing verifies the exact commit against all required CI gates.
+- Branch protection requires the full test, formal, audit, Linux, Windows, and
+  macOS matrix.
+- TLC exit codes are enforced, vacuity probes are inventory-checked, and the
+  tarball is rebuilt, installed, and imported before publishing.
+- Added `KernelProtocol` and no-op save models, plus UTF-16/comparator/edit
+  proofs and `docs/assurance.md`.
+
 ## 3.0.0
 
 Byte-stable writes, a hardened tool boundary, and measured performance. The one

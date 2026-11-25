@@ -33,7 +33,12 @@ const validates = (
     for (const key of required) {
       if (!(key in value)) return false
     }
-    const not = branch.not as { anyOf?: ReadonlyArray<{ required?: ReadonlyArray<string> }> } | undefined
+    const not = branch.not as
+      | { required?: ReadonlyArray<string>; anyOf?: ReadonlyArray<{ required?: ReadonlyArray<string> }> }
+      | undefined
+    if (not?.required !== undefined && not.required.every((key) => key in value)) {
+      return false
+    }
     if (not?.anyOf !== undefined) {
       const excluded = not.anyOf.some((inner) =>
         (inner.required ?? []).every((key) => key in value)
@@ -75,6 +80,37 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(
       validates(schema, { filePath: "n.ipynb", operation: "clear_cell" })
     ).toBe(false)
+  })
+
+  it("accepts ipynb_outputs without operation because list is the default", () => {
+    const schema = schemaFor("ipynb_outputs")
+    expect(validates(schema, { filePath: "n.ipynb" })).toBe(true)
+  })
+
+  it("expresses the valid argument combinations for every run mode", () => {
+    const schema = schemaFor("ipynb_run")
+    expect(validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0 })).toBe(true)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "from", cellIndex: 2 })).toBe(true)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0, end: 3 })).toBe(true)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all" })).toBe(true)
+
+    expect(validates(schema, { filePath: "n.ipynb", mode: "cell" })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "from" })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "range", end: 3 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", cellIndex: 0 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0, start: 0, end: 1 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0, end: 1, cellIndex: 0 })).toBe(false)
+  })
+
+  it("requires a file path only for kernel restart and shutdown", () => {
+    const schema = schemaFor("ipynb_kernel")
+    expect(validates(schema, { action: "restart", filePath: "n.ipynb" })).toBe(true)
+    expect(validates(schema, { action: "shutdown", filePath: "n.ipynb" })).toBe(true)
+    expect(validates(schema, { action: "list" })).toBe(true)
+    expect(validates(schema, { action: "status" })).toBe(true)
+    expect(validates(schema, { action: "restart" })).toBe(false)
+    expect(validates(schema, { action: "shutdown" })).toBe(false)
   })
 
   it("leaves tools without conditional requirements unchanged", () => {

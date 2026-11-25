@@ -1,4 +1,4 @@
-import { truncate, truncatePreview } from "../utils/truncate.js"
+import { codePointLength, sliceCodePoints, truncate, truncatePreview } from "../utils/truncate.js"
 import {
   humanBytes,
   isAttachableImageMime,
@@ -7,7 +7,7 @@ import {
 } from "../utils/mime.js"
 import { sanitizeTerminal } from "../utils/ansi.js"
 import { codeFence } from "../utils/fence.js"
-import { sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import { sanitizeInline, sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { formatAttachment } from "../utils/attachments.js"
 import { detectOutputKind } from "../domain/output.js"
 import type { CellRaw } from "../domain/cell.js"
@@ -38,20 +38,29 @@ export interface FormattedOutput {
 
 const imageNotice = (mime: string, value: string): string => {
   const bytes = estimateBase64Bytes(value)
-  return `${sanitizeInline(mime)}, ${humanBytes(bytes)}, omitted by default`
+  return `${sanitizeMarkdownInline(mime)}, ${humanBytes(bytes)}, omitted by default`
 }
 
 const boundedForSanitize = (text: string, max: number): string =>
   text.length <= max * 2 + 256 ? text : text.slice(0, max * 2 + 256)
 
-const boundJsonValue = (
+const defineOwn = (target: Record<string, unknown>, key: string, value: unknown): void => {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  })
+}
+
+export const boundJsonValue = (
   value: unknown,
   budget: number,
   depth = 0
 ): unknown => {
   if (budget <= 0 || depth > 8) return "…"
   if (typeof value === "string") {
-    return value.length <= budget ? value : `${value.slice(0, budget)}…`
+    return codePointLength(value) <= budget ? value : `${sliceCodePoints(value, budget)}…`
   }
   if (Array.isArray(value)) {
     const out: unknown[] = []
@@ -77,9 +86,16 @@ const boundJsonValue = (
         out["…"] = `${keys.length - Object.keys(out).length} more keys`
         break
       }
-      const bounded = boundJsonValue(record[key], Math.max(1, left), depth + 1)
-      out[key] = bounded
-      left -= JSON.stringify(bounded).length + key.length
+      const keyBudget = Math.max(1, left - 1)
+      const boundedKey =
+        codePointLength(key) <= keyBudget ? key : `${sliceCodePoints(key, keyBudget)}…`
+      const bounded = boundJsonValue(
+        record[key],
+        Math.max(1, left - codePointLength(boundedKey) - 2),
+        depth + 1
+      )
+      defineOwn(out, boundedKey, bounded)
+      left -= codePointLength(JSON.stringify(boundedKey)) + codePointLength(JSON.stringify(bounded)) + 1
     }
     return out
   }
@@ -98,6 +114,19 @@ const formatStream = (text: string, max: number): string => {
 const outputTextToString = (value: unknown): string =>
   Array.isArray(value) ? value.map(String).join("") : String(value ?? "")
 
+// Match nbformat 5's rejoin_lines: every string array in a non-JSON MIME
+// bundle is one logical value. JSON MIME bundles keep their array structure.
+export const normalizeMimeValue = (mime: string, value: unknown): unknown => {
+  if (!Array.isArray(value) || !value.every((part) => typeof part === "string")) {
+    return value
+  }
+  const normalizedMime = mime.toLowerCase()
+  const isJson =
+    normalizedMime === "application/json" ||
+    (normalizedMime.startsWith("application/") && normalizedMime.endsWith("+json"))
+  return isJson ? value : outputTextToString(value)
+}
+
 const shouldSaveImage = (optsInput: Partial<OutputFormatOptions>): boolean => {
   if (optsInput.includeImages === true) {
     return true
@@ -113,29 +142,31 @@ const formatDisplay = (
   opts: OutputFormatOptions
 ): string => {
   const lines: string[] = []
-  for (const [mime, value] of Object.entries(data)) {
+  for (const [mime, rawValue] of Object.entries(data)) {
+    const value = normalizeMimeValue(mime, rawValue)
     if (isImageMime(mime)) {
       if (typeof value === "string") {
         if (opts.includeImages) {
           lines.push(
-            `- ${sanitizeInline(mime)}: (base64 omitted; use ipynb_read with includeImages=true for attachments)`
+            `- ${sanitizeMarkdownInline(mime)}: (base64 omitted; use ipynb_read with includeImages=true for attachments)`
           )
         } else {
           lines.push(`- ${imageNotice(mime, value)}`)
         }
       } else {
-        lines.push(`- ${sanitizeInline(mime)}: (unsupported value type)`)
+        lines.push(`- ${sanitizeMarkdownInline(mime)}: (unsupported value type)`)
       }
     } else if (typeof value === "string") {
+      const text = outputTextToString(value)
       const t = truncate(
-        sanitizeTerminal(boundedForSanitize(value, opts.maxOutputChars)),
+        sanitizeTerminal(boundedForSanitize(text, opts.maxOutputChars)),
         opts.maxOutputChars,
         {
           key: "output",
           paramName: "maxOutputChars"
         }
       )
-      lines.push(`- ${sanitizeInline(mime)}:`)
+      lines.push(`- ${sanitizeMarkdownInline(mime)}:`)
       const fence = codeFence(t.text)
       lines.push(fence)
       lines.push(t.text)
@@ -149,7 +180,7 @@ const formatDisplay = (
         { key: "json", paramName: "maxOutputChars" }
       )
       const fence = codeFence(t.text)
-      lines.push(`- ${sanitizeInline(mime)}:`)
+      lines.push(`- ${sanitizeMarkdownInline(mime)}:`)
       lines.push(`${fence}json`)
       lines.push(t.text)
       lines.push(fence)
@@ -169,35 +200,37 @@ const formatDisplayWithAttachments = async (
   collector: DisplayCollector
 ): Promise<string> => {
   const lines: string[] = []
-  for (const [mime, value] of Object.entries(data)) {
+  for (const [mime, rawValue] of Object.entries(data)) {
+    const value = normalizeMimeValue(mime, rawValue)
     if (isImageMime(mime)) {
       if (typeof value === "string") {
         if (shouldSaveImage(optsInput) && isAttachableImageMime(mime)) {
           const att = formatAttachment(mime, value)
           collector.attachments.push(att)
           lines.push(
-            `- ${sanitizeInline(mime)}: (attached as image, ${humanBytes(Buffer.byteLength(value, "base64"))})`
+            `- ${sanitizeMarkdownInline(mime)}: (attached as image, ${humanBytes(Buffer.byteLength(value, "base64"))})`
           )
         } else if (shouldSaveImage(optsInput)) {
           lines.push(
-            `- ${sanitizeInline(mime)}: (SVG cannot be attached; open the notebook output directly)`
+            `- ${sanitizeMarkdownInline(mime)}: (SVG cannot be attached; open the notebook output directly)`
           )
         } else {
           lines.push(`- ${imageNotice(mime, value)}`)
         }
       } else {
-        lines.push(`- ${sanitizeInline(mime)}: (unsupported value type)`)
+        lines.push(`- ${sanitizeMarkdownInline(mime)}: (unsupported value type)`)
       }
     } else if (typeof value === "string") {
+      const text = outputTextToString(value)
       const t = truncate(
-        sanitizeTerminal(boundedForSanitize(value, opts.maxOutputChars)),
+        sanitizeTerminal(boundedForSanitize(text, opts.maxOutputChars)),
         opts.maxOutputChars,
         {
           key: "output",
           paramName: "maxOutputChars"
         }
       )
-      lines.push(`- ${sanitizeInline(mime)}:`)
+      lines.push(`- ${sanitizeMarkdownInline(mime)}:`)
       const fence = codeFence(t.text)
       lines.push(fence)
       lines.push(t.text)
@@ -211,7 +244,7 @@ const formatDisplayWithAttachments = async (
         { key: "json", paramName: "maxOutputChars" }
       )
       const fence = codeFence(t.text)
-      lines.push(`- ${sanitizeInline(mime)}:`)
+      lines.push(`- ${sanitizeMarkdownInline(mime)}:`)
       lines.push(`${fence}json`)
       lines.push(t.text)
       lines.push(fence)
@@ -229,7 +262,7 @@ const formatError = (
 ): string => {
   const cleaned = traceback.map(sanitizeTerminal).join("\n").trim()
   const lines: string[] = [
-    `**${sanitizeInline(ename)}**: ${sanitizeInline(evalue)}`
+    `**${sanitizeMarkdownInline(ename)}**: ${sanitizeMarkdownInline(evalue)}`
   ]
   if (cleaned.length === 0) {
     return lines.join("\n")
@@ -413,12 +446,12 @@ export const formatNotebookDiagnostics = (notebook: NotebookRaw, filePath: strin
   const ks = notebook.metadata.kernelspec
   if (ks) {
     lines.push(
-      `kernel: ${sanitizeInline(String(ks.display_name ?? ks.name ?? "?"))}`
+      `kernel: ${sanitizeMarkdownInline(String(ks.display_name ?? ks.name ?? "?"))}`
     )
   }
   const li = notebook.metadata.language_info
   if (li) {
-    lines.push(`language: ${sanitizeInline(String(li.name))}`)
+    lines.push(`language: ${sanitizeMarkdownInline(String(li.name))}`)
   }
   const codeCells = notebook.cells.filter((c) => c.cell_type === "code")
   const mdCells = notebook.cells.filter((c) => c.cell_type === "markdown")

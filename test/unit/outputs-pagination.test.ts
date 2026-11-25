@@ -425,3 +425,56 @@ describe("ipynb_read tool > swapped-range validation", () => {
   })
 
 })
+
+describe("NotebookOutputService > totalBytes", () => {
+  it("includes UTF-8 bytes from error names, values, and tracebacks", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-output-error-bytes-"))
+    try {
+      const file = writeNotebook(dir, "error.ipynb", [
+        codeCell("raise ValueError('bad')", [
+          {
+            output_type: "error",
+            ename: "ValueError",
+            evalue: "café",
+            traceback: ["Traceback", "ValueError: bad"]
+          }
+        ])
+      ])
+      const result = await runOrThrow(buildOutput(dir, dir).listOutputs(file))
+      const expected =
+        Buffer.byteLength("ValueError", "utf8") +
+        Buffer.byteLength("café", "utf8") +
+        Buffer.byteLength("Traceback", "utf8") +
+        Buffer.byteLength("ValueError: bad", "utf8")
+      expect(result.entries[0]?.totalBytes).toBe(expected)
+      expect(result.entries[0]?.hasError).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("joins text arrays and recognizes image MIME types case-insensitively", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-output-mime-bytes-"))
+    try {
+      const file = writeNotebook(dir, "mime.ipynb", [
+        codeCell("display()", [
+          {
+            output_type: "display_data",
+            data: {
+              "TEXT/PLAIN": ["café", "\n"],
+              "IMAGE/PNG": "QUJDRA=="
+            },
+            metadata: {}
+          }
+        ])
+      ])
+      const result = await runOrThrow(buildOutput(dir, dir).listOutputs(file))
+      expect(result.entries[0]?.hasImage).toBe(true)
+      expect(result.entries[0]?.totalBytes).toBe(
+        Buffer.byteLength("café\n", "utf8") + 4
+      )
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

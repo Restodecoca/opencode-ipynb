@@ -5,6 +5,7 @@ import { replaceFile } from "./utils/atomic-replace.js"
 import * as path from "node:path"
 import type { NotebookVirtualDocument } from "./lsp.js"
 import { sanitizeNotebookText } from "./notebook-diagnostics.js"
+import { MAX_NOTEBOOK_BYTES } from "./utils/limits.js"
 import { pathInside } from "./utils/paths.js"
 import { beforeRenameHook } from "./utils/rename-hook.js"
 import {
@@ -102,6 +103,56 @@ const trackSidecar = (
   return target
 }
 
+const readSidecar = async (
+  file: string,
+  sink: WarningSink | undefined
+): Promise<string | undefined> => {
+  const existing = await fsp.lstat(file).catch((error: unknown) => {
+    if (!isMissing(error)) {
+      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
+    }
+    return undefined
+  })
+  if (existing?.isDirectory()) {
+    throw new Error(`Refusing to replace a directory: ${file}`)
+  }
+  if (existing === undefined || !existing.isFile() || existing.size > MAX_NOTEBOOK_BYTES) {
+    return undefined
+  }
+  const handle = await fsp.open(file, "r").catch((error: unknown) => {
+    sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
+    return undefined
+  })
+  if (handle === undefined) return undefined
+  try {
+    const opened = await handle.stat()
+    if (!opened.isFile() || opened.size > MAX_NOTEBOOK_BYTES) return undefined
+    const capacity = Math.min(MAX_NOTEBOOK_BYTES, opened.size) + 1
+    const bytes = Buffer.allocUnsafe(capacity)
+    let total = 0
+    while (total < capacity) {
+      const read = await handle.read(bytes, total, capacity - total, total)
+      if (read.bytesRead === 0) break
+      total += read.bytesRead
+    }
+    // Filling the extra byte means the file grew after stat. Do not compare a
+    // truncated prefix or allocate an unbounded buffer to finish the read.
+    if (total === capacity) return undefined
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(0, total)
+    )
+  } catch (error) {
+    if (!isMissing(error)) {
+      sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
+    }
+    return undefined
+  } finally {
+    await handle.close().catch((error: unknown) => {
+      sink?.add(warningFrom("sidecar-cleanup", error, `closing ${file}`))
+    })
+  }
+}
+
 const writeSidecar = async (
   worktree: string,
   filePath: string,
@@ -115,45 +166,56 @@ const writeSidecar = async (
     throw new Error(`Refusing to write outside the session directory: ${target}`)
   }
   const safeTarget = path.join(directoryReal, path.basename(target))
-  const existing = await fsp.lstat(safeTarget).catch((error: unknown) => {
-    if (!isMissing(error)) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${safeTarget}`))
-    }
-    return undefined
-  })
-  if (existing?.isDirectory()) {
-    throw new Error(`Refusing to replace a directory: ${safeTarget}`)
-  }
-  if (existing?.isFile()) {
-    const current = await fsp.readFile(safeTarget, "utf8").catch((error: unknown) => {
-      if (!isMissing(error)) {
-        sink?.add(warningFrom("sidecar-cleanup", error, `reading ${safeTarget}`))
-      }
-      return undefined
-    })
-    if (current === text) {
-      return trackSidecar(rootReal, safeTarget, target)
-    }
+  const current = await readSidecar(safeTarget, sink)
+  if (current === text) {
+    return trackSidecar(rootReal, safeTarget, target)
   }
   const temp = path.join(
     directoryReal,
     `${SIDECAR_PREFIX}${randomBytes(6).toString("hex")}.tmp`
   )
   try {
-    await fsp.writeFile(temp, text, { encoding: "utf8", flag: "wx", mode: 0o600 })
+    const handle = await fsp.open(temp, "wx", 0o600)
+    try {
+      await handle.writeFile(text, "utf8")
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
     await beforeRenameHook(safeTarget)
     const freshDir = await fsp.realpath(path.dirname(safeTarget))
     if (!pathInside(rootReal, freshDir)) {
       throw new Error(`Refusing to write outside the session directory: ${freshDir}`)
     }
     const freshTarget = path.join(freshDir, path.basename(safeTarget))
+    let writtenTarget: string
     if (freshTarget !== safeTarget) {
       const moved = path.join(freshDir, path.basename(temp))
       await fsp.rename(temp, moved)
       await replaceFile(moved, freshTarget, sink)
-      return trackSidecar(rootReal, freshTarget, target)
+      writtenTarget = freshTarget
+    } else {
+      await replaceFile(temp, safeTarget, sink)
+      writtenTarget = safeTarget
     }
-    await replaceFile(temp, safeTarget, sink)
+    if (process.platform !== "win32") {
+      await fsp.open(path.dirname(writtenTarget), "r").then(async (dirHandle) => {
+        try {
+          await dirHandle.sync()
+        } finally {
+          await dirHandle.close()
+        }
+      }).catch((error: unknown) => {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            error,
+            `syncing the directory of ${writtenTarget}`
+          )
+        )
+      })
+    }
+    return trackSidecar(rootReal, writtenTarget, target)
   } catch (error) {
     await fsp.rm(temp, { force: true }).catch((cleanupError: unknown) => {
       sink?.add(warningFrom("temp-unlink", cleanupError, `left ${temp}`))

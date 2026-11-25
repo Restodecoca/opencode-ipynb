@@ -130,6 +130,36 @@ describe("formatOutputs label safety", () => {
     expect(out).not.toMatch(/^# INJECTED/m)
     expect(out).not.toContain("\u001b")
   })
+
+  it("neutralizes active Markdown in MIME labels and error values", () => {
+    const payload = "[click](javascript:alert(1)) ![pixel](https://evil.example/x)"
+    const out = formatOutputs(
+      {
+        cell_type: "code",
+        execution_count: 1,
+        metadata: {},
+        source: "x",
+        outputs: [
+          {
+            output_type: "display_data",
+            data: { [`text/plain ${payload}`]: "value" },
+            metadata: {}
+          },
+          {
+            output_type: "error",
+            ename: "Error",
+            evalue: payload,
+            traceback: []
+          }
+        ]
+      },
+      { maxOutputChars: 4_000 }
+    )
+
+    expect(out).not.toContain(payload)
+    expect(out).toContain("\\[click\\]\\(javascript:alert\\(1\\)\\)")
+    expect(out).toContain("\\!\\[pixel\\]")
+  })
 })
 
 describe("formatOutputs control bytes", () => {

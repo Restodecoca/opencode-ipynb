@@ -1,0 +1,265 @@
+import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import type { ToolContext } from "../../src/tool.js"
+import { makePathService } from "../../src/services/PathService.js"
+import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makePermissionService } from "../../src/services/PermissionService.js"
+import { makeExportImpl, MAX_EXPORT_ATTACHMENT_CHARS, type ExportFormat } from "../../src/services/NotebookExportService.js"
+
+const context = (directory: string): ToolContext =>
+  ({
+    sessionID: "test",
+    messageID: "test",
+    agent: "test",
+    directory,
+    worktree: directory,
+    abort: new AbortController().signal,
+    metadata: () => {},
+    ask: async () => {}
+  }) as unknown as ToolContext
+
+const run = async <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
+  Effect.runPromise(effect as Effect.Effect<A, E, never>)
+
+const exportCells = async (
+  cells: ReadonlyArray<unknown>,
+  format: ExportFormat,
+  outputPath?: string
+) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-audit-export-"))
+  const filePath = path.join(directory, "notebook.ipynb")
+  fs.writeFileSync(
+    filePath,
+    JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells
+    })
+  )
+  try {
+    const pathSvc = makePathService({ directory, worktree: directory, platform: process.platform })
+    const service = makeExportImpl(
+      pathSvc,
+      makeNotebookFileService(),
+      makePermissionService(context(directory))
+    )
+    const result = await run(
+      service.export(filePath, {
+        format,
+        includeOutputs: false,
+        includeErrors: true,
+        outputPath,
+        maxExportChars: 1_000_000
+      })
+    )
+    return { result, directory, filePath }
+  } catch (error) {
+    fs.rmSync(directory, { recursive: true, force: true })
+    throw error
+  }
+}
+describe("NotebookExportService > attachment expansion", () => {
+  it("expands only image destinations outside code and leaves ordinary links alone", async () => {
+    const source = [
+      "![literal](attachment:literal.png)",
+      "`![inline](attachment:inline.png)`",
+      "```md",
+      "![fenced](attachment:fenced.png)",
+      "```",
+      "![real](<attachment:plot%20(1).png>)",
+      '<img src="attachment:html.png">',
+      '<image src="attachment:literal.png">',
+      "[download](attachment:literal.png)"
+    ].join("\n")
+    const attachments = Object.fromEntries(
+      ["literal.png", "inline.png", "fenced.png", "html.png", "plot (1).png"].map((name) => [
+        name,
+        { "image/png": "QUJD" }
+      ])
+    )
+
+    let directory = ""
+    try {
+      const { result, directory: created } = await exportCells(
+        [{ cell_type: "markdown", metadata: {}, source, attachments }],
+        "markdown"
+      )
+      directory = created
+
+      expect(result.rendered.match(/data:image\/png;base64,QUJD/g) ?? []).toHaveLength(3)
+      expect(result.rendered).toContain("![literal](data:image/png;base64,QUJD)")
+      expect(result.rendered).toContain("`![inline](attachment:inline.png)`")
+      expect(result.rendered).toContain("![fenced](attachment:fenced.png)")
+      expect(result.rendered).toContain("[download](attachment:literal.png)")
+      expect(result.rendered).toContain("![real](<data:image/png;base64,QUJD>)")
+      expect(result.rendered).toContain('<img src="data:image/png;base64,QUJD">')
+      expect(result.rendered).toContain('<image src="attachment:literal.png">')
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > attachment budget", () => {
+  it("bounds repeated attachment expansion before materializing the export", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-audit-budget-"))
+    const filePath = path.join(directory, "notebook.ipynb")
+    const out = path.join(directory, "out.md")
+    const payload = "A".repeat(10_000)
+    const source = Array.from(
+      { length: 700 },
+      (_, index) => `![plot ${index}](attachment:plot.png)`
+    ).join("\n")
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: [
+          {
+            cell_type: "markdown",
+            metadata: {},
+            source,
+            attachments: { "plot.png": { "image/png": payload } }
+          }
+        ]
+      })
+    )
+    try {
+      const pathSvc = makePathService({ directory, worktree: directory, platform: process.platform })
+      const service = makeExportImpl(
+        pathSvc,
+        makeNotebookFileService(),
+        makePermissionService(context(directory))
+      )
+      await run(
+        service.export(filePath, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: out,
+          maxExportChars: 1_000_000
+        })
+      )
+      const written = fs.readFileSync(out, "utf8")
+      expect(written).toContain("omitted: export size limit reached")
+      expect(written.length).toBeLessThan(MAX_EXPORT_ATTACHMENT_CHARS + 200_000)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > attachment names", () => {
+  it("escapes generated raw-cell image labels instead of injecting Markdown", async () => {
+    const name = "evil]\n\n![injected](https://evil.example/pixel.png)"
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-audit-name-"))
+    const filePath = path.join(directory, "notebook.ipynb")
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: [
+          {
+            cell_type: "raw",
+            metadata: {},
+            source: "raw",
+            attachments: { [name]: { "image/png": "QUJD" } }
+          }
+        ]
+      })
+    )
+    try {
+      const pathSvc = makePathService({ directory, worktree: directory, platform: process.platform })
+      const service = makeExportImpl(
+        pathSvc,
+        makeNotebookFileService(),
+        makePermissionService(context(directory))
+      )
+      const result = await run(
+        service.export(filePath, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: undefined,
+          maxExportChars: 1_000_000
+        })
+      )
+
+      expect(result.rendered).not.toMatch(/^!\[injected\]/m)
+      expect(result.rendered).not.toContain("evil]\n\n")
+      expect(result.rendered).toContain("evil\\]")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > line endings", () => {
+  it("writes Python output with lone CR normalized", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-audit-python-cr-"))
+    const filePath = path.join(directory, "notebook.ipynb")
+    const outputPath = path.join(directory, "notebook.py")
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: [{ cell_type: "code", metadata: {}, execution_count: null, outputs: [], source: "a = 1\rb = 2" }]
+      })
+    )
+    try {
+      const pathSvc = makePathService({ directory, worktree: directory, platform: process.platform })
+      const service = makeExportImpl(
+        pathSvc,
+        makeNotebookFileService(),
+        makePermissionService(context(directory))
+      )
+      await run(
+        service.export(filePath, {
+          format: "python",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath,
+          maxExportChars: 1_000_000
+        })
+      )
+      const written = fs.readFileSync(outputPath, "utf8")
+      expect(written).not.toContain("\r")
+      expect(written).toContain("a = 1\nb = 2")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("uses only the first physical line in summaries for CR, LF, and CRLF", async () => {
+    let directory = ""
+    try {
+      const { result, directory: created } = await exportCells(
+        [
+          { cell_type: "code", metadata: {}, execution_count: null, outputs: [], source: "first\rsecond" },
+          { cell_type: "markdown", metadata: {}, source: "alpha\r\nbeta" },
+          { cell_type: "raw", metadata: {}, source: "one\ntwo" }
+        ],
+        "summary"
+      )
+      directory = created
+      expect(result.rendered).toContain("- [0] | first |")
+      expect(result.rendered).toContain("- [1] | alpha")
+      expect(result.rendered).toContain("- [2] | one")
+      expect(result.rendered).not.toContain("\r")
+      expect(result.rendered).not.toContain("second")
+      expect(result.rendered).not.toContain("beta")
+    } finally {
+      if (directory) fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})

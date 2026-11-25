@@ -178,11 +178,12 @@ const runPython = (
           externalSignal?.removeEventListener("abort", onAbort)
           signal.removeEventListener("abort", onAbort)
         }
+        const requestBudgetMs = 3 * timeoutMs + 5_000
         timer = setTimeout(() => {
           cleanup()
           killTree()
-          reject(new Error(`python runner timed out after ${timeoutMs}ms`))
-        }, timeoutMs)
+          reject(new Error(`python runner timed out after ${requestBudgetMs}ms`))
+        }, requestBudgetMs)
         child.stdout.on("data", (chunk: Buffer) => {
           stdoutBytes += chunk.length
           if (stdoutBytes > MAX_HELPER_STDOUT_BYTES) {
@@ -687,7 +688,7 @@ const makeExecutionImpl = (
             issues: ["refusing to read a FIFO, socket, or device"]
           })
         }
-        yield* fileSvc.read(abs)
+        const notebook = yield* fileSvc.read(abs)
         const displayPath = pathSvc.toDisplay(abs)
         const kernelPath = yield* Effect.promise(async () => {
           try {
@@ -721,9 +722,15 @@ const makeExecutionImpl = (
           })
         }
         const kernelEnv = kernelEnvOverrides()
+        const notebookKernel = notebook.metadata.kernelspec?.name
         const payload: RunRequest = {
           ...parsed.data,
           filePath: kernelPath,
+          kernel:
+            request.kernel ??
+            (typeof notebookKernel === "string" && notebookKernel.length > 0
+              ? notebookKernel
+              : "python3"),
           save: false,
           includeRawOutputs: request.save,
           ...(kernelEnv === undefined ? {} : { kernelEnv })

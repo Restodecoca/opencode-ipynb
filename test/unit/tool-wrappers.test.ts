@@ -376,4 +376,26 @@ describe("tool wrappers > error paths", () => {
     }
   })
 
+  it("sanitizes active Markdown in run and repro error paths", async () => {
+    const hostile = path.join(
+      os.tmpdir(),
+      "[click](javascript:alert(1)).ipynb"
+    )
+    const ctx = makeContext(os.tmpdir())
+    const runResult = await execute(
+      ipynbRunTool,
+      { filePath: hostile, mode: "cell", cellIndex: 0 },
+      ctx
+    )
+    const reproResult = await execute(
+      ipynbReproTool,
+      { filePath: hostile },
+      ctx
+    )
+    for (const result of [runResult, reproResult]) {
+      expect(result.output).not.toContain("[click](javascript:alert(1))")
+      expect(result.output).toContain("\\[click\\]")
+    }
+  })
+
 })

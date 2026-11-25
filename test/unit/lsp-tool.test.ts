@@ -126,6 +126,43 @@ describe("ipynb_lsp tool", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  it("reapplies the read gate to the canonical target of an alias", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-alias-read-"))
+    const file = path.join(dir, process.platform === "win32" ? "Real.ipynb" : "real.ipynb")
+    const alias = path.join(dir, "alias.ipynb")
+    const input = process.platform === "win32" ? file.toLowerCase() : alias
+    fs.writeFileSync(file, makeNotebook())
+    if (process.platform !== "win32") {
+      try {
+        fs.symlinkSync(file, alias)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EPERM") {
+          fs.rmSync(dir, { recursive: true, force: true })
+          return
+        }
+        throw error
+      }
+    }
+    process.env[ENV] = JSON.stringify({ pyrightPath: path.join(dir, "missing-pyright") })
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    const context = {
+      ...makeContext(dir),
+      ask: async (input: { permission: string; patterns: string[] }) => {
+        asks.push(input)
+      }
+    }
+    try {
+      const result = await runTool(input, context)
+      expect(result.metadata?.skipped).toBe("pyright-not-found")
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "read", "lsp"])
+      expect(asks[0]?.patterns).toContain(input)
+      expect(asks[1]?.patterns).toContain(fs.realpathSync(file))
+      expect(asks[2]?.patterns).toContain(fs.realpathSync(file))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("materializes the virtual document and returns the cell map", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-materialize-"))
     const file = path.join(dir, "notebook.ipynb")

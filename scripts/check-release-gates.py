@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Require successful GitHub Actions checks for the exact release commit."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+GITHUB_ACTIONS_APP_ID = 15368
+
+
+def evaluate_gates(
+    check_runs: list[dict], contexts: list[str], allowed_app_ids: list[int]
+) -> list[str]:
+    latest: dict[str, dict] = {}
+    for check in check_runs:
+        name = check.get("name")
+        app_id = (check.get("app") or {}).get("id")
+        if name not in contexts or app_id not in allowed_app_ids:
+            continue
+        previous = latest.get(name)
+        if previous is None or (check.get("id", 0), check.get("started_at") or "") > (
+            previous.get("id", 0),
+            previous.get("started_at") or "",
+        ):
+            latest[name] = check
+    failures: list[str] = []
+    for context in contexts:
+        check = latest.get(context)
+        if check is None:
+            failures.append(f"{context}: no trusted check run")
+        elif check.get("status") != "completed":
+            failures.append(f"{context}: status is {check.get('status')}")
+        elif check.get("conclusion") != "success":
+            failures.append(f"{context}: conclusion is {check.get('conclusion')}")
+    return failures
+
+
+def fetch_check_runs(repo: str, sha: str, token: str) -> list[dict]:
+    checks: list[dict] = []
+    page = 1
+    while True:
+        query = urllib.parse.urlencode({"per_page": 100, "page": page})
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/commits/{sha}/check-runs?{query}",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "opencode-ipynb-release-gates",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.load(response)
+        batch = payload.get("check_runs", [])
+        checks.extend(batch)
+        if len(batch) < 100:
+            return checks
+        page += 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument("--sha", default=os.environ.get("GITHUB_SHA"))
+    parser.add_argument(
+        "--policy", type=Path, default=ROOT / ".github" / "branch-protection.json"
+    )
+    args = parser.parse_args()
+    if not args.repo or not args.sha:
+        parser.error("--repo and --sha (or GITHUB_REPOSITORY/GITHUB_SHA) are required")
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        print("release-gates: GH_TOKEN or GITHUB_TOKEN is required", file=sys.stderr)
+        return 2
+    policy = json.loads(args.policy.read_text())
+    contexts = policy["required_status_checks"]["contexts"]
+    allowed_app_ids = policy.get("allowed_check_app_ids", [GITHUB_ACTIONS_APP_ID])
+    try:
+        checks = fetch_check_runs(args.repo, args.sha, token)
+    except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
+        print(
+            f"release-gates: cannot read checks for {args.repo}@{args.sha}: {error}",
+            file=sys.stderr,
+        )
+        return 2
+    failures = evaluate_gates(checks, contexts, allowed_app_ids)
+    if failures:
+        print(
+            f"release-gates: {args.repo}@{args.sha} is not release-ready",
+            file=sys.stderr,
+        )
+        for failure in failures:
+            print(f"  {failure}", file=sys.stderr)
+        return 1
+    print(
+        f"release-gates: all {len(contexts)} required checks passed for {args.repo}@{args.sha}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

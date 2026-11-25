@@ -26,7 +26,7 @@ import {
   MAX_ANALYSIS_WARNINGS,
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
-import { sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { codeFence } from "../utils/fence.js"
 
 const args = {
@@ -97,13 +97,13 @@ const formatEnvSection = (
     return [
       envError === undefined
         ? "- Python not available"
-        : `- environment report failed: ${sanitizeInline(envError)}`
+        : `- environment report failed: ${sanitizeMarkdownInline(envError)}`
     ]
   }
   return [
-    `- version: \`${sanitizeInline(env.pythonVersion)}\``,
-    `- executable: \`${sanitizeInline(env.pythonExecutable)}\``,
-    `- platform: \`${sanitizeInline(env.platform)}\``
+    `- version: \`${sanitizeMarkdownInline(env.pythonVersion)}\``,
+    `- executable: \`${sanitizeMarkdownInline(env.pythonExecutable)}\``,
+    `- platform: \`${sanitizeMarkdownInline(env.platform)}\``
   ]
 }
 
@@ -121,9 +121,9 @@ const formatKernelSection = (
     ]
   }
   return [
-    `- name: ${sanitizeInline(String(env.kernelName ?? "(missing from kernelspec)"))}`,
-    `- display_name: ${sanitizeInline(String(env.kernelDisplayName ?? "(missing from kernelspec)"))}`,
-    `- language: ${sanitizeInline(String(env.language ?? "(missing from language_info)"))}`
+    `- name: ${sanitizeMarkdownInline(String(env.kernelName ?? "(missing from kernelspec)"))}`,
+    `- display_name: ${sanitizeMarkdownInline(String(env.kernelDisplayName ?? "(missing from kernelspec)"))}`,
+    `- language: ${sanitizeMarkdownInline(String(env.language ?? "(missing from language_info)"))}`
   ]
 }
 
@@ -134,7 +134,7 @@ const formatPipFreeze = (
   if (!env) {
     return envError === undefined
       ? "Python not available"
-      : `Unable to read installed packages: ${sanitizeInline(envError)}`
+      : `Unable to read installed packages: ${sanitizeMarkdownInline(envError)}`
   }
   if (env.pipFreeze.length === 0) {
     return "(no packages reported by `pip freeze --local`)"
@@ -157,7 +157,7 @@ const formatWarnings = (
   if (all.length === 0) {
     return "(none)"
   }
-  return all.map((w) => `- ${sanitizeInline(w)}`).join("\n")
+  return all.map((w) => `- ${sanitizeMarkdownInline(w)}`).join("\n")
 }
 
 const formatFilesystemReads = (
@@ -300,7 +300,7 @@ const run = (
     const seedHits = detectRandomSeeds(notebook)
 
     const lines: string[] = []
-    lines.push(`# Reproducibility report — ${sanitizeInline(displayPath)}`)
+    lines.push(`# Reproducibility report — ${sanitizeMarkdownInline(displayPath)}`)
     lines.push("")
     lines.push("## Kernel")
     lines.push(...formatKernelSection(env, envError))
@@ -354,7 +354,7 @@ export const ipynbReproTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: `ipynb_repro (error)`,
-          output: `Error: ${message}`,
+          output: `Error: ${sanitizeMarkdownInline(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -370,7 +370,7 @@ export const ipynbReproTool = tool({
       const message = errorToMessage(err)
       return {
         title: `ipynb_repro ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeMarkdownInline(message)}`,
         metadata: { error: true, message }
       }
     }

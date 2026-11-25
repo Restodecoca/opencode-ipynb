@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
+import { constants as fsConstants } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
@@ -44,6 +45,44 @@ EOF
 }
 
 describe("notebook diagnostics", () => {
+
+  it("recreates an owned temp exclusively so a swapped Windows link is not followed", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-exclusive-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const temp = diagnosticTempPath(file)
+    fs.writeFileSync(temp, "stale")
+    fs.chmodSync(temp, 0o600)
+    const original = fs.promises.open
+    let flags: number | undefined
+    const spy = spyOn(fs.promises, "open").mockImplementation(((
+      target: fs.PathLike,
+      openFlags: string | number,
+      ...rest: unknown[]
+    ) => {
+      if (path.resolve(String(target)) === path.resolve(temp) && typeof openFlags === "number") {
+        flags = openFlags
+      }
+      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(target, openFlags, ...rest)
+    }) as unknown as typeof fs.promises.open)
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        tempFilePath: temp,
+        ownedTempFile: true,
+        pyrightPath: path.join(dir, "missing-pyright")
+      })
+      expect(result.skipped).toBe("pyright-not-found")
+      expect(flags).toBeDefined()
+      expect((flags! & fsConstants.O_EXCL) !== 0).toBe(true)
+      expect((flags! & fsConstants.O_TRUNC) !== 0).toBe(false)
+      expect(fs.existsSync(temp)).toBe(false)
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it("rejects a FIFO at the deterministic temp path without blocking", async () => {
     if (process.platform === "win32") return
@@ -213,6 +252,50 @@ sys.stdout.buffer.flush()
       })
       expect(result.skipped).toBe("temp-unwritable")
       expect(fs.readFileSync(temp, "utf8")).toBe("ORIGINAL")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("maps pyright errors reported through a canonical path alias", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-canonical-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const temp = diagnosticTempPath(file)
+    const alias = path.join(dir, "diagnostic-alias.py")
+    let reported = temp
+    if (process.platform === "win32") {
+      reported = temp.toUpperCase()
+    } else {
+      fs.symlinkSync(temp, alias)
+      reported = alias
+    }
+    const payload = JSON.stringify({
+      generalDiagnostics: [{
+        file: reported,
+        severity: "error",
+        message: "canonical alias error",
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
+      }],
+      summary: { filesAnalyzed: 1 }
+    })
+    const script = path.join(dir, process.platform === "win32" ? "canonical-pyright.cmd" : "canonical-pyright")
+    if (process.platform === "win32") {
+      fs.writeFileSync(script, `@echo off\r\necho ${payload.replace(/\r?\n/g, "")}\r\n`, "utf8")
+    } else {
+      fs.writeFileSync(script, `#!/bin/sh\ncat <<'EOF'\n${payload}\nEOF\n`, "utf8")
+      fs.chmodSync(script, 0o755)
+    }
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        pyrightPath: script
+      })
+      expect(result.skipped).toBeUndefined()
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({ cellIndex: 0, message: "canonical alias error" })
+      ])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

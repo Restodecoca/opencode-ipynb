@@ -204,7 +204,7 @@ describe("ipynb_repro > analyzeReproducibility integration", () => {
         runRepro(services, { filePath: file })
       )
       expect(result.output).toContain("## Reproducibility warnings")
-      expect(result.output).toContain("cell 0: source is 501 lines (consider splitting)")
+      expect(result.output).toContain("cell 0: source is 501 lines \\(consider splitting\\)")
       expect(result.output).toContain("cell 1: uses np.random without an explicit seed")
       expect(result.metadata.reproWarningCount).toBe(2)
     } finally {

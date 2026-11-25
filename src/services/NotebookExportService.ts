@@ -16,17 +16,21 @@ import {
 } from "./PermissionService.js"
 import { cellSource, type NotebookRaw } from "../domain/notebook.js"
 import { formatNotebookAsMarkdown, formatNotebookAsPython } from "../format/notebook.js"
+import { ATTACHMENT_OMIT_PREFIX, expandMarkdownAttachments } from "../format/attachments.js"
 import { isAttachableImageMime } from "../utils/mime.js"
-import { truncateMarkdown } from "../utils/markdown-safe.js"
+import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import { codePointLength, firstLine, sliceCodePoints } from "../utils/truncate.js"
 import {
   DEFAULT_MAX_EXPORT_CHARS,
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
-import { formatOutputs } from "../format/outputs.js"
+import { formatOutputs, normalizeMimeValue } from "../format/outputs.js"
 import { detectOutputKind } from "../domain/output.js"
 import type { CodeCellRaw } from "../domain/cell.js"
 
 export type ExportFormat = "markdown" | "python" | "summary"
+
+export const MAX_EXPORT_ATTACHMENT_CHARS = 4 * 1024 * 1024
 
 export interface ExportOptions {
   readonly format: ExportFormat
@@ -109,9 +113,9 @@ type SummaryCell = {
 }
 
 const truncateFirstLine = (source: string, max = 120): string => {
-  const first = source.split("\n")[0] ?? ""
-  if (first.length <= max) return first
-  return first.slice(0, max) + "..."
+  const first = sanitizeMarkdownInline(firstLine(source)).replace(/\|/g, "\\|")
+  if (codePointLength(first) <= max) return first
+  return sliceCodePoints(first, max) + "..."
 }
 
 const buildSummary = (notebook: NotebookRaw): string => {
@@ -194,6 +198,18 @@ const makeExportImpl = (
       yield* pathSvc.ensureExists(abs)
       const notebook = yield* fileSvc.read(abs)
       const displayPath = pathSvc.toDisplay(abs)
+      let attachmentChars = 0
+      const attachmentUri = (
+        mime: string,
+        value: string
+      ): { uri: string; omitted: boolean } => {
+        const uri = `data:${mime};base64,${value}`
+        if (attachmentChars + uri.length > MAX_EXPORT_ATTACHMENT_CHARS) {
+          return { uri: "", omitted: true }
+        }
+        attachmentChars += uri.length
+        return { uri, omitted: false }
+      }
 
       const rewriteAttachments = (
         source: string,
@@ -201,17 +217,22 @@ const makeExportImpl = (
       ): string => {
         if (attachments === null || typeof attachments !== "object") return source
         const data = attachments as Record<string, unknown>
-        return source.replace(/attachment:([^)>\s]+)/g, (match, name: string) => {
+        return expandMarkdownAttachments(source, (name) => {
+          if (!Object.prototype.hasOwnProperty.call(data, name)) return undefined
           const entry = data[name]
-          if (entry === null || typeof entry !== "object") return match
-          for (const [mime, value] of Object.entries(
+          if (entry === null || typeof entry !== "object") return null
+          for (const [mime, rawValue] of Object.entries(
             entry as Record<string, unknown>
           )) {
+            const value = normalizeMimeValue(mime, rawValue)
             if (isAttachableImageMime(mime) && typeof value === "string") {
-              return `data:${mime};base64,${value}`
+              const attachment = attachmentUri(mime, value)
+              return attachment.omitted
+                ? `${ATTACHMENT_OMIT_PREFIX}export size limit reached`
+                : attachment.uri
             }
           }
-          return `(attachment ${name} omitted: unsupported image type)`
+          return null
         })
       }
       const cells = notebook.cells.map((cell) => {
@@ -227,11 +248,17 @@ const makeExportImpl = (
             const data = attachments as Record<string, unknown>
             for (const [name, entry] of Object.entries(data)) {
               if (entry === null || typeof entry !== "object") continue
-              for (const [mime, value] of Object.entries(
+              for (const [mime, rawValue] of Object.entries(
                 entry as Record<string, unknown>
               )) {
+                const value = normalizeMimeValue(mime, rawValue)
                 if (isAttachableImageMime(mime) && typeof value === "string") {
-                  imageRefs.push(`![${name}](data:${mime};base64,${value})`)
+                  const attachment = attachmentUri(mime, value)
+                  imageRefs.push(
+                    attachment.omitted
+                      ? `(attachment ${sanitizeMarkdownInline(name)} omitted: export size limit reached)`
+                      : `![${sanitizeMarkdownInline(name)}](${attachment.uri})`
+                  )
                 }
               }
             }

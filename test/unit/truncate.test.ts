@@ -59,6 +59,12 @@ describe("truncate > edge-case budgets", () => {
     expect(result.text).toBe("")
     expect(result.truncated).toBe(true)
   })
+
+  it("counts astral characters as one character instead of UTF-16 code units", () => {
+    const result = truncate("😀", 1, OUTPUT_HINT)
+    expect(result.truncated).toBe(false)
+    expect(result.text).toBe("😀")
+  })
 })
 
 describe("truncatePreview > edge cases", () => {
@@ -75,5 +81,11 @@ describe("truncatePreview > edge cases", () => {
     const out = truncatePreview("x".repeat(200), 80)
     expect(out.endsWith("\n... (truncated)")).toBe(true)
     expect(out.length).toBeLessThanOrEqual(80)
+  })
+
+  it("never splits an astral character at the preview boundary", () => {
+    const out = truncatePreview("😀" + "x".repeat(17), 17)
+    expect(out).toBe("😀\n... (truncated)")
+    expect((out as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
   })
 })

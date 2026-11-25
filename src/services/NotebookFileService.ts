@@ -299,6 +299,22 @@ const buildFileService = (
                 issues: [`size=${opened.size}`]
               })
             }
+            const openedReal = await realpathWithRetry(target)
+            if (root !== undefined && !pathInside(root, openedReal)) {
+              throw new PathOutsideWorktreeError({
+                message: "path resolves outside of the worktree after opening (symlink swap)",
+                filePath,
+                worktree: root
+              })
+            }
+            const current = await fsp.stat(openedReal)
+            if (current.dev !== opened.dev || current.ino !== opened.ino) {
+              throw new NotebookValidationError({
+                message: "notebook changed while it was being opened",
+                filePath,
+                issues: ["the opened file no longer matches the resolved path"]
+              })
+            }
             const bytes = await handle.readFile()
             try {
               return utf8Decoder.decode(bytes)

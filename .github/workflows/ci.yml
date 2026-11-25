@@ -15,6 +15,7 @@ jobs:
   test:
     name: Typecheck, test, build, pack
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,7 +39,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python test dependencies
-        run: python -m pip install -r python/requirements-test.txt
+        run: |
+          python -m pip install -r python/requirements-test.txt
+          python -m ipykernel install --user --name python3
 
       - name: Lint the Python helper
         run: |
@@ -59,41 +62,24 @@ jobs:
           SKIP_LOCK_BENCH: "1"
         run: |
           set -o pipefail
-          attempt=1
-          status=1
-          while [ "$attempt" -le 3 ]; do
-            set +e
-            bun test --coverage > "test-run-$attempt.log" 2>&1
-            run_status=$?
-            set -e
-            cat "test-run-$attempt.log"
-            if [ "$run_status" -eq 0 ]; then
-              status=0
-              break
-            fi
-            status=1
-            if grep -qE '\(fail\)' "test-run-$attempt.log"; then
-              echo "::error::test failures on attempt $attempt"
-              grep -E '\(fail\)' "test-run-$attempt.log" || true
-            fi
-            attempt=$((attempt + 1))
-          done
-          # After the loop `attempt` is one past the last run when every try failed.
-          last=$(( attempt > 3 ? 3 : attempt ))
-          cp "test-run-$last.log" coverage.txt
-          grep -E 'All files' "test-run-$last.log" > coverage-summary.txt || true
-          awk -F'|' '/All files/ { found=1; gsub(/ /,"",$3); if ($3+0 < 80) { print "Line coverage below 80%"; exit 1 } } END { if (!found) { print "Coverage summary not found"; exit 2 } }' coverage-summary.txt
-          exit "$status"
+          bun test --coverage 2>&1 | tee test-run.log
 
-      - name: Upload coverage and every test attempt
+      - name: Check coverage thresholds
+        if: always()
+        run: bun run scripts/check-coverage.ts test-run.log
+
+      - name: Annotate failing tests
+        if: failure()
+        run: |
+          grep -E '\(fail\)' test-run.log || true
+
+      - name: Upload coverage and test log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage
           path: |
-            coverage.txt
-            coverage-summary.txt
-            test-run-*.log
+            test-run.log
           if-no-files-found: warn
 
       - name: Write scaling benchmark
@@ -102,12 +88,13 @@ jobs:
       - name: Build
         run: bun run build
 
-      - name: Package dry run
-        run: npm pack --dry-run
+      - name: Package rebuild and tarball smoke
+        run: bun run prepack
 
   formal:
     name: TLA+ models and Lean proofs
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -134,9 +121,10 @@ jobs:
       - name: Verify
         run: ./scripts-verify.sh
 
-  windows-typecheck:
-    name: Windows typecheck and tests
-    runs-on: windows-latest
+  security:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -149,18 +137,29 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Typecheck
-        run: bun run typecheck
+      - name: Audit dependencies
+        run: bun audit --audit-level=moderate
 
-      - name: Typecheck tests
-        run: bun run typecheck:tests
-
-      - name: Test
-        run: bun test
-
-  macos:
-    name: macOS typecheck and tests
-    runs-on: macos-latest
+  platform:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows typecheck and tests
+            os: windows-latest
+            python: "3.12"
+          - name: macOS typecheck and tests
+            os: macos-latest
+            python: "3.12"
+          - name: Linux Python 3.10 typecheck and tests
+            os: ubuntu-latest
+            python: "3.10"
+          - name: Linux Python 3.13 typecheck and tests
+            os: ubuntu-latest
+            python: "3.13"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -169,6 +168,24 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.4"
+
+      - name: Setup Node.js for pyright
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install pyright
+        run: npm install -g pyright@1.1.414
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install -r python/requirements-test.txt
+          python -m ipykernel install --user --name python3
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

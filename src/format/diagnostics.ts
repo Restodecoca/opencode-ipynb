@@ -2,7 +2,8 @@ import { firstLine, truncatePreview } from "../utils/truncate.js"
 import { humanBytes, isImageMime } from "../utils/mime.js"
 import { DEFAULT_INSPECT_PREVIEW_CHARS, DEFAULT_MAX_IMAGE_NOTICE_COUNT } from "../utils/limits.js"
 import type { CellRaw } from "../domain/cell.js"
-import { cellSource } from "../domain/notebook.js"
+import { cellSource, splitSourceLines } from "../domain/notebook.js"
+import { normalizeMimeValue } from "./outputs.js"
 
 export interface CellInspection {
   index: number
@@ -23,7 +24,7 @@ const outputTextToString = (value: unknown): string =>
 export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
   const cellType = cell.cell_type
   const source = cellSource(cell)
-  const lines = source.split("\n")
+  const lines = splitSourceLines(source)
   const first = firstLine(source) || "(empty)"
 
   if (cellType === "code") {
@@ -53,7 +54,8 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
       } else if (ot === "display_data" || ot === "execute_result") {
         const data = out["data"] as Record<string, unknown> | undefined
         if (data) {
-          for (const [mime, value] of Object.entries(data)) {
+          for (const [mime, rawValue] of Object.entries(data)) {
+            const value = normalizeMimeValue(mime, rawValue)
             if (isImageMime(mime)) {
               hasImg = true
               imageCount++
