@@ -343,23 +343,32 @@ describe("formal assurance coverage", () => {
     ).toBe(true)
   })
 
-  it("proves the truncation length bound and abstract fence closure bound", () => {
+  it("proves the truncation length bound, raw UTF-16 trimming, and fence closure", () => {
     const markdown = read("proofs/OpencodeIpynb/MarkdownSafe.lean")
     expect(markdown).toContain("truncated_length_bound")
     expect(markdown).toContain("closingFenceBalances")
+    const utf16 = read("proofs/OpencodeIpynb/Utf16.lean")
+    expect(utf16).toContain("trimTrailingHigh_last_not_high")
+    expect(utf16).toContain("trimTrailingHigh_length_le")
+    const fence = read("proofs/OpencodeIpynb/Fence.lean")
+    expect(fence).toContain("scanFence_append_closing")
   })
 
-  it("defines the JavaScript UTF-16 comparator and its sorted-insertion lemmas", () => {
+  it("defines the JavaScript UTF-16 comparator and the non-index Object.keys bridge", () => {
     const sorted = read("proofs/OpencodeIpynb/InsertSorted.lean")
     expect(sorted).toContain("javascriptGt")
     expect(sorted).toContain("insertSortedBy_firstGreater")
+    const keys = read("proofs/OpencodeIpynb/JsObjectKeys.lean")
+    expect(keys).toContain("objectKeys_eq_creationOrder_of_no_index")
+    expect(keys).toContain("objectKeys_insertSorted_sorted")
   })
 
-  it("sorts arbitrary edits before applying them", () => {
+  it("sorts arbitrary edits and accepts exactly the non-overlapping lists", () => {
     const edits = read("proofs/OpencodeIpynb/ApplyEdits.lean")
     expect(edits).toContain("sortEdits")
     expect(edits).toContain("sortEdits_ordered")
     expect(edits).toContain("sortEdits_perm")
+    expect(edits).toContain("applyEdits_sortEdits_accepts_iff")
   })
 
   it("documents the models' assumptions and non-equivalence", () => {

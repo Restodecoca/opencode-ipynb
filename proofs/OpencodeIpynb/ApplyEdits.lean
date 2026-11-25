@@ -208,4 +208,112 @@ theorem applyEdits_sortEdits_total (text : List Char) (edits : List Edit)
     (fun _ _ => Nat.zero_le _) hsortedNoOverlap hsortedValid
   exact ⟨_, applyEdits_chained_total text (sortEdits edits) hsortedValid hchain⟩
 
+theorem chainedFrom_le_of_mem (cursor : Nat) :
+    ∀ edits : List Edit,
+      (∀ edit ∈ edits, edit.start ≤ edit.stop) →
+        chainedFrom cursor edits = true →
+          ∀ edit ∈ edits, cursor ≤ edit.start := by
+  intro edits
+  induction edits generalizing cursor with
+  | nil =>
+      intro _ _ edit hmem
+      simp at hmem
+  | cons head rest ih =>
+      intro hvalid h edit hmem
+      obtain ⟨hle, hchain⟩ := chainedFrom_cons cursor head rest h
+      rcases List.mem_cons.mp hmem with heq | htail
+      · subst edit
+        exact hle
+      · have hvalidHead := hvalid head (by simp)
+        have hvalidTail : ∀ other ∈ rest, other.start ≤ other.stop := by
+          intro other hother
+          exact hvalid other (by simp [hother])
+        exact Nat.le_trans (Nat.le_trans hle hvalidHead)
+          (ih head.stop hvalidTail hchain edit htail)
+
+theorem noOverlap_of_sorted_chained_from (cursor : Nat) (edits : List Edit)
+    (hsorted : edits.Pairwise (fun a b => Edit.leBool a b = true))
+    (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop)
+    (hchain : chainedFrom cursor edits = true) :
+    NoOverlap edits := by
+  induction edits generalizing cursor with
+  | nil => trivial
+  | cons head rest ih =>
+      obtain ⟨_, hchainRest⟩ := chainedFrom_cons cursor head rest hchain
+      have hsortedTail := (List.pairwise_cons.mp hsorted).2
+      have hvalidTail : ∀ other ∈ rest, other.start ≤ other.stop := by
+        intro other hother
+        exact hvalid other (by simp [hother])
+      refine ⟨?_, ih head.stop hsortedTail hvalidTail hchainRest⟩
+      intro other hother
+      exact Or.inl
+        (chainedFrom_le_of_mem head.stop rest hvalidTail hchainRest other hother)
+
+theorem noOverlap_of_sorted_chained (edits : List Edit)
+    (hsorted : edits.Pairwise (fun a b => Edit.leBool a b = true))
+    (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop)
+    (hchain : chainedFrom 0 edits = true) :
+    NoOverlap edits :=
+  noOverlap_of_sorted_chained_from 0 edits hsorted hvalid hchain
+
+theorem chainedFrom_false_of_not_noOverlap (edits : List Edit)
+    (hsorted : edits.Pairwise (fun a b => Edit.leBool a b = true))
+    (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop)
+    (hno : ¬ NoOverlap edits) :
+    chainedFrom 0 edits = false := by
+  cases h : chainedFrom 0 edits with
+  | false => rfl
+  | true => exact absurd (noOverlap_of_sorted_chained edits hsorted hvalid h) hno
+
+theorem applyEditsFrom_none_of_not_chained (text : List Char) (cursor : Nat) :
+    ∀ edits : List Edit,
+      chainedFrom cursor edits = false → applyEditsFrom text cursor edits = none := by
+  intro edits
+  induction edits generalizing cursor with
+  | nil =>
+      intro h
+      simp [chainedFrom] at h
+  | cons head rest ih =>
+      intro h
+      by_cases hle : cursor ≤ head.start
+      · have hchain : chainedFrom head.stop rest = false := by
+          simp [chainedFrom, hle] at h
+          exact h
+        simp only [applyEditsFrom]
+        rw [ite_eq_right (by omega : ¬ head.start < cursor)]
+        rw [ih head.stop hchain]
+      · have hlt : head.start < cursor := Nat.lt_of_not_ge hle
+        simp only [applyEditsFrom]
+        rw [ite_eq_left hlt]
+
+theorem applyEdits_sortEdits_none_of_not_noOverlap (text : List Char)
+    (edits : List Edit) (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop)
+    (hno : ¬ NoOverlap edits) :
+    applyEdits text (sortEdits edits) = none := by
+  have hordered := sortEdits_ordered edits
+  have hperm := sortEdits_perm edits
+  have hsortedNo : ¬ NoOverlap (sortEdits edits) := by
+    intro hs
+    exact hno (NoOverlap.perm hperm hs)
+  have hsortedValid : ∀ edit ∈ sortEdits edits, edit.start ≤ edit.stop := by
+    intro edit hmem
+    exact hvalid edit (hperm.mem_iff.mp hmem)
+  have hfalse := chainedFrom_false_of_not_noOverlap (sortEdits edits) hordered
+    hsortedValid hsortedNo
+  simpa [applyEdits] using
+    applyEditsFrom_none_of_not_chained text 0 (sortEdits edits) hfalse
+
+theorem applyEdits_sortEdits_accepts_iff (text : List Char) (edits : List Edit)
+    (hvalid : ∀ edit ∈ edits, edit.start ≤ edit.stop) :
+    (∃ result, applyEdits text (sortEdits edits) = some result) ↔ NoOverlap edits := by
+  constructor
+  · rintro ⟨result, hresult⟩
+    by_cases hno : NoOverlap edits
+    · exact hno
+    · have hnone := applyEdits_sortEdits_none_of_not_noOverlap text edits hvalid hno
+      rw [hnone] at hresult
+      simp at hresult
+  · intro hno
+    exact applyEdits_sortEdits_total text edits hvalid hno
+
 end OpencodeIpynb

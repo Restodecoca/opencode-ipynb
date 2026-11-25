@@ -63,8 +63,9 @@
   state, every `.tla` must have a `.cfg`, and the Lean gate rejects `sorry`,
   `admit`, `native_decide`, `unsafe`, and new axioms.
 - Added `KernelProtocol` settlement/shutdown invariants and a dishonest
-  shutdown-delivers twin, the no-op save model, and UTF-16/comparator/edit
-  proofs plus `docs/assurance.md`.
+  shutdown-delivers twin, the no-op save model, and formal closures for F49
+  (UTF-16 trimming and fence scanner), F50 (non-index `Object.keys` bridge), and
+  F51 (sorted edits accepted iff non-overlapping), plus `docs/assurance.md`.
 - The tarball is rebuilt, installed, and imported before publishing.
 
 ## 3.0.0

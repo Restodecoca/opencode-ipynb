@@ -39,37 +39,44 @@ the TypeScript and Python implementations.
 - `SourceLines` and `FormatSource` prove source splitting round-trips.
 - `NotebookDefaults` proves default insertion behavior and idempotence.
 - `InsertSorted` models UTF-16 unit ordering and defines the JavaScript
-  comparator for the modeled key order; it does not mechanically verify every
-  `Object.keys` ordering in JavaScript.
+  comparator; `JsObjectKeys` adds the non-index `Object.keys` model bridge.
 - `ApplyEdits` proves ordering, permutation, and totality for sorted edits
-  without overlap; it does not prove rejection of every arbitrary overlapping
-  edit list after JavaScript sorting.
+  without overlap, and `applyEdits_sortEdits_accepts_iff` proves that arbitrary
+  lists are accepted exactly when they have no overlap.
 - `MarkdownSafe` proves the truncation length bound, hint survival conditions,
-  and a fence-closure bound. It does not model raw UTF-16 code units, so
-  unpaired surrogates and full CommonMark parsing remain outside this proof.
+  and a fence-closure length bound; `Utf16` and `Fence` add the raw-unit
+  trimming and scanner-closure proofs. A full CommonMark parser is still
+  outside the model.
 
-## Reclassified assurance limitations (P3)
+## Formal closures (F49-F51)
 
-These were originally tracked as open proof gaps. They are now explicitly
-reclassified as bounded P3 limitations with executable behavior tests; the
-repository does **not** claim a complete formal proof for them.
+- **F49 — UTF-16 and fence closure.** `Utf16` models raw 16-bit code units and
+  proves `trimTrailingHigh_last_not_high`: after trimming trailing high units,
+  the last unit is not a high surrogate, plus the length bound
+  `trimTrailingHigh_length_le`. `Fence` models a line fence scanner and proves
+  `scanFence_append_closing`: appending the closing line for the open fence
+  makes the scanner return no open fence. The model removes all trailing high
+  units; the TypeScript removes the single high unit that a prefix cut can
+  produce. A full CommonMark parser and the V8/Temporal UTF-16 implementation
+  remain outside the model; the executable tests cover `toWellFormed`, lone
+  surrogates, and the real truncator.
+- **F50 — Object.keys bridge.** `JsObjectKeys` models ordinary own key order
+  for non-index string keys as creation order (`objectKeys`) and proves
+  `objectKeys_insertSorted_sorted`: inserting a key with the UTF-16 comparator
+  yields an object-key list sorted by UTF-16 units, with
+  `objectKeys_eq_creationOrder_of_no_index` as the spec bridge. Integer-index
+  keys are outside this model (they are reordered by JS ahead of string keys)
+  and V8's binary is not verified; the executable tests pin the observable
+  behavior, including an actual `writeAtomic` round-trip.
+- **F51 — arbitrary overlapping edits.** `ApplyEdits` proves
+  `applyEdits_sortEdits_accepts_iff`: for edits with valid ranges, the sorted
+  application returns `some` **iff** the original list has no overlap. The
+  proof covers arbitrary order and overlap through
+  `chainedFrom_false_of_not_noOverlap` and
+  `applyEditsFrom_none_of_not_chained`; the randomized JS test remains as an
+  executable cross-check.
 
-- **F49 — raw UTF-16 pairing and full fence balancing.** `MarkdownSafe` proves
-  the truncation length bound and a fence closure bound. It does not model raw
-  UTF-16 code units or a full CommonMark parser. Output sanitization and
-  truncation call `toWellFormed`, and JavaScript tests cover truncation across
-  surrogate boundaries, lone surrogates already present in the input, and
-  `isWellFormed()` for `truncateMarkdown` and `boundJsonValue`.
-- **F50 — complete `Object.keys` bridge.** `InsertSorted` models UTF-16 unit
-  ordering and defines the comparator, but does not mechanically verify V8's
-  `Object.keys` implementation. `notebook-layout` covers astral key ordering
-  when defaults are inserted and through an actual `writeAtomic` round-trip.
-- **F51 — arbitrary overlapping edit lists.** `ApplyEdits` proves ordering,
-  permutation, and totality for sorted non-overlapping edits. `json-patch-edits`
-  covers arbitrary unsorted overlapping lists, a 40-edit case, and a
-  200-round randomized overlap/rejection property.
-
-## Closed by harnesses or hardening
+## Additional hardening and cross-checks
 
 - Hard-link writes: targets with `nlink > 1` are refused; tests cover both the
   export writer and the notebook writer.
@@ -78,11 +85,8 @@ repository does **not** claim a complete formal proof for them.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
-- F50: astral key order is asserted through an actual `writeAtomic` round-trip.
-- F51: a 200-round randomized test checks `applyEdits` rejects exactly the
-  lists that contain an overlap after sorting.
-- F49: output sanitization and truncation normalize lone surrogates with
-  `toWellFormed` before they reach Markdown or a file.
+- F49/F50/F51 also have executable cross-checks: astral write round-trip,
+  randomized overlap rejection, and lone-surrogate normalization.
 
 ## What remains empirical
 
