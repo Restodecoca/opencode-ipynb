@@ -93,11 +93,11 @@ describe("NotebookExportService > attachment expansion", () => {
       )
       directory = created
 
-      expect(result.rendered.match(/data:image\/png;base64,QUJD/g) ?? []).toHaveLength(3)
+      expect(result.rendered.match(/data:image\/png;base64,QUJD/g) ?? []).toHaveLength(4)
       expect(result.rendered).toContain("![literal](data:image/png;base64,QUJD)")
       expect(result.rendered).toContain("`![inline](attachment:inline.png)`")
       expect(result.rendered).toContain("![fenced](attachment:fenced.png)")
-      expect(result.rendered).toContain("![nested-fenced](attachment:nested.png)")
+      expect(result.rendered).toContain("![nested-fenced](data:image/png;base64,QUJD)")
       expect(result.rendered).toContain("[download](attachment:literal.png)")
       expect(result.rendered).toContain("![real](<data:image/png;base64,QUJD>)")
       expect(result.rendered).toContain('<img src="data:image/png;base64,QUJD">')

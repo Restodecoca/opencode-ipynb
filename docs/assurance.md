@@ -115,11 +115,13 @@ inspection rather than by Lean/TLA+:
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys) and
   `toWellFormed`/`JSON.stringify`; this is conformance evidence, not a formal
   model of the engines.
-- Attachment expansion is checked against `markdown-it-py` (CommonMark mode)
-  for the image constructs in the corpus, including fences, list/blockquote
-  nesting, code spans, HTML images and HTML blocks, multiline alt text,
-  reference-style images (full/collapsed/shortcut), and ordered-list
-  continuations. It is not a full CommonMark parser.
+- Attachment expansion uses `markdown-it` in CommonMark mode to classify
+  fences, indented code blocks, and HTML blocks, and is differentially checked
+  against `markdown-it-py` for the image constructs in the corpus, including
+  list/blockquote nesting, code spans, HTML images and HTML blocks, multiline
+  alt text, reference-style images (full/collapsed/shortcut), and ordered-list
+  continuations. Inline attachment recognition remains a bounded scanner, not a
+  formal parser proof.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
 - Write confinement revalidates the parent and temp realpaths immediately before

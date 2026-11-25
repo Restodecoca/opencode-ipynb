@@ -1,3 +1,4 @@
+import MarkdownIt from "markdown-it"
 import { sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 
 export type AttachmentResolver = (name: string) => string | null | undefined
@@ -297,6 +298,34 @@ const referenceImageAt = (
   return { end, replacement: `![${alt}](${resolved})` }
 }
 
+const markdown = new MarkdownIt("commonmark")
+
+const blockedLineRanges = (
+  source: string
+): ReadonlyArray<{ readonly start: number; readonly end: number }> => {
+  const starts = [0]
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === "\n") starts.push(index + 1)
+  }
+  const ranges: Array<{ start: number; end: number }> = []
+  for (const token of markdown.parse(source, {})) {
+    if (token.map === null) continue
+    if (token.type !== "fence" && token.type !== "code_block" && token.type !== "html_block") {
+      continue
+    }
+    if (token.type === "html_block") {
+      const imageOnly = token.content
+        .split("\n")
+        .every((line) => line.trim() === "" || /^<img\b[^>]*>$/i.test(line.trim()))
+      if (imageOnly) continue
+    }
+    const start = starts[token.map[0]!] ?? 0
+    const end = starts[token.map[1]!] ?? source.length
+    ranges.push({ start, end })
+  }
+  return ranges
+}
+
 const HTML_BLOCK_TAG =
   /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i
 const HTML_COMPLETE_TAG = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^>]*)?\/?>\s*$/
@@ -319,6 +348,7 @@ export const expandMarkdownAttachments = (
   resolve: AttachmentResolver
 ): string => {
   const segments: string[] = []
+  const blocked = blockedLineRanges(source)
   const references = collectReferences(source)
   const budget: ScanBudget = { left: 8_000_000 }
   let cursor = 0
@@ -335,6 +365,11 @@ export const expandMarkdownAttachments = (
 
   while (pos < source.length) {
     if (atLineStart) {
+      const blockedRange = blocked.find((range) => pos >= range.start && pos < range.end)
+      if (blockedRange !== undefined) {
+        pos = blockedRange.end
+        continue
+      }
       const end = lineEndAt(pos)
       const line = source.slice(pos, end)
       if (htmlBlock !== undefined) {
