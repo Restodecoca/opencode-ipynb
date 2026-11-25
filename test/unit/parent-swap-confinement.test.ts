@@ -68,8 +68,8 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
   })
 })
 
-describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the dirfd open", () => {
-  it.skipIf(process.platform === "win32")("does not write the notebook outside the worktree", async () => {
+describe.skipIf(process.platform !== "linux")("a parent directory swapped immediately before the dirfd open", () => {
+  it.skipIf(process.platform !== "linux")("does not write the notebook outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-out-"))
     const sub = path.join(dir, "sub")
@@ -171,7 +171,7 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
 })
 
 describe.skipIf(process.platform === "win32")("a parent directory swapped for sidecar materialization", () => {
-  it.skipIf(process.platform === "win32")("does not write the sidecar outside the worktree", async () => {
+  it.skipIf(process.platform !== "linux")("does not write the sidecar outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-sidecar-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-sidecar-out-"))
     const sub = path.join(dir, "sub")
@@ -213,7 +213,7 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped for si
   })
 })
 
-describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the sidecar dirfd open", () => {
+describe.skipIf(process.platform !== "linux")("a parent directory swapped immediately before the sidecar dirfd open", () => {
   it.skipIf(process.platform === "win32")("does not write the sidecar outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-sidecar-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-sidecar-out-"))

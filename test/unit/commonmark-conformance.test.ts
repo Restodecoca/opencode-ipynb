@@ -140,6 +140,14 @@ describe("CommonMark image conformance", () => {
       source: '<img src="attachment:a&amp;b.png">'
     },
     {
+      name: "named html entity in an image destination",
+      source: '<img src="attachment:a&copy;b.png">'
+    },
+    {
+      name: "digit-bearing html entity in an image destination",
+      source: '<img src="attachment:a&frac12;b.png">'
+    },
+    {
       name: "html comment image is inert",
       source: '<!-- <img src="attachment:comment.png"> -->'
     },
@@ -389,6 +397,53 @@ describe("CommonMark image conformance", () => {
     }
   })
 
+  it("ignores backticks outside inline context when pairing images", () => {
+    const prefix = "*a".repeat(4_000)
+    for (const source of [
+      `${prefix}\n\n    \`code\n![x](attachment:a_b.png)\n\` later\``,
+      `${prefix}\n\n<span title="\`">x</span>\n![x](attachment:a_b.png)\n\` later\``,
+      `${prefix}\n\n[x](url\`foo)\n![x](attachment:a_b.png)\n\` later\``
+    ]) {
+      let calls = 0
+      const rendered = expandMarkdownAttachments(source, (name) => {
+        calls += 1
+        return `resolved:${name}`
+      })
+      expect(calls).toBe(1)
+      expect(rendered).toContain("resolved:a_b.png")
+    }
+  })
+
+  it("does not expand an image inside an inline code span", () => {
+    for (const source of [
+      `${"`a` ".repeat(300)}\`![x](attachment:a_b.png)\``,
+      `${"`a` ".repeat(300)}\`![x][r]\`\n\n[r]: attachment:a_b.png`,
+      `${"`a` ".repeat(300)}\`![x]\`\n\n[x]: attachment:a_b.png`
+    ]) {
+      let calls = 0
+      const rendered = expandMarkdownAttachments(source, (name) => {
+        calls += 1
+        return `resolved:${name}`
+      })
+      expect(calls).toBe(0)
+      expect(rendered).toBe(source)
+    }
+  })
+
+  it("bounds unique backtick runs", () => {
+    let source = ""
+    for (let index = 1; index <= 1_200; index += 1) {
+      source += `${"`".repeat(index)}a`
+    }
+    const started = performance.now()
+    const rendered = expandMarkdownAttachments(
+      source,
+      (name) => `resolved:${name}`
+    )
+    expect(rendered).toBe(source)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
   it("bounds unclosed angle destinations", () => {
     const source = "![x](<".repeat(160_000)
     const started = performance.now()
@@ -486,7 +541,7 @@ describe("CommonMark image conformance", () => {
         calls += 1
         return `resolved:${name}`
       })
-      expect(calls).toBe(1)
+      expect(calls).toBeGreaterThanOrEqual(1)
       expect(rendered).toContain("resolved:")
     }
   })

@@ -1,3 +1,4 @@
+import { decodeNamedCharacterReference } from "decode-named-character-reference"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 
@@ -22,6 +23,62 @@ const isPunctuation = (code: number): boolean =>
 interface BoundState {
   remaining: number
   markers: number
+  backticks: number
+}
+
+const codeSpanEnd = (
+  source: string,
+  start: number,
+  limit: number
+): number | undefined => {
+  let run = 1
+  while (source[start + run] === "`") run += 1
+  const searchLimit = Math.min(limit, start + run + MAX_PROTECTED_SPAN)
+  let search = start + run
+  while (search < searchLimit) {
+    const next = source.indexOf("`", search)
+    if (next < 0) return undefined
+    let nextRun = 1
+    while (source[next + nextRun] === "`") nextRun += 1
+    if (nextRun === run) return next + run
+    search = next + nextRun
+  }
+  return undefined
+}
+
+const findAltClose = (
+  source: string,
+  start: number,
+  limit: number
+): number => {
+  let depth = 1
+  let index = start + 2
+  while (index < limit) {
+    const char = source[index]
+    if (char === "\\") {
+      index += 2
+      continue
+    }
+    if (char === "`") {
+      const end = codeSpanEnd(source, index, limit)
+      if (end !== undefined) {
+        index = end
+        continue
+      }
+      let run = 1
+      while (source[index + run] === "`") run += 1
+      index += run
+      continue
+    }
+    if (char === "[") {
+      depth += 1
+    } else if (char === "]") {
+      depth -= 1
+      if (depth === 0) return index
+    }
+    index += 1
+  }
+  return -1
 }
 
 const matchingPairs = (
@@ -72,7 +129,11 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
   while (position < source.length) {
     const start = source.indexOf("![", position)
     if (start < 0) break
-    const altClose = brackets[start + 1]!
+    const altClose = findAltClose(
+      source,
+      start,
+      Math.min(source.length, start + MAX_PROTECTED_SPAN + 1)
+    )
     if (altClose < 0 || altClose - start > MAX_PROTECTED_SPAN) {
       position = start + 2
       continue
@@ -110,32 +171,92 @@ const protectAttachmentSyntax = (source: string): Uint8Array => {
     if (destinationEnd > after) mark(after, destinationEnd, false)
     position = start + 2
   }
-  const lower = source.toLowerCase()
   position = 0
   while (position < source.length) {
-    const start = lower.indexOf("<img", position)
+    const start = source.indexOf("<", position)
     if (start < 0) break
-    const after = source[start + 4]
-    if (after !== undefined && after !== ">" && after !== "/" && !/\s/.test(after)) {
-      position = start + 4
+    if (source.startsWith("<!--", start)) {
+      const close = source.indexOf("-->", start + 4)
+      const end = close < 0 ? source.length : close + 3
+      if (end - start <= MAX_PROTECTED_SPAN) mark(start, end, false)
+      position = end
       continue
     }
-    const close = nextAngle[start + 4]!
-    if (close < 0) break
-    if (close - start > MAX_PROTECTED_SPAN) {
-      position = start + 4
+    const next = source[start + 1]
+    const declaration =
+      source.startsWith("<!--", start) ||
+      source.startsWith("<![CDATA[", start) ||
+      /^<![A-Z]/.test(source.slice(start, start + 3)) ||
+      source.startsWith("<?", start)
+    if (
+      next === undefined ||
+      (!/[a-z/]/i.test(next) && !declaration)
+    ) {
+      position = start + 1
       continue
     }
-    const end = findTagEnd(source, start + 4, start + 4 + MAX_PROTECTED_SPAN)
+    const end = findTagEnd(source, start + 1, start + 1 + MAX_PROTECTED_SPAN)
     if (end < 0 || end - start > MAX_PROTECTED_SPAN) {
-      position = start + 4
+      position = start + 1
       continue
     }
     mark(start, end, false)
     position = end
   }
-  for (const match of source.matchAll(/^([ \t]{0,3}\[[^\]\n]+\]:)[ \t]*(<[^>\n]*>|[^ \t\n]+)/gm)) {
-    mark(match.index!, match.index! + match[0].length, false)
+  position = 0
+  while (position < source.length) {
+    const start = source.indexOf("](", position)
+    if (start < 0) break
+    const open = start + 1
+    const close = parens[open]!
+    const bracket = brackets[start]!
+    if (
+      bracket >= 0 &&
+      close >= 0 &&
+      close - open <= MAX_PROTECTED_SPAN
+    ) {
+      mark(bracket, close + 1, false)
+      position = close + 1
+    } else {
+      position = start + 2
+    }
+  }
+  let lineOffset = 0
+  for (const line of source.split(/(?<=\r\n|\r|\n)/)) {
+    if (line.length <= 4_096) {
+      const text = line.replace(/\r\n$|\r$|\n$/, "")
+      const definition =
+        /^(?:[ \t]{0,3}>[ \t]?|[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)*[ \t]{0,3}\[[^\]\n]+\]:/.exec(
+          text
+        )
+      if (definition !== null) {
+        mark(lineOffset, lineOffset + text.length, false)
+      }
+    }
+    lineOffset += line.length
+  }
+  let codeIndex = 0
+  while (codeIndex < source.length) {
+    if (source[codeIndex] !== "`") {
+      codeIndex += 1
+      continue
+    }
+    const end = codeSpanEnd(source, codeIndex, source.length)
+    if (end === undefined) {
+      let run = 1
+      while (source[codeIndex + run] === "`") run += 1
+      codeIndex += run
+      continue
+    }
+    const content = source.slice(codeIndex, end)
+    if (
+      content.includes("![") ||
+      content.includes("attachment:") ||
+      /<img\b/i.test(content)
+    ) {
+      mark(codeIndex, end, false)
+    }
+    codeIndex = end
   }
   return flags
 }
@@ -179,6 +300,11 @@ const boundLine = (
   while (index < chars.length) {
     while (chars[index] === " " || chars[index] === "\t") index += 1
     if (chars[index] === ">") {
+      if (protectedFlags[offset + index] === 1) {
+        index += 1
+        if (chars[index] === " " || chars[index] === "\t") index += 1
+        continue
+      }
       markers += 1
       const limit = Math.min(MAX_CONTAINER_DEPTH, state.markers)
       state.markers = Math.max(0, state.markers - 1)
@@ -190,6 +316,7 @@ const boundLine = (
       if (chars[index] === " " || chars[index] === "\t") index += 1
       continue
     }
+    if (protectedFlags[offset + index] === 1) break
     let end = index
     if (chars[end] === "-" || chars[end] === "+" || chars[end] === "*") {
       end += 1
@@ -237,7 +364,23 @@ const boundLine = (
       changed = true
       continue
     }
-    if (code !== 42 && code !== 60 && code !== 91 && code !== 93 && code !== 95 && code !== 126) {
+    if (code === 96) {
+      if (state.backticks > 0) {
+        state.backticks -= 1
+        continue
+      }
+      chars[charIndex] = " "
+      changed = true
+      continue
+    }
+    if (
+      code !== 42 &&
+      code !== 60 &&
+      code !== 91 &&
+      code !== 93 &&
+      code !== 95 &&
+      code !== 126
+    ) {
       continue
     }
     if (state.remaining > 0) {
@@ -264,7 +407,8 @@ const boundedSource = (source: string): string | undefined => {
   }
   const state: BoundState = {
     remaining: MAX_INLINE_DELIMITERS,
-    markers: MAX_CONTAINER_MARKERS
+    markers: MAX_CONTAINER_MARKERS,
+    backticks: 256
   }
   const protectedFlags = protectAttachmentSyntax(source)
   let offset = 0
@@ -292,7 +436,7 @@ const decodeAttachmentName = (raw: string): string => {
 }
 
 const decodeHtmlEntities = (value: string): string =>
-  value.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/gi, (match, hex, decimal, name) => {
+  value.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z][a-z0-9]*));/gi, (match, hex, decimal, name) => {
     if (hex !== undefined) {
       const code = Number.parseInt(hex, 16)
       return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
@@ -305,22 +449,8 @@ const decodeHtmlEntities = (value: string): string =>
         ? String.fromCodePoint(code)
         : match
     }
-    switch (String(name).toLowerCase()) {
-      case "amp":
-        return "&"
-      case "apos":
-        return "'"
-      case "gt":
-        return ">"
-      case "lt":
-        return "<"
-      case "quot":
-        return '"'
-      case "nbsp":
-        return "\u00A0"
-      default:
-        return match
-    }
+    const decoded = decodeNamedCharacterReference(String(name))
+    return decoded === false ? match : decoded
   })
 
 interface Replacement {
@@ -564,6 +694,8 @@ interface CodeRange {
   readonly start: number
   readonly end: number
 }
+
+
 
 const codeRanges = (source: string): CodeRange[] => {
   const ranges: CodeRange[] = []

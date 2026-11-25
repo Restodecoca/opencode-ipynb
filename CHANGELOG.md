@@ -22,8 +22,9 @@
 - Error messages preserve operators and parentheses while neutralizing links and
   HTML entities; attachment expansion uses a bounded CommonMark parser input
   (1 MB/10k-line skip plus same-length delimiter/container/indent
-  normalization) and honors escaped images, unclosed comments, and raw HTML
-  blocks.
+  normalization), honors escaped images, unclosed comments, raw HTML blocks,
+  code spans in alt text, inert inline-code spans, container-scoped
+  definitions, and the full HTML entity table.
 - Output sanitization and Markdown truncation normalize lone surrogates with
   `toWellFormed`, and attachment filenames strip bidi/zero-width characters,
   cap length, and avoid Windows device names.

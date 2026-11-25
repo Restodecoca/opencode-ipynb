@@ -140,8 +140,10 @@ inspection rather than by Lean/TLA+:
   otherwise pins the original directory; the export fd path adds post-open
   realpath checks. macOS and Windows have no verified directory-fd path and rely
   on revalidation plus a post-rename `dev`/`ino` check. The macOS `/dev/fd`
-  route was not verified, so it is not used; a native `renameat` addon would be
-  required to close the last-instruction window there.
+  route was not verified, so it is not used; a darwin-gated test asserts that
+  the portable fallback is selected. This host has no macOS runner, so that
+  test is not executed here; a native `renameat` addon would be required to
+  close the last-instruction window there.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat
@@ -154,17 +156,22 @@ inspection rather than by Lean/TLA+:
   HTML `<img>` tags are rewritten inside raw HTML blocks, while comments and
   script/style/textarea/title contents are skipped. Inputs over 1 MB or over
   10,000 lines are left unchanged. For smaller inputs, pathological runs above
-  4,000 inline delimiters, 64 repeated punctuation characters, 64 container
-  markers per line (512 total), or 64 leading whitespace columns (tabs scored
-  as four) are replaced with inert characters
+  4,000 inline delimiters, 256 backticks, 64 repeated punctuation characters,
+  64 container markers per line (512 total), or 64 leading whitespace columns
+  (tabs scored as four) are replaced with inert characters
   in a same-length parse copy, preserving source offsets while bounding parser
   work. Attachment and reference-image syntax (multiline alt delimiters,
-  shortcut references, definitions, and HTML `<img>` tags) is protected from
-  that replacement; emphasis characters inside alt text may still be
-  normalized. Candidates longer than 4,096 characters are skipped without
-  disabling protection for later images. Replacements whose original position
-  falls inside a closed fenced code block are discarded before the resolver is
-  called; indented code is left to the parser.
+  shortcut references, definitions inside blockquotes/lists, code spans inside
+  alt text, and HTML `<img>` tags) is protected from that replacement; emphasis
+  characters inside alt text may still be normalized. HTML tags/comments and
+  inline link syntax are also preserved so backticks in their attributes or
+  destinations cannot create false code spans. HTML `src` entities use the
+  complete named-character-reference table. Candidates longer than 4,096
+  characters are skipped without disabling protection for later images.
+  Replacements whose original position falls inside a closed fenced code block
+  are discarded before the resolver is called; inline code spans containing
+  image syntax keep their backticks in the parse copy and remain inert.
+  Indented code is left to the parser.
 
 ## Test and CI reporting caveats
 
