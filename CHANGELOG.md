@@ -34,9 +34,9 @@
 - Reads and writes refuse targets with multiple hard links, and a sparse
   oversized notebook is rejected from `stat` without allocating its body.
 - Reference-style attachment images and list-continuation images are expanded;
-  block classification uses bundled `markdown-it` in CommonMark mode. macOS
-  attempts `/dev/fd` dirfd support with a probe and falls back to revalidation
-  plus a post-rename inode check when unavailable.
+  block classification uses bundled `mdast`/`micromark` (CommonMark). Linux
+  uses `/proc/self/fd`; macOS/Windows use revalidation plus a post-rename inode
+  check because a verified directory-fd path is unavailable.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
   cells no longer report stale outputs or execution counts.
@@ -70,7 +70,8 @@
   shutdown-delivers twin, the no-op save model, and formal closures for F49
   (UTF-16 trimming and fence scanner), F50 (non-index `Object.keys` bridge), and
   F51 (sorted edits accepted iff non-overlapping, plus rejection of invalid
-  ranges), plus `docs/assurance.md`.
+  ranges), plus `Utf16.toWellFormed_wellFormed` for lone-surrogate replacement,
+  and `docs/assurance.md`.
 - The tarball is rebuilt, installed, and imported before publishing.
 
 ## 3.0.0

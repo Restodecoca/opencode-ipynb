@@ -99,7 +99,7 @@ describe("NotebookExportService > attachment expansion", () => {
       expect(result.rendered).toContain("![fenced](attachment:fenced.png)")
       expect(result.rendered).toContain("![nested-fenced](data:image/png;base64,QUJD)")
       expect(result.rendered).toContain("[download](attachment:literal.png)")
-      expect(result.rendered).toContain("![real](<data:image/png;base64,QUJD>)")
+      expect(result.rendered).toContain("![real](data:image/png;base64,QUJD)")
       expect(result.rendered).toContain('<img src="data:image/png;base64,QUJD">')
       expect(result.rendered).toContain('<image src="attachment:literal.png">')
     } finally {

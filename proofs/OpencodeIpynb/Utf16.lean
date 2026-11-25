@@ -71,4 +71,85 @@ theorem trimTrailingHigh_length_le (units : List Nat) :
   unfold trimTrailingHigh
   simpa using dropTrailingHigh_length_le units.reverse
 
+def isLow (unit : Nat) : Bool :=
+  decide (0xDC00 ≤ unit ∧ unit ≤ 0xDFFF)
+
+def isSurrogate (unit : Nat) : Bool :=
+  isHigh unit || isLow unit
+
+def wellFormed : List Nat → Bool
+  | [] => true
+  | [unit] => !isSurrogate unit
+  | first :: second :: rest =>
+      if isHigh first then
+        isLow second && wellFormed rest
+      else if isLow first then
+        false
+      else
+        wellFormed (second :: rest)
+
+def toWellFormed : List Nat → List Nat
+  | [] => []
+  | [unit] => if isSurrogate unit then [0xFFFD] else [unit]
+  | first :: second :: rest =>
+      if isHigh first then
+        if isLow second then first :: second :: toWellFormed rest
+        else 0xFFFD :: toWellFormed (second :: rest)
+      else if isLow first then
+        0xFFFD :: toWellFormed (second :: rest)
+      else
+        first :: toWellFormed (second :: rest)
+
+theorem isHigh_fffd : isHigh 0xFFFD = false := by
+  simp [isHigh]
+
+theorem isLow_fffd : isLow 0xFFFD = false := by
+  simp [isLow]
+
+theorem isSurrogate_fffd : isSurrogate 0xFFFD = false := by
+  simp [isSurrogate, isHigh_fffd, isLow_fffd]
+
+theorem wellFormed_cons_of_not (unit : Nat) (units : List Nat)
+    (hHigh : isHigh unit = false) (hLow : isLow unit = false) :
+    wellFormed (unit :: units) = wellFormed units := by
+  cases units with
+  | nil => simp [wellFormed, isSurrogate, hHigh, hLow]
+  | cons next rest =>
+      cases rest with
+      | nil => simp [wellFormed, isSurrogate, hHigh, hLow]
+      | cons tail more => simp [wellFormed, hHigh, hLow]
+
+theorem wellFormed_fffd_cons (units : List Nat) :
+    wellFormed (0xFFFD :: units) = wellFormed units :=
+  wellFormed_cons_of_not 0xFFFD units isHigh_fffd isLow_fffd
+
+theorem toWellFormed_wellFormed :
+    ∀ units : List Nat, wellFormed (toWellFormed units) = true
+  | [] => rfl
+  | [first] => by
+      simp only [toWellFormed]
+      by_cases h : isSurrogate first = true
+      · simp [h, wellFormed, isSurrogate_fffd]
+      · simp [h, wellFormed]
+  | first :: second :: rest => by
+      simp only [toWellFormed]
+      by_cases hfirst : isHigh first = true
+      · simp only [hfirst, ite_eq_left]
+        by_cases hsecond : isLow second = true
+        · simp [wellFormed, hfirst, hsecond, toWellFormed_wellFormed rest]
+        · have hsecondFalse : isLow second = false := by simpa using hsecond
+          simp [hsecondFalse]
+          rw [wellFormed_fffd_cons]
+          exact toWellFormed_wellFormed (second :: rest)
+      · have hfirstFalse : isHigh first = false := by simpa using hfirst
+        simp [hfirstFalse]
+        by_cases hlow : isLow first = true
+        · simp only [hlow, ite_eq_left]
+          rw [wellFormed_fffd_cons]
+          exact toWellFormed_wellFormed (second :: rest)
+        · have hLow : isLow first = false := by simpa using hlow
+          simp [hLow]
+          rw [wellFormed_cons_of_not first _ hfirstFalse hLow]
+          exact toWellFormed_wellFormed (second :: rest)
+
 end OpencodeIpynb

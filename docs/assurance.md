@@ -55,11 +55,12 @@ the TypeScript and Python implementations.
   the last unit is not a high surrogate, plus the length bound
   `trimTrailingHigh_length_le`. `Fence` models a line fence scanner and proves
   `scanFence_append_closing`: appending the closing line for the open fence
-  makes the scanner return no open fence. The model removes all trailing high
-  units; the TypeScript removes the single high unit that a prefix cut can
-  produce. A full CommonMark parser and the V8/Temporal UTF-16 implementation
-  remain outside the model; the executable tests cover `toWellFormed`, lone
-  surrogates, and the real truncator.
+  makes the scanner return no open fence. `toWellFormed_wellFormed` models
+  lone-surrogate replacement with U+FFFD and proves the output is well-formed.
+  The model removes all trailing high units; the TypeScript removes the single
+  high unit that a prefix cut can produce. The V8/Temporal binary remains
+  outside the model; differential tests cover the engine's `toWellFormed`,
+  lone surrogates, and the real truncator.
 - **F50 — Object.keys bridge.** `JsObjectKeys` models ordinary own key order:
   integer-like keys are filtered first and sorted by `indexValue`, then
   non-index string keys follow in creation order (`objectKeys_spec`), with
@@ -115,21 +116,21 @@ inspection rather than by Lean/TLA+:
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys) and
   `toWellFormed`/`JSON.stringify`; this is conformance evidence, not a formal
   model of the engines.
-- Attachment expansion uses `markdown-it` in CommonMark mode to classify
-  fences, indented code blocks, and HTML blocks, and is differentially checked
-  against `markdown-it-py` for the image constructs in the corpus, including
-  list/blockquote nesting, code spans, HTML images and HTML blocks, multiline
-  alt text, reference-style images (full/collapsed/shortcut), and ordered-list
-  continuations. Inline attachment recognition remains a bounded scanner, not a
-  formal parser proof.
+- Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
+  images, including full/collapsed/shortcut reference images, so inline code,
+  fences, HTML blocks, lists, and blockquotes are classified by the parser
+  rather than by a scanner. HTML `<img>` tags are expanded only when the HTML
+  block consists solely of image tags. Conformance is differentially checked
+  against `markdown-it-py`; this is parser conformance, not a formal proof of
+  the parser implementation.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
 - Write confinement revalidates the parent and temp realpaths immediately before
-  `rename`. Linux uses `/proc/self/fd`; macOS attempts `/dev/fd` and falls back
-  when the probe fails; Windows has no directory-fd path and relies on
-  revalidation plus a post-rename `dev`/`ino` check. Without a native
-  `renameat`, the last-instruction window remains on platforms where the probe
-  fails.
+  `rename`. Linux uses `/proc/self/fd`; macOS and Windows have no verified
+  directory-fd path and rely on revalidation plus a post-rename `dev`/`ino`
+  check. The macOS `/dev/fd` route was not verified, so it is not used; a native
+  `renameat` addon would be required to close the last-instruction window
+  there.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat

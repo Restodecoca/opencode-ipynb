@@ -12,13 +12,8 @@ export const openStableDir = async (
   directory: string,
   sink?: WarningSink
 ): Promise<StableDir | undefined> => {
-  const base =
-    process.platform === "linux"
-      ? "/proc/self/fd"
-      : process.platform === "darwin"
-        ? "/dev/fd"
-        : undefined
-  if (base === undefined) return undefined
+  if (process.platform !== "linux") return undefined
+  const base = "/proc/self/fd"
   const flag =
     fs.constants.O_RDONLY |
     ((fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0)
