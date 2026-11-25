@@ -165,7 +165,7 @@ const writeSidecar = async (
   if (current === text) {
     return trackSidecar(rootReal, safeTarget, target)
   }
-  const stable = await openStableDir(directoryReal)
+  const stable = await openStableDir(directoryReal, sink)
   const writeDir = stable?.path ?? directoryReal
   const stableTarget = path.join(writeDir, path.basename(safeTarget))
   const temp = path.join(
@@ -180,6 +180,7 @@ const writeSidecar = async (
     } finally {
       await handle.close()
     }
+    const tempStat = await fsp.stat(temp)
     await beforeRenameHook(stableTarget)
     let writtenTarget: string
     if (stable !== undefined) {
@@ -200,6 +201,17 @@ const writeSidecar = async (
         await replaceFile(temp, safeTarget, sink)
         writtenTarget = safeTarget
       }
+    }
+    const landed = await fsp.stat(writtenTarget).catch((error: unknown) => {
+      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${writtenTarget}`))
+      return undefined
+    })
+    if (
+      landed === undefined ||
+      landed.dev !== tempStat.dev ||
+      landed.ino !== tempStat.ino
+    ) {
+      throw new Error(`The sidecar write landed on a different inode: ${writtenTarget}`)
     }
     if (process.platform !== "win32") {
       if (stable !== undefined) {

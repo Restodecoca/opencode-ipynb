@@ -391,7 +391,7 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
-  it.skipIf(process.platform === "win32")("refuses to write through a hard link to a file outside the worktree", async () => {
+  it("refuses to write through a hard link to a file outside the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-out-"))
     const outsideFile = path.join(outside, "notes.md")

@@ -194,6 +194,113 @@ const htmlImageAt = (
   }
 }
 
+const referenceLabel = (label: string): string =>
+  label.trim().replace(/\s+/g, " ").toLowerCase()
+
+const collectReferences = (source: string): Map<string, string> => {
+  const refs = new Map<string, string>()
+  const lines = source.split("\n")
+  let fence: { readonly char: string; readonly length: number } | undefined
+  let inComment = false
+  for (const line of lines) {
+    if (inComment) {
+      if (line.includes("-->")) inComment = false
+      continue
+    }
+    if (fence !== undefined) {
+      const closer = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(line)
+      if (
+        closer !== null &&
+        closer[1]![0] === fence.char &&
+        closer[1]!.length >= fence.length
+      ) {
+        fence = undefined
+      }
+      continue
+    }
+    const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (opener !== null) {
+      const run = opener[1]!
+      fence = { char: run[0]!, length: run.length }
+      continue
+    }
+    if (line.includes("<!--") && !line.slice(line.indexOf("<!--") + 4).includes("-->")) {
+      inComment = true
+      continue
+    }
+    if (/^(?: {4}|\t)/.test(line)) continue
+    const match = /^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))/.exec(line)
+    if (match === null) continue
+    const destination = match[2] ?? match[3] ?? ""
+    if (!destination.startsWith("attachment:")) continue
+    refs.set(
+      referenceLabel(match[1]!),
+      decodeAttachmentName(destination.slice("attachment:".length))
+    )
+  }
+  return refs
+}
+
+const referenceImageAt = (
+  text: string,
+  start: number,
+  refs: ReadonlyMap<string, string>,
+  resolve: AttachmentResolver,
+  budget: ScanBudget
+): { readonly end: number; readonly replacement: string } | undefined => {
+  if (!spend(budget)) return undefined
+  let pos = start + 2
+  let depth = 1
+  while (pos < text.length) {
+    if (!spend(budget)) return undefined
+    if (text[pos] === "\\") {
+      pos += 2
+      continue
+    }
+    if (text[pos] === "[") depth += 1
+    if (text[pos] === "]") {
+      depth -= 1
+      if (depth === 0) break
+    }
+    pos += 1
+  }
+  if (depth !== 0) return undefined
+  const alt = text.slice(start + 2, pos)
+  let label = alt
+  let end = pos + 1
+  if (text[pos + 1] === "(") return undefined
+  if (text[pos + 1] === "[") {
+    let close = pos + 2
+    while (close < text.length && text[close] !== "]") {
+      if (!spend(budget)) return undefined
+      close += 1
+    }
+    if (close >= text.length) return undefined
+    const explicit = text.slice(pos + 2, close)
+    label = explicit === "" ? alt : explicit
+    end = close + 1
+  }
+  const name = refs.get(referenceLabel(label))
+  if (name === undefined) return undefined
+  const resolved = resolve(name)
+  if (resolved === undefined) return undefined
+  if (resolved === null || resolved.startsWith(ATTACHMENT_OMIT_PREFIX)) {
+    const reason =
+      resolved === null
+        ? "unsupported image type"
+        : resolved.slice(ATTACHMENT_OMIT_PREFIX.length)
+    return {
+      end,
+      replacement: `(attachment ${sanitizeMarkdownInline(name)} omitted: ${reason})`
+    }
+  }
+  return { end, replacement: `![${alt}](${resolved})` }
+}
+
+const HTML_BLOCK_TAG =
+  /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i
+const HTML_COMPLETE_TAG = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^>]*)?\/?>\s*$/
+
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const LIST_MARKER = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/
 const BLOCK_PREFIX = /^(?: {0,3}>[ \t]?)+/
@@ -212,10 +319,13 @@ export const expandMarkdownAttachments = (
   resolve: AttachmentResolver
 ): string => {
   const segments: string[] = []
+  const references = collectReferences(source)
   const budget: ScanBudget = { left: 8_000_000 }
   let cursor = 0
   let pos = 0
   let atLineStart = true
+  let listIndent = 0
+  let htmlBlock: { readonly untilBlank: boolean; readonly close: RegExp } | undefined
   let fence: { readonly char: string; readonly length: number } | undefined
 
   const lineEndAt = (from: number): number => {
@@ -227,7 +337,20 @@ export const expandMarkdownAttachments = (
     if (atLineStart) {
       const end = lineEndAt(pos)
       const line = source.slice(pos, end)
+      if (htmlBlock !== undefined) {
+        if (htmlBlock.untilBlank ? line.trim() === "" : htmlBlock.close.test(line)) {
+          htmlBlock = undefined
+        }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
       const stripped = stripBlockPrefix(line)
+      const marker = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/.exec(line)
+      if (marker !== null) {
+        listIndent = marker[0].length
+      } else if (line.trim() !== "" && !/^\s/.test(line) && !line.startsWith(">")) {
+        listIndent = 0
+      }
       if (fence !== undefined) {
         const closer = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(stripped)
         if (
@@ -247,7 +370,44 @@ export const expandMarkdownAttachments = (
         pos = end < source.length ? end + 1 : end
         continue
       }
-      if (/^(?: {4}|\t)/.test(stripped)) {
+      const leading = /^ */.exec(line)?.[0].length ?? 0
+      const relativeIndent = Math.max(0, leading - listIndent)
+      if (relativeIndent >= 4 || line.startsWith("\t")) {
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      const rawBlock = /^ {0,3}<(script|pre|style|textarea)\b/i.exec(line)
+      if (rawBlock !== null) {
+        htmlBlock = {
+          untilBlank: false,
+          close: new RegExp(`</${rawBlock[1]}>`, "i")
+        }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      if (/^ {0,3}<![A-Z]/.test(line)) {
+        htmlBlock = { untilBlank: false, close: />/ }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      if (/^ {0,3}<\?/.test(line)) {
+        htmlBlock = { untilBlank: false, close: /\?>/ }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      if (/^ {0,3}<!\[CDATA\[/.test(line)) {
+        htmlBlock = { untilBlank: false, close: /\]\]>/ }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      if (HTML_BLOCK_TAG.test(line)) {
+        htmlBlock = { untilBlank: true, close: /$^/ }
+        pos = end < source.length ? end + 1 : end
+        continue
+      }
+      const completeTag = HTML_COMPLETE_TAG.exec(line)
+      if (completeTag !== null && completeTag[1]!.toLowerCase() !== "img") {
+        htmlBlock = { untilBlank: true, close: /$^/ }
         pos = end < source.length ? end + 1 : end
         continue
       }
@@ -261,11 +421,7 @@ export const expandMarkdownAttachments = (
 
     if (source.startsWith("<!--", pos)) {
       const end = source.indexOf("-->", pos + 4)
-      if (end < 0) {
-        pos += 1
-        continue
-      }
-      pos = end + 3
+      pos = end < 0 ? source.length : end + 3
       continue
     }
 
@@ -279,7 +435,10 @@ export const expandMarkdownAttachments = (
     }
 
     const expanded = source.startsWith("![", pos)
-      ? imageAt(source, pos, resolve, budget)
+      ? imageAt(source, pos, resolve, budget) ??
+        (references.size === 0
+          ? undefined
+          : referenceImageAt(source, pos, references, resolve, budget))
       : source.slice(pos, pos + 4).toLowerCase() === "<img"
         ? htmlImageAt(source, pos, resolve, budget)
         : undefined

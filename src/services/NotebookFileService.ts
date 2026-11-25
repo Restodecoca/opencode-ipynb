@@ -672,7 +672,7 @@ const buildFileService = (
               ]
             })
           }
-          const stable = await openStableDir(targetDir)
+          const stable = await openStableDir(targetDir, warningSink)
           const writeDir = stable?.path ?? targetDir
           const targetPath = path.join(writeDir, path.basename(target))
           const tmp = path.join(
@@ -830,7 +830,8 @@ const buildFileService = (
               finalStat !== undefined &&
               tempStat.ino !== 0 &&
               finalStat.ino !== 0 &&
-              tempStat.ino !== finalStat.ino
+              (tempStat.ino !== finalStat.ino ||
+                tempStat.dev !== finalStat.dev)
             ) {
               throw new NotebookValidationError({
                 message:

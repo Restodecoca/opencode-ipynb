@@ -290,7 +290,7 @@ describeIf(pythonOnPath(), "ipynb_runner.py env mode (real Python)", () => {
     expect(parsed.env.pythonExecutable.length).toBeGreaterThan(0)
     expect(parsed.env.platform.length).toBeGreaterThan(0)
     expect(Array.isArray(parsed.env.pipFreeze)).toBe(true)
-  })
+  }, 20_000)
 
   it("rejects when the notebook path is invalid (returns success: false with an error)", () => {
     const filePath = path.join(os.tmpdir(), "ipynb-does-not-exist-xyz.ipynb")

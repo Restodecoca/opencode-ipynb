@@ -31,8 +31,11 @@
 - Notebook/revision reads open with `O_NONBLOCK`, enforce a regular-file check,
   and reject any growth after `stat` (even below the 50 MiB limit) instead of
   silently truncating the body.
-- Reads and writes refuse targets with multiple hard links, and a sparse oversized
-  notebook is rejected from `stat` without allocating its body.
+- Reads and writes refuse targets with multiple hard links, and a sparse
+  oversized notebook is rejected from `stat` without allocating its body.
+- Reference-style attachment images and list-continuation images are expanded;
+  macOS attempts `/dev/fd` dirfd support with a probe and falls back to
+  revalidation plus a post-rename inode check when unavailable.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
   cells no longer report stale outputs or execution counts.

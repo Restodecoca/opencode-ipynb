@@ -203,7 +203,7 @@ describe("NotebookExportService > attachment edge cases", () => {
     )
     try {
       expect(result.rendered).toContain("![escaped](attachment:escaped.png)")
-      expect(result.rendered).toContain("![unclosed-comment](data:image/png;base64,QUJD)")
+      expect(result.rendered).toContain("![unclosed-comment](attachment:comment.png)")
     } finally {
       fs.rmSync(directory, { recursive: true, force: true })
     }

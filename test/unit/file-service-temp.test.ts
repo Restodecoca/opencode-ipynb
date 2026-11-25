@@ -91,7 +91,7 @@ describe("revision re-check reporting", () => {
     })
   })
 
-  it.skipIf(process.platform === "win32")("refuses to write a notebook that is hard-linked outside the worktree", async () => {
+  it("refuses to write a notebook that is hard-linked outside the worktree", async () => {
     await withTempDir(async (dir) => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hardlink-out-"))
       const outsideFile = path.join(outside, "n.ipynb")

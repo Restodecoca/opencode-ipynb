@@ -60,13 +60,15 @@ the TypeScript and Python implementations.
   produce. A full CommonMark parser and the V8/Temporal UTF-16 implementation
   remain outside the model; the executable tests cover `toWellFormed`, lone
   surrogates, and the real truncator.
-- **F50 — Object.keys bridge.** `JsObjectKeys` models ordinary own key order
-  for non-index string keys as creation order (`objectKeys`) and proves
-  `objectKeys_insertSorted_sorted`: inserting a key with the UTF-16 comparator
-  yields an object-key list sorted by UTF-16 units, with
-  `objectKeys_eq_creationOrder_of_no_index` as the spec bridge. Integer-index
-  keys are outside this model (they are reordered by JS ahead of string keys)
-  and V8's binary is not verified; the executable tests pin the observable
+- **F50 — Object.keys bridge.** `JsObjectKeys` models ordinary own key order:
+  integer-like keys are filtered first and sorted by `indexValue`, then
+  non-index string keys follow in creation order (`objectKeys_spec`), with
+  `objectKeys_indices_sorted` proving the index block is ordered. For the
+  non-index block, `objectKeys_insertSorted_sorted` proves that inserting a key
+  with the UTF-16 comparator yields a key list sorted by UTF-16 units, and
+  `objectKeys_eq_creationOrder_of_no_index` is the spec bridge. The
+  classification and numeric value of a key are parameters of the model; V8's
+  binary is not verified. Executable tests pin integer-like and astral key
   behavior, including an actual `writeAtomic` round-trip.
 - **F51 — arbitrary overlapping edits.** `ApplyEdits` proves
   `applyEdits_sortEdits_accepts_iff`: for edits with valid ranges, the sorted
@@ -109,13 +111,23 @@ inspection rather than by Lean/TLA+:
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time, so a tag push can race in-progress checks and
   fails closed.
+- V8/Temporal binary behavior is checked differentially against the installed
+  Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys) and
+  `toWellFormed`/`JSON.stringify`; this is conformance evidence, not a formal
+  model of the engines.
+- Attachment expansion is checked against `markdown-it-py` (CommonMark mode)
+  for the image constructs in the corpus, including fences, list/blockquote
+  nesting, code spans, HTML images and HTML blocks, multiline alt text,
+  reference-style images (full/collapsed/shortcut), and ordered-list
+  continuations. It is not a full CommonMark parser.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
 - Write confinement revalidates the parent and temp realpaths immediately before
-  `rename`; the Linux export writer also performs the temp create and rename
-  through a directory fd (`/proc/self/fd`), so a parent swap no longer redirects
-  it. Notebook/sidecar writers still have a last-instruction window without
-  `renameat` on non-Linux platforms.
+  `rename`. Linux uses `/proc/self/fd`; macOS attempts `/dev/fd` and falls back
+  when the probe fails; Windows has no directory-fd path and relies on
+  revalidation plus a post-rename `dev`/`ino` check. Without a native
+  `renameat`, the last-instruction window remains on platforms where the probe
+  fails.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat

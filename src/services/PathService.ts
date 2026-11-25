@@ -297,6 +297,7 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   )
                 })
               }
+              const tempStat = await fsp.stat(temp)
               if (allowOutside !== true) {
                 const freshRoot = await fsp.realpath(worktreeResolved).catch((error: unknown) => {
                   reportWalk("resolving the worktree root", error)
@@ -347,6 +348,20 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
               }
               await beforeRenameHook(stableTarget)
               await replaceFile(temp, stableTarget, sink)
+              const landed = await fsp.stat(stableTarget).catch((error: unknown) => {
+                sink?.add(warningFrom("atomic-replace", error, `inspecting ${stableTarget}`))
+                return undefined
+              })
+              if (
+                landed === undefined ||
+                landed.dev !== tempStat.dev ||
+                landed.ino !== tempStat.ino
+              ) {
+                throw new NotebookWriteError({
+                  message: "the write landed on a different inode",
+                  filePath: absPath
+                })
+              }
               if (process.platform !== "win32") {
                 if (stableHandle !== undefined) {
                   await stableHandle.sync().catch((error: unknown) => {

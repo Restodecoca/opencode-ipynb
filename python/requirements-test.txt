@@ -4,3 +4,5 @@
 numpy
 matplotlib
 scikit-learn
+
+markdown-it-py>=3

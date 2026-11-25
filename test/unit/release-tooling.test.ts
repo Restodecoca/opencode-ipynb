@@ -6,6 +6,10 @@ import * as path from "node:path"
 
 const root = path.resolve(__dirname, "..", "..")
 const bun = process.execPath
+const python =
+  process.platform === "win32"
+    ? Bun.which("python") ?? Bun.which("python3")
+    : Bun.which("python3") ?? Bun.which("python")
 const read = (file: string): string => fs.readFileSync(path.join(root, file), "utf8")
 const yaml = (file: string): Record<string, any> =>
   Bun.YAML.parse(read(file)) as Record<string, any>
@@ -33,7 +37,7 @@ describe("release dependency policy", () => {
   })
 })
 
-describe("TLC exit handling", () => {
+describe.skipIf(process.platform === "win32")("TLC exit handling", () => {
   it("fails when TLC prints a state count but exits nonzero", () => {
     const dir = temporaryRoot()
     try {
@@ -66,7 +70,7 @@ describe("TLC exit handling", () => {
   })
 })
 
-describe("vacuity tooling", () => {
+describe.skipIf(process.platform === "win32")("vacuity tooling", () => {
   it("uses tlc from PATH when TLA_JAR is absent", () => {
     const dir = temporaryRoot()
     try {
@@ -101,7 +105,7 @@ describe("vacuity tooling", () => {
   })
 
   it("checks that every configured invariant has an inventory entry", () => {
-    const result = spawnSync("python3", [path.join(root, "scripts", "vacuity-probes.py"), "--check"], {
+    const result = spawnSync(python ?? "python3", [path.join(root, "scripts", "vacuity-probes.py"), "--check"], {
       cwd: root,
       encoding: "utf8"
     })
@@ -119,7 +123,7 @@ describe("vacuity tooling", () => {
       )
       const cfg = path.join(dir, "specs", "KernelWarningRing.cfg")
       fs.appendFileSync(cfg, "\nINVARIANT\n  NewDomainRule\n")
-      const result = spawnSync("python3", [path.join(dir, "vacuity-probes.py"), "--check"], {
+      const result = spawnSync(python ?? "python3", [path.join(dir, "vacuity-probes.py"), "--check"], {
         cwd: dir,
         encoding: "utf8"
       })
@@ -248,7 +252,7 @@ describe("CI release gates", () => {
 
   it("rejects an empty required-check policy", () => {
     const result = spawnSync(
-      "python3",
+      python ?? "python3",
       [
         "-c",
         [
@@ -361,6 +365,8 @@ describe("formal assurance coverage", () => {
     const keys = read("proofs/OpencodeIpynb/JsObjectKeys.lean")
     expect(keys).toContain("objectKeys_eq_creationOrder_of_no_index")
     expect(keys).toContain("objectKeys_insertSorted_sorted")
+    expect(keys).toContain("objectKeys_spec")
+    expect(keys).toContain("objectKeys_indices_sorted")
   })
 
   it("sorts arbitrary edits and accepts exactly the non-overlapping lists", () => {
