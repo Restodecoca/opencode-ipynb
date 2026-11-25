@@ -114,8 +114,6 @@ const formatStream = (text: string, max: number): string => {
 const outputTextToString = (value: unknown): string =>
   Array.isArray(value) ? value.map(String).join("") : String(value ?? "")
 
-// Match nbformat 5's rejoin_lines: every string array in a non-JSON MIME
-// bundle is one logical value. JSON MIME bundles keep their array structure.
 export const normalizeMimeValue = (mime: string, value: unknown): unknown => {
   if (!Array.isArray(value) || !value.every((part) => typeof part === "string")) {
     return value
@@ -172,8 +170,6 @@ const formatDisplay = (
       lines.push(t.text)
       lines.push(fence)
     } else {
-      // Serializing a huge object only to slice it is quadratic work for a
-      // capped result: bound the structure first, then pretty-print it.
       const t = truncate(
         JSON.stringify(boundJsonValue(value, Math.max(1, opts.maxOutputChars * 2)), null, 2),
         opts.maxOutputChars,
@@ -236,8 +232,6 @@ const formatDisplayWithAttachments = async (
       lines.push(t.text)
       lines.push(fence)
     } else {
-      // Serializing a huge object only to slice it is quadratic work for a
-      // capped result: bound the structure first, then pretty-print it.
       const t = truncate(
         JSON.stringify(boundJsonValue(value, Math.max(1, opts.maxOutputChars * 2)), null, 2),
         opts.maxOutputChars,

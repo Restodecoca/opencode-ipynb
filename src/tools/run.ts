@@ -1,3 +1,9 @@
+import {
+  sanitizeErrorText,
+  sanitizeInline,
+  sanitizeMarkdownInline,
+  truncateMarkdown
+} from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
@@ -7,8 +13,6 @@ import { resolveToolOptions } from "./_resolveOptions.js"
 import { stripAnsi } from "../utils/ansi.js"
 import { MAX_RUN_RESPONSE_CHARS } from "../utils/limits.js"
 import { truncate } from "../utils/truncate.js"
-import { truncateMarkdown } from "../utils/markdown-safe.js"
-import { sanitizeInline, sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -53,7 +57,7 @@ export const ipynbRunTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: `ipynb_run ${input.mode} on ${input.filePath} (error)`,
-          output: `Error: ${sanitizeMarkdownInline(message)}`,
+          output: `Error: ${sanitizeErrorText(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -126,7 +130,7 @@ export const ipynbRunTool = tool({
     } catch (err) {
       rethrowPermissionDenied(err)
       const message = truncate(
-        sanitizeMarkdownInline(stripAnsi(errorToMessage(err))),
+        sanitizeErrorText(stripAnsi(errorToMessage(err))),
         maxOutputChars,
         { key: "output", paramName: "maxOutputChars" }
       ).text

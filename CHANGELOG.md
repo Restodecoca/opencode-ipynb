@@ -19,22 +19,45 @@
   fast paths enforce mode, link count, and size limits.
 - Export Markdown neutralizes active syntax in labels, summaries, errors, and
   attachment names; Python export comments are safe against isolated CR.
+- Error messages preserve operators and parentheses while neutralizing links and
+  HTML entities; the attachment scanner has a bounded work budget for unclosed
+  image starts and honors escaped images and unclosed comments.
+- `writeFileSafe` revalidates the parent and temp realpaths immediately before
+  the rename, and notebook/revision reads open with `O_NONBLOCK`, enforce a
+  regular-file check, and use a bounded read that detects growth after `stat`.
+- One-shot execution kills detached descendants on clean completion and on any
+  startup failure; the warm all-skipped path applies the raw-output cap; skipped
+  cells no longer report stale outputs or execution counts.
 - Metadata and attachment expansion are bounded before allocation; JSON patch
   indentation lookup is linear in the changed depth.
+- Export attachment expansion checks the projected data-URI size before building
+  it, joins segments linearly, and recognizes fences nested in list and
+  blockquote prefixes; kernel init failures retain the helper's stderr tail.
+- Byte-stable writes preserve lone-surrogate `\uXXXX` escapes in untouched
+  metadata instead of normalizing them through a re-encode.
 - JSON Schema defaults and mode-specific requirements now match the tool
   contracts.
 
 ### Tooling and assurance
+
+- Coverage now enforces a per-source-file line floor in addition to the
+  aggregate threshold, so an almost-untested module cannot hide behind a large
+  well-tested one.
+- POSIX-only and root-only tests are marked with `skipIf` instead of returning
+  early; Windows and root runs report the gap as a skip rather than a pass.
 
 - Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
   covers npm, GitHub Actions, and pip.
 - Release publishing verifies the exact commit against all required CI gates.
 - Branch protection requires the full test, formal, audit, Linux, Windows, and
   macOS matrix.
-- TLC exit codes are enforced, vacuity probes are inventory-checked, and the
-  tarball is rebuilt, installed, and imported before publishing.
-- Added `KernelProtocol` and no-op save models, plus UTF-16/comparator/edit
-  proofs and `docs/assurance.md`.
+- TLC exit codes are enforced, vacuity probes must be reached after the initial
+  state, every `.tla` must have a `.cfg`, and the Lean gate rejects `sorry`,
+  `admit`, `native_decide`, `unsafe`, and new axioms.
+- Added `KernelProtocol` settlement/shutdown invariants and a dishonest
+  shutdown-delivers twin, the no-op save model, and UTF-16/comparator/edit
+  proofs plus `docs/assurance.md`.
+- The tarball is rebuilt, installed, and imported before publishing.
 
 ## 3.0.0
 

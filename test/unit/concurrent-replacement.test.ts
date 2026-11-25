@@ -21,8 +21,7 @@ const notebook = (source: string): string =>
   )}\n`
 
 describe("concurrent replacement detection", () => {
-  it("reports the loss when another process deletes the notebook after our rename", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports the loss when another process deletes the notebook after our rename", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-deleted-"))
     const file = path.join(dir, "n.ipynb")
     const before = notebook("# A")

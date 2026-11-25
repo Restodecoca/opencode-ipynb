@@ -962,8 +962,7 @@ describe("permission propagation", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
-  it("appends diagnostics to a completed edit result and exposes cell metadata", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("appends diagnostics to a completed edit result and exposes cell metadata", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-diag-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(

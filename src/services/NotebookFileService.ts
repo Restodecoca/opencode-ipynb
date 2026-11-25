@@ -1,7 +1,6 @@
 import { Effect, Semaphore } from "effect"
 import { randomUUID } from "node:crypto"
-import * as fsp from "node:fs/promises"
-import { constants as fsConstants, type Stats } from "node:fs"
+import { constants as fsConstants, promises as fsp, type Stats } from "node:fs"
 import * as path from "node:path"
 import {
   NotebookNotFoundError,
@@ -40,11 +39,6 @@ export interface NotebookFileServiceOptions {
   readonly signal?: AbortSignal | undefined
 }
 
-// A parent-directory swap can move the temp file along with the directory, so
-// the writer's remembered path stops existing. The temp name carries a UUID, so
-// it is unambiguous: look in the original directory, its parent, and each
-// sibling directory of the parent (a swapped directory is normally a sibling).
-// Bounded and cheap compared with losing the full notebook as a hidden .tmp.
 const locateTemp = async (
   known: string,
   base: string,
@@ -121,18 +115,72 @@ const probeStat = async (
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-const decodeNotebookBytes = (
-  bytes: Uint8Array,
+type BoundedRead =
+  | { readonly kind: "read"; readonly text: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "parse" }
+  | { readonly kind: "unreadable"; readonly detail: string }
+
+const readHandleBounded = async (
+  handle: Awaited<ReturnType<typeof fsp.open>>,
+  size: number,
   filePath: string
-): Effect.Effect<string, NotebookParseError> =>
-  Effect.try({
-    try: () => utf8Decoder.decode(bytes),
-    catch: () =>
-      new NotebookParseError({
-        message: "the notebook is not valid UTF-8",
-        filePath
-      })
-  })
+): Promise<Buffer> => {
+  const capacity = Math.min(MAX_NOTEBOOK_BYTES, Math.max(0, size)) + 1
+  const buffer = Buffer.alloc(capacity)
+  let total = 0
+  while (total < capacity) {
+    const { bytesRead } = await handle.read(buffer, total, capacity - total, total)
+    if (bytesRead === 0) break
+    total += bytesRead
+  }
+  if (total > MAX_NOTEBOOK_BYTES) {
+    throw new NotebookValidationError({
+      message: `notebook exceeds the ${MAX_NOTEBOOK_BYTES} byte read limit`,
+      filePath,
+      issues: ["the file grew after its size was checked"]
+    })
+  }
+  return buffer.subarray(0, total)
+}
+
+const readTextBounded = async (filePath: string, sink?: WarningSink): Promise<BoundedRead> => {
+  const nonBlock =
+    process.platform === "win32" ? 0 : fsConstants.O_NONBLOCK
+  let handle: Awaited<ReturnType<typeof fsp.open>>
+  try {
+    handle = await fsp.open(filePath, fsConstants.O_RDONLY | nonBlock)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" }
+    return {
+      kind: "unreadable",
+      detail: code ?? (error instanceof Error ? error.message : String(error))
+    }
+  }
+  try {
+    const opened = await handle.stat()
+    if (!opened.isFile()) {
+      return { kind: "unreadable", detail: "not a regular file" }
+    }
+    if (opened.size > MAX_NOTEBOOK_BYTES) {
+      return {
+        kind: "unreadable",
+        detail: `size=${opened.size} exceeds the ${MAX_NOTEBOOK_BYTES} byte limit`
+      }
+    }
+    const bytes = await readHandleBounded(handle, opened.size, filePath)
+    try {
+      return { kind: "read", text: utf8Decoder.decode(bytes) }
+    } catch {
+      return { kind: "parse" }
+    }
+  } finally {
+    await handle.close().catch((error: unknown) => {
+      sink?.add(warningFrom("cleanup", error, `closing ${filePath}`))
+    })
+  }
+}
 
 export interface NotebookFileServiceShape {
   readonly read: (
@@ -315,7 +363,7 @@ const buildFileService = (
                 issues: ["the opened file no longer matches the resolved path"]
               })
             }
-            const bytes = await handle.readFile()
+            const bytes = await readHandleBounded(handle, opened.size, filePath)
             try {
               return utf8Decoder.decode(bytes)
             } catch {
@@ -426,30 +474,14 @@ const buildFileService = (
     filePath: string
   ): Effect.Effect<string | undefined, NotebookParseError | NotebookValidationError> =>
     Effect.gen(function* () {
-      const outcome = yield* Effect.promise(async () => {
-        try {
-          const stat = await fsp.stat(filePath)
-          if (!stat.isFile()) return { kind: "unreadable" as const, detail: "not a regular file" }
-          if (stat.size > MAX_NOTEBOOK_BYTES) {
-            return {
-              kind: "unreadable" as const,
-              detail: `size=${stat.size} exceeds the ${MAX_NOTEBOOK_BYTES} byte limit`
-            }
-          }
-          const bytes = await fsp.readFile(filePath)
-          return { kind: "read" as const, bytes }
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code
-          if (code === "ENOENT" || code === "ENOTDIR") {
-            return { kind: "absent" as const }
-          }
-          return {
-            kind: "unreadable" as const,
-            detail: (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))
-          }
-        }
-      })
+      const outcome = yield* Effect.promise(() => readTextBounded(filePath, warningSink))
       if (outcome.kind === "absent") return undefined
+      if (outcome.kind === "parse") {
+        return yield* new NotebookParseError({
+          message: "the notebook is not valid UTF-8",
+          filePath
+        })
+      }
       if (outcome.kind === "unreadable") {
         return yield* new NotebookValidationError({
           message: "the existing notebook could not be read; refusing to overwrite it",
@@ -457,7 +489,7 @@ const buildFileService = (
           issues: [outcome.detail, "fix the file permissions or remove the file explicitly"]
         })
       }
-      return yield* decodeNotebookBytes(outcome.bytes, filePath)
+      return outcome.text
     })
 
   const writeAtomic = (
@@ -584,6 +616,24 @@ const buildFileService = (
           const target = fileReal ?? path.join(dirReal, path.basename(filePath))
           const targetDir = path.dirname(target)
           const targetStat = await probeStat(warningSink, target)
+          if (targetStat === undefined) {
+            try {
+              await fsp.stat(target)
+            } catch (error) {
+              if (!isMissingPath(error)) {
+                throw new NotebookValidationError({
+                  message:
+                    "the notebook could not be read; refusing to overwrite it",
+                  filePath,
+                  issues: [
+                    (error as NodeJS.ErrnoException).code ??
+                      (error instanceof Error ? error.message : String(error)),
+                    "fix the file permissions or remove the file explicitly"
+                  ]
+                })
+              }
+            }
+          }
           if (targetStat?.isDirectory()) {
             throw new NotebookWriteError({
               message: `cannot overwrite a directory: ${target}`,
@@ -597,36 +647,36 @@ const buildFileService = (
             targetDir,
             `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`
           )
-          // The parent-swap branch below can move the temp to a new directory
-          // before the replace fails; cleanup must unlink wherever it actually
-          // lives, or the full notebook content is left behind as a hidden .tmp.
           let liveTmp = tmp
           const extraCleanup: string[] = []
           try {
             if (options?.previousText !== undefined) {
               let current: string | undefined
-              try {
-                current = await fsp.readFile(target, { encoding: "utf8" })
-              } catch (revisionError) {
-                const code = (revisionError as NodeJS.ErrnoException).code
-                if (code !== "ENOENT" && code !== "ENOTDIR") {
-                  warningSink?.add(
-                    warningFrom(
-                      "revision-check",
-                      revisionError,
-                      "could not verify the notebook revision before writing"
-                    )
-                  )
-                  throw new NotebookValidationError({
-                    message:
-                      "the notebook revision could not be verified before the write",
-                    filePath,
-                    issues: [
-                      "the file could not be read; fix its permissions or remove it explicitly"
-                    ]
-                  })
-                }
+              const revision = await readTextBounded(target, warningSink)
+              if (revision.kind === "parse") {
+                throw new NotebookParseError({
+                  message: "the notebook is not valid UTF-8",
+                  filePath
+                })
               }
+              if (revision.kind === "unreadable") {
+                warningSink?.add(
+                  warningFrom(
+                    "revision-check",
+                    new Error(revision.detail),
+                    "could not verify the notebook revision before writing"
+                  )
+                )
+                throw new NotebookValidationError({
+                  message:
+                    "the notebook revision could not be verified before the write",
+                  filePath,
+                  issues: [
+                    "the file could not be read; fix its permissions or remove it explicitly"
+                  ]
+                })
+              }
+              if (revision.kind === "read") current = revision.text
               if (current !== undefined && current !== options.previousText) {
                 throw new NotebookValidationError({
                   message: "notebook changed while the tool was editing it",
@@ -690,21 +740,12 @@ const buildFileService = (
                 },
                 () => tmp
               )
-              // If the temp could not follow the directory (the parent is gone
-              // or a different filesystem), it is still at the original path in
-              // the moved-aside directory; record every place it may live so the
-              // failure cleanup removes it.
               extraCleanup.push(path.join(path.dirname(target), path.basename(tmp)))
               await replaceFile(moved, freshTarget, warningSink)
             } else {
               await replaceFile(tmp, target, warningSink)
             }
             await afterRenameHook(freshTarget)
-            // The content is fsynced before the rename; without syncing the
-            // directory too, a crash can lose the rename itself on ext4 with
-            // data=writeback, leaving the old content visible even though the
-            // call returned success. Windows cannot open a directory for sync,
-            // and the win32 replace path is already modelled separately.
             if (process.platform !== "win32") {
               await fsp.open(path.dirname(freshTarget), "r").then(async (dirHandle) => {
                 try {
@@ -810,9 +851,6 @@ const buildFileService = (
                 }
               }
             }
-            // A parent swap can leave a second copy behind (the symlink target and
-            // the moved-aside directory). Sweep by the unique temp name every time,
-            // not only when the remembered paths failed to unlink.
             const base = path.basename(tmp)
             const relocated = await locateTemp(tmp, base, warningSink)
             if (relocated !== undefined && !found.has(relocated)) {

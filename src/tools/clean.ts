@@ -1,4 +1,4 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
@@ -23,7 +23,7 @@ const args = {
     .boolean()
     .optional()
     .default(false)
-    .describe("Remove large base64-encoded images from cell outputs (default: false)"),
+    .describe("Remove base64 images larger than 100 KB from outputs that survive clearOutputs; set clearOutputs=false to keep outputs (default: false)"),
   normalizeSource: z
     .boolean()
     .optional()
@@ -76,7 +76,7 @@ export const ipynbCleanTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Clean ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

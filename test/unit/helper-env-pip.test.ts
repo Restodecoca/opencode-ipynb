@@ -44,8 +44,7 @@ const runEnv = (interpreter: string, file: string): EnvResponse => {
   return JSON.parse(line) as EnvResponse
 }
 
-describeIf(realHelperEnabled(), "env report without pip", () => {
-  if (process.platform === "win32") return
+describeIf(realHelperEnabled() && process.platform !== "win32", "env report without pip", () => {
   it("degrades the package list instead of failing on a venv without pip", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-nopip-"))
     const file = path.join(dir, "n.ipynb")

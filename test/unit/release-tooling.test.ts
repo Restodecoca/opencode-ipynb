@@ -131,6 +131,28 @@ describe("vacuity tooling", () => {
   })
 })
 
+describe("source hygiene", () => {
+  it("keeps src free of explanatory line and block comments", () => {
+    const walk = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) return walk(full)
+        return entry.isFile() && entry.name.endsWith(".ts") ? [full] : []
+      })
+    const offenders: string[] = []
+    for (const file of walk(path.join(root, "src"))) {
+      const lines = fs.readFileSync(file, "utf8").split("\n")
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]!.trim()
+        if (line.startsWith("//") || line.startsWith("/*") || line.startsWith("/**")) {
+          offenders.push(`${path.relative(root, file)}:${index + 1}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
 describe("coverage gate", () => {
   const check = (contents: string): ReturnType<typeof spawnSync> => {
     const dir = temporaryRoot()
@@ -157,6 +179,31 @@ describe("coverage gate", () => {
   it("accepts a report meeting both thresholds", () => {
     const result = check(
       "File | % Funcs | % Lines\nAll files | 80.00 | 80.00\n"
+    )
+    expect(result.status).toBe(0)
+  })
+
+  it("rejects a source file below the per-file floor even when the aggregate passes", () => {
+    const result = check(
+      [
+        "File | % Funcs | % Lines",
+        "All files | 95.00 | 95.00",
+        "src/services/untested.ts | 100.00 | 12.00 |"
+      ].join("\n")
+    )
+    expect(result.status).not.toBe(0)
+    expect(String(result.stdout) + String(result.stderr)).toContain(
+      "per-file floor"
+    )
+  })
+
+  it("does not apply the per-file floor to test helpers", () => {
+    const result = check(
+      [
+        "File | % Funcs | % Lines",
+        "All files | 95.00 | 95.00",
+        "test/helpers.ts | 100.00 | 10.00 |"
+      ].join("\n")
     )
     expect(result.status).toBe(0)
   })
@@ -197,6 +244,47 @@ describe("CI release gates", () => {
     expect(steps.some((step) => step.uses?.startsWith("actions/setup-python@"))).toBe(true)
     expect(steps.some((step) => step.run?.includes("requirements-test.txt"))).toBe(true)
     expect(steps.some((step) => step.run?.includes("pyright@"))).toBe(true)
+  })
+
+  it("rejects an empty required-check policy", () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        [
+          "import importlib.util",
+          "spec = importlib.util.spec_from_file_location('g', 'scripts/check-release-gates.py')",
+          "m = importlib.util.module_from_spec(spec)",
+          "spec.loader.exec_module(m)",
+          "print(m.evaluate_gates([], [], [15368]))"
+        ].join("\n")
+      ],
+      { cwd: root, encoding: "utf8" }
+    )
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("contexts is empty")
+  })
+
+  it("keeps branch protection in the boolean shape the API accepts", () => {
+    const policy = JSON.parse(read(".github/branch-protection.json")) as Record<string, unknown>
+    for (const key of [
+      "enforce_admins",
+      "required_linear_history",
+      "allow_force_pushes",
+      "allow_deletions",
+      "block_creations",
+      "required_conversation_resolution",
+      "lock_branch",
+      "allow_fork_syncing"
+    ]) {
+      expect(typeof policy[key]).toBe("boolean")
+    }
+    expect(policy["required_signatures"]).toBeUndefined()
+  })
+
+  it("does not publish a prerelease to the latest tag", () => {
+    const publish = yaml(".github/workflows/publish.yml")
+    expect(publish.jobs.publish.if).toContain("prerelease")
   })
 
   it("verifies the exact release commit passed every required gate before publishing", () => {
@@ -241,24 +329,29 @@ describe("formal assurance coverage", () => {
     expect(read("specs/NotebookExecutionSaveNoRecheck.tla")).toContain("SaveWithoutRecheck")
   })
 
-  it("models request identity, abort isolation, death recovery, and queued shutdown", () => {
+  it("models request identity, abort isolation, death recovery, settlement, and queued shutdown", () => {
     const kernel = read("specs/KernelProtocol.tla")
     expect(kernel).toContain("ResponseIdentity")
     expect(kernel).toContain("AbortIsolation")
     expect(kernel).toContain("KernelDeathRecovery")
     expect(kernel).toContain("ShutdownPreempts")
+    expect(kernel).toContain("Settled")
+    expect(kernel).toContain("ShutdownAborts")
     expect(fs.existsSync(path.join(root, "specs", "KernelProtocolNoIdentity.expect"))).toBe(true)
+    expect(
+      fs.existsSync(path.join(root, "specs", "KernelProtocolShutdownDelivers.expect"))
+    ).toBe(true)
   })
 
-  it("proves UTF-16 prefix safety and abstract fence balancing", () => {
+  it("proves the truncation length bound and abstract fence closure bound", () => {
     const markdown = read("proofs/OpencodeIpynb/MarkdownSafe.lean")
-    expect(markdown).toContain("utf16PrefixWellFormed")
+    expect(markdown).toContain("truncated_length_bound")
     expect(markdown).toContain("closingFenceBalances")
   })
 
-  it("bridges sorted insertion to the JavaScript UTF-16 key order", () => {
+  it("defines the JavaScript UTF-16 comparator and its sorted-insertion lemmas", () => {
     const sorted = read("proofs/OpencodeIpynb/InsertSorted.lean")
-    expect(sorted).toContain("javascriptGtIsUnitLt")
+    expect(sorted).toContain("javascriptGt")
     expect(sorted).toContain("insertSortedBy_firstGreater")
   })
 

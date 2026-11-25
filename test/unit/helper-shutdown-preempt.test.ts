@@ -36,8 +36,7 @@ const alive = (pid: number): boolean => {
 }
 
 describeIf(realHelperEnabled(), "queued shutdown preempts a running cell", () => {
-  it("returns promptly and reaps the kernel instead of waiting for the cell", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("returns promptly and reaps the kernel instead of waiting for the cell", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-shutdown-preempt-"))
     const file = path.join(dir, "n.ipynb")
     // A cell far longer than the test budget: without preemption this test

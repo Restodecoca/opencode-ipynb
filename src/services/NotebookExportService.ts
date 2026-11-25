@@ -203,12 +203,13 @@ const makeExportImpl = (
         mime: string,
         value: string
       ): { uri: string; omitted: boolean } => {
-        const uri = `data:${mime};base64,${value}`
-        if (attachmentChars + uri.length > MAX_EXPORT_ATTACHMENT_CHARS) {
+        const prefix = `data:${mime};base64,`
+        const projected = prefix.length + value.length
+        if (attachmentChars + projected > MAX_EXPORT_ATTACHMENT_CHARS) {
           return { uri: "", omitted: true }
         }
-        attachmentChars += uri.length
-        return { uri, omitted: false }
+        attachmentChars += projected
+        return { uri: prefix + value, omitted: false }
       }
 
       const rewriteAttachments = (
@@ -287,7 +288,7 @@ const makeExportImpl = (
               const section = formatOutputs({ ...code, outputs }, {
                 includeImages: false,
                 maxOutputChars: Number.MAX_SAFE_INTEGER,
-                maxTracebackChars: Number.MAX_SAFE_INTEGER
+                maxTracebackChars: 8_000
               })
               if (!section || section === "(no output)") return undefined
               return section
@@ -310,9 +311,12 @@ const makeExportImpl = (
       }
 
       const hardLimited = options.maxExportChars > MAX_READ_RESPONSE_CHARS
+      const requestedChars = Number.isFinite(options.maxExportChars)
+        ? options.maxExportChars
+        : DEFAULT_MAX_EXPORT_CHARS
       const truncated = truncateMarkdown(
         rendered,
-        Math.min(options.maxExportChars, MAX_READ_RESPONSE_CHARS),
+        Math.min(requestedChars, MAX_READ_RESPONSE_CHARS),
         hardLimited
           ? "\n... (truncated: hard response limit reached)"
           : "\n... (export truncated, use maxExportChars to increase)"

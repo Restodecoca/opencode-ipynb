@@ -21,9 +21,8 @@ const notebook = JSON.stringify({
   ]
 })
 
-describe("NotebookFileService realpath pinning", () => {
-  it("rejects a symlink swapped to a file outside the worktree", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("NotebookFileService realpath pinning", () => {
+  it.skipIf(process.platform === "win32")("rejects a symlink swapped to a file outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-file-symlink-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-file-symlink-out-"))
     const inside = path.join(dir, "inside.ipynb")
@@ -44,8 +43,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("shares one lock across symlink aliases of the same file", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("shares one lock across symlink aliases of the same file", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-file-lock-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -71,8 +69,7 @@ describe("NotebookFileService realpath pinning", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
-  it("writes through a symlink alias to its inside target", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("writes through a symlink alias to its inside target", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-file-alias-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -99,8 +96,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("does not create directories outside the worktree through a symlink", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not create directories outside the worktree through a symlink", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-work-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-out-"))
     fs.symlinkSync(outside, path.join(worktree, "escape"))
@@ -121,8 +117,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("accepts a worktree that is itself a symlink", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("accepts a worktree that is itself a symlink", async () => {
     const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-work-real-"))
     const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-work-link-"))
     const link = path.join(linkParent, "work")
@@ -140,8 +135,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("preserves the notebook file mode on atomic writes", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("preserves the notebook file mode on atomic writes", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-mode-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebook, { mode: 0o600 })
@@ -156,9 +150,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("classifies unreadable notebooks as a validation error, not not-found", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("classifies unreadable notebooks as a validation error, not not-found", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-unreadable-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebook)
@@ -182,8 +174,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("accepts a lexical session path whose real target is inside the worktree", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("accepts a lexical session path whose real target is inside the worktree", async () => {
     const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-session-real-"))
     const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-session-link-"))
     const link = path.join(linkParent, "root")
@@ -207,8 +198,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("writes through a symlink alias when no worktree is configured", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("writes through a symlink alias when no worktree is configured", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-no-worktree-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -229,8 +219,7 @@ describe("NotebookFileService realpath pinning", () => {
     }
   })
 
-  it("rejects a FIFO that masquerades as a notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a FIFO that masquerades as a notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-fifo-"))
     const file = path.join(dir, "notebook.ipynb")
     const made = Bun.spawnSync(["mkfifo", file])

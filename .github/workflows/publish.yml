@@ -20,6 +20,7 @@ concurrency:
 jobs:
   publish:
     name: Publish to npm
+    if: github.event.release.prerelease == false
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -58,7 +59,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python test dependencies
-        run: python -m pip install -r python/requirements-test.txt
+        run: |
+          python -m pip install -r python/requirements-test.txt
+          python -m ipykernel install --user --name python3
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

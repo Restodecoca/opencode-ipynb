@@ -66,6 +66,21 @@ assert calls == ["cleanup"], calls
 `)
   })
 
+  it("caps outputs when building a cell summary", () => {
+    expectPython(`
+cell = {
+    "cell_type": "code",
+    "metadata": {},
+    "outputs": [{"output_type": "stream", "name": "stdout", "text": "x" * 10_000}],
+    "source": "1",
+}
+summary = runner._build_cell_summary(0, cell, "ok", 100, 0)
+assert summary["status"] == "ok", summary
+assert len(summary["stdout"]) <= 100 + len("\\n... (truncated, use maxOutputChars to increase)"), summary
+assert summary["stdout"].startswith("x" * 10), summary
+`)
+  })
+
   it("reports skip-execution cells as skipped instead of executed", () => {
     expectPython(`
 import contextlib
@@ -96,7 +111,7 @@ sys.modules["nbclient"] = nbclient
 sys.modules["nbclient.exceptions"] = exceptions
 
 cells = [
-    {"cell_type": "code", "metadata": {"tags": ["skip-execution"]}, "outputs": [], "source": "raise RuntimeError()", "execution_count": None},
+    {"cell_type": "code", "metadata": {"tags": ["skip-execution"]}, "outputs": [{"output_type": "stream", "name": "stdout", "text": "STALE\\n"}, {"output_type": "error", "ename": "ValueError", "evalue": "boom", "traceback": ["boom"]}], "source": "raise RuntimeError()", "execution_count": 7},
     {"cell_type": "code", "metadata": {}, "outputs": [], "source": "1", "execution_count": 1},
 ]
 nb = types.SimpleNamespace(cells=cells, metadata={})
@@ -104,6 +119,10 @@ response = runner._run_nbclient({"mode": "all", "timeoutMs": 1000, "maxOutputCha
 assert response["success"] is True, response
 assert response["executedCells"] == [1], response
 assert [item["status"] for item in response["outputs"]] == ["skipped", "ok"], response
+skipped = response["outputs"][0]
+assert skipped.get("stdout") is None, skipped
+assert not skipped.get("errors"), skipped
+assert "executionCount" not in skipped, skipped
 `)
   })
 
@@ -165,8 +184,7 @@ assert response["error"]["ename"] == "CellTimeoutError", response
 `)
   })
 
-  it("kills descendants that escaped the kernel process group with setsid", () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("kills descendants that escaped the kernel process group with setsid", () => {
     expectPython(`
 import os
 import pathlib

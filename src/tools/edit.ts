@@ -1,4 +1,4 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
@@ -53,7 +53,7 @@ export const ipynbEditTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Edit cell ${input.cellIndex} of ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

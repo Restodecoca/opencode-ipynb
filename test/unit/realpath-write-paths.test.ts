@@ -37,9 +37,8 @@ const transientOnce = (target: string): (() => void) => {
   return () => spy.mockRestore()
 }
 
-describe("transient realpath in the write and lock paths", () => {
-  it("writes through a symlink even when realpath fails once", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("transient realpath in the write and lock paths", () => {
+  it.skipIf(process.platform === "win32")("writes through a symlink even when realpath fails once", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-symlink-retry-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -64,8 +63,7 @@ describe("transient realpath in the write and lock paths", () => {
     }
   })
 
-  it("keys the lock by real path even when realpath fails once", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("keys the lock by real path even when realpath fails once", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lock-retry-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")

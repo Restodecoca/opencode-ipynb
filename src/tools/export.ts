@@ -1,4 +1,4 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
@@ -30,12 +30,12 @@ const args = {
     .positive()
     .optional()
     .default(DEFAULT_MAX_EXPORT_CHARS)
-    .describe("Maximum characters returned in the tool output (default 60000). Files are written in full.")
+    .describe("Maximum characters returned in the tool output (default 60000, hard-capped at 120000). Files are written in full except error tracebacks (8000 characters each) and attachment images beyond a cumulative 4 MiB budget, which are omitted with a notice.")
 }
 
 export const ipynbExportTool = tool({
   description:
-    "Export a Jupyter Notebook to markdown, python, or a textual summary. Optionally write the result to a file (after permission).",
+    "Export a Jupyter Notebook to markdown, python, or a textual summary. Markdown exports without outputs prepend YAML front matter. Optionally write the result to a file (after permission).",
   args,
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
@@ -70,7 +70,7 @@ export const ipynbExportTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Export ${input.filePath} as ${input.format} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

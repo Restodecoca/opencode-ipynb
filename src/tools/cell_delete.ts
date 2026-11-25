@@ -1,4 +1,4 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { codeFence } from "../utils/fence.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
@@ -55,7 +55,7 @@ export const ipynbCellDeleteTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Delete cell ${input.cellIndex} of ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

@@ -111,7 +111,8 @@ describe("warm kernel request lifecycle regressions", () => {
   }, 15_000)
 
   it("stops a kernel aborted while it is still becoming ready", async () => {
-    const { dir, file, helper } = fixture(() => `
+    const { dir, file, helper } = fixture((directory) => `
+require("node:fs").writeFileSync(${JSON.stringify(path.join(directory, "helper.pid"))}, String(process.pid))
 setTimeout(() => {
   process.stdout.write(JSON.stringify({ ready: true, pid: process.pid, kernelPid: process.pid }) + "\\n")
 }, 5_000)
@@ -128,6 +129,17 @@ setTimeout(() => {
       expect(await waitFor(() => !manager.isRunning(file))).toBe(true)
     } finally {
       await Effect.runPromise(manager.disposeAll())
+      const pid = Number(fs.readFileSync(path.join(dir, "helper.pid"), "utf8"))
+      expect(
+        await waitFor(() => {
+          try {
+            process.kill(pid, 0)
+            return false
+          } catch {
+            return true
+          }
+        }, 5_000)
+      ).toBe(true)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }, 15_000)

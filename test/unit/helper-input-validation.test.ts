@@ -50,8 +50,7 @@ const parse = (stdout: string): Record<string, unknown> => {
   return JSON.parse(line) as Record<string, unknown>
 }
 
-describeIf(realHelperEnabled(), "helper input validation", () => {
-  if (process.platform === "win32") return
+describeIf(realHelperEnabled() && process.platform !== "win32", "helper input validation", () => {
   const cases: ReadonlyArray<readonly [string, unknown]> = [
     ["maxOutputChars", "x"],
     ["maxOutputChars", 1.5],

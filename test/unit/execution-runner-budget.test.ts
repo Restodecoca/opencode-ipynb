@@ -8,6 +8,7 @@ import { makePathService } from "../../src/services/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import type { PythonServiceShape } from "../../src/services/PythonService.js"
+import { requestBudgetMs } from "../../src/utils/limits.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const context = (dir: string): ToolContext =>
@@ -23,8 +24,13 @@ const context = (dir: string): ToolContext =>
   }) as unknown as ToolContext
 
 describe("one-shot runner request budget", () => {
-  it("allows work up to three cell timeouts plus five seconds", async () => {
-    if (process.platform === "win32") return
+  it("uses exactly three cell timeouts plus five seconds", () => {
+    expect(requestBudgetMs(1)).toBe(5_003)
+    expect(requestBudgetMs(700)).toBe(7_100)
+    expect(requestBudgetMs(120_000)).toBe(365_000)
+  })
+
+  it.skipIf(process.platform === "win32")("allows work up to three cell timeouts plus five seconds", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-cold-budget-"))
     const file = path.join(dir, "n.ipynb")
     const fakePython = path.join(dir, "fake-python")

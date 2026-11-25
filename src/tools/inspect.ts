@@ -1,3 +1,4 @@
+import { sanitizeErrorText } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import { Effect } from "effect"
@@ -112,7 +113,7 @@ export const ipynbInspectTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: `Inspect ${input.filePath} (error)`,
-          output: `Error: ${message}`,
+          output: `Error: ${sanitizeErrorText(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -154,7 +155,7 @@ export const ipynbInspectTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Inspect ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

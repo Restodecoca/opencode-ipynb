@@ -34,8 +34,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
   )
 
 describe("kernel shutdown through a deleted symlink", () => {
-  it("stops the kernel that was started through the link", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stops the kernel that was started through the link", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-link-"))
     const real = path.join(dir, "real.ipynb")
     const link = path.join(dir, "link.ipynb")

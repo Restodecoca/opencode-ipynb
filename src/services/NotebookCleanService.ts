@@ -189,6 +189,7 @@ const makeCleanImpl = (
                         estimateBase64Bytes(normalizedValue) > opts.largeImageThresholdBytes
                       ) {
                         strippedImage = true
+                        removedImages++
                       } else {
                         Object.defineProperty(newData, k, {
                           value: v,
@@ -199,7 +200,6 @@ const makeCleanImpl = (
                       }
                     }
                     if (strippedImage) {
-                      removedImages++
                       touched = true
                     }
                     filtered.push({ ...out, data: newData } as typeof out)

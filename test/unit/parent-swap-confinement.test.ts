@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import * as fsp from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
 import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
+
+const fsp = fs.promises
 
 const notebook = (source: string): string =>
   `${JSON.stringify(
@@ -34,9 +35,8 @@ afterEach(() => {
   setBeforeRenameHook(undefined)
 })
 
-describe("a parent directory swapped immediately before a read", () => {
-  it("does not read a notebook outside the worktree", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before a read", () => {
+  it.skipIf(process.platform === "win32")("does not read a notebook outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-swap-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-swap-out-"))
     const sub = path.join(dir, "sub")
@@ -68,9 +68,8 @@ describe("a parent directory swapped immediately before a read", () => {
   })
 })
 
-describe("a parent directory swapped immediately before the rename", () => {
-  it("does not write the notebook outside the worktree", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the rename", () => {
+  it.skipIf(process.platform === "win32")("does not write the notebook outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-out-"))
     const sub = path.join(dir, "sub")
@@ -113,9 +112,8 @@ describe("a parent directory swapped immediately before the rename", () => {
   })
 })
 
-describe("a parent directory swapped for sidecar materialization", () => {
-  it("does not write the sidecar outside the worktree", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("a parent directory swapped for sidecar materialization", () => {
+  it.skipIf(process.platform === "win32")("does not write the sidecar outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-sidecar-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-sidecar-out-"))
     const sub = path.join(dir, "sub")
@@ -157,9 +155,8 @@ describe("a parent directory swapped for sidecar materialization", () => {
   })
 })
 
-describe("a failed parent-swap write leaves no temp behind", () => {
-  it("removes the temp even when it moved with the directory", async () => {
-    if (process.platform === "win32") return
+describe.skipIf(process.platform === "win32")("a failed parent-swap write leaves no temp behind", () => {
+  it.skipIf(process.platform === "win32")("removes the temp even when it moved with the directory", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-temp-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-temp-out-"))
     const sub = path.join(dir, "sub")

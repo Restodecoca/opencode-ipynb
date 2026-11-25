@@ -47,8 +47,7 @@ const run = (payload: Record<string, unknown>): RunResponse => {
   return JSON.parse(line) as RunResponse
 }
 
-describeIf(realHelperEnabled(), "raw outputs are requested when the result is saved", () => {
-  if (process.platform === "win32") return
+describeIf(realHelperEnabled() && process.platform !== "win32", "raw outputs are requested when the result is saved", () => {
   it("keeps the html bundle when includeRawOutputs is set", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-raw-mime-"))
     const file = path.join(dir, "n.ipynb")

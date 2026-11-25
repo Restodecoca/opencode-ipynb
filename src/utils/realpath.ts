@@ -1,4 +1,4 @@
-import * as fsp from "node:fs/promises"
+import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 
 const ATTEMPTS = 3

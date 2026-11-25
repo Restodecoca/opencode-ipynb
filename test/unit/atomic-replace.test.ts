@@ -50,8 +50,7 @@ describe("replaceFile", () => {
     })
   })
 
-  it("reports when it cannot move the target aside", async () => {
-    if (process.platform !== "win32") return
+  it.skipIf(process.platform !== "win32")("reports when it cannot move the target aside", async () => {
     await withTempDir(async (dir) => {
       const temp = path.join(dir, "new.tmp")
       const target = path.join(dir, "notebook.ipynb")

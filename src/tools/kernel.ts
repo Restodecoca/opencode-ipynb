@@ -1,3 +1,4 @@
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import { Effect } from "effect"
@@ -10,7 +11,6 @@ import {
   type PermissionDeniedError
 } from "../domain/errors.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
-import { sanitizeInline } from "../utils/markdown-safe.js"
 
 const args = {
   action: z
@@ -165,7 +165,7 @@ export const ipynbKernelTool = tool({
       const message = errorToMessage(err)
       return {
         title: `ipynb_kernel ${input.action} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

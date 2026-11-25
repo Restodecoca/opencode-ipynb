@@ -17,8 +17,7 @@ describe("absoluteDriveRoot", () => {
 })
 
 describe("worktree confinement on windows", () => {
-  it("rejects drive roots and other drives", async () => {
-    if (process.platform !== "win32") return
+  it.skipIf(process.platform !== "win32")("rejects drive roots and other drives", async () => {
     const worktree = os.tmpdir()
     const svc = makePathService({
       directory: worktree,

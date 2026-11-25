@@ -5,6 +5,11 @@ import * as path from "node:path"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import { ipynbCleanTool } from "../../src/tools/clean.js"
 import { ipynbCellInsertTool } from "../../src/tools/cell_insert.js"
+import { ipynbCellDeleteTool } from "../../src/tools/cell_delete.js"
+import { ipynbCellMoveTool } from "../../src/tools/cell_move.js"
+import { ipynbExportTool } from "../../src/tools/export.js"
+import { ipynbOutputsTool } from "../../src/tools/outputs.js"
+import { ipynbInspectTool } from "../../src/tools/inspect.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const SECRET = "AWS_SECRET_ACCESS_KEY_HEAD_SUPERSECRET_999"
@@ -57,6 +62,39 @@ const tools = {
   ipynb_cell_insert: (file: string, context: ToolContext) =>
     ipynbCellInsertTool.execute(
       { filePath: file, cellType: "markdown", source: "# C" },
+      context
+    ),
+  ipynb_cell_delete: (file: string, context: ToolContext) =>
+    ipynbCellDeleteTool.execute({ filePath: file, cellIndex: 0 }, context),
+  ipynb_cell_move: (file: string, context: ToolContext) =>
+    ipynbCellMoveTool.execute(
+      { filePath: file, fromIndex: 0, toIndex: 1 },
+      context
+    ),
+  ipynb_export: (file: string, context: ToolContext) =>
+    ipynbExportTool.execute(
+      {
+        filePath: file,
+        format: "summary",
+        includeOutputs: false,
+        includeErrors: true,
+        maxExportChars: 60_000
+      },
+      context
+    ),
+  ipynb_outputs: (file: string, context: ToolContext) =>
+    ipynbOutputsTool.execute(
+      { filePath: file, operation: "list", includeImages: false },
+      context
+    ),
+  ipynb_inspect: (file: string, context: ToolContext) =>
+    ipynbInspectTool.execute(
+      {
+        filePath: file,
+        includeMetadata: false,
+        includeOutputsSummary: false,
+        checkMissingPackages: false
+      },
       context
     )
 }

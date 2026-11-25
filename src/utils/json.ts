@@ -127,11 +127,6 @@ export const rewriteNotebookTextDetailed = (
     return { text: patched.text, mode: "patched" }
   }
   const text = stringifyNotebook(notebook, format)
-  // The patched path re-parses and compares before it is trusted; the fallback
-  // used to be returned unverified, so a value JSON cannot represent (an
-  // `undefined` field, a BigInt) was silently dropped and the write reported
-  // success. Re-parse here and fall back to an unrepresentable result so the
-  // caller can refuse instead of losing data.
   const reason = patched.reason ?? "not-representable"
   try {
     if (!jsonEqual(JSON.parse(text), notebook)) {

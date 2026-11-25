@@ -54,8 +54,7 @@ const waitFor = async (predicate: () => boolean, timeoutMs: number): Promise<boo
 }
 
 describeIf(realHelperEnabled(), "parent death watchdog", () => {
-  it("kills the helper and its kernel when the parent dies mid-cell", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("kills the helper and its kernel when the parent dies mid-cell", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-watchdog-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, notebook("import time\ntime.sleep(30)\nprint(1)"))

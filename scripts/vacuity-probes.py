@@ -170,15 +170,28 @@ def run_probes(specs: Path, manifest_path: Path) -> int:
                     + "\n"
                 )
                 cfg.write_text(base_cfg + "\nINVARIANT\n  Probe\n")
-                result = subprocess.run(
-                    command + ["-config", cfg.name, tla.name, "-cleanup", "-nowarning"],
-                    cwd=work,
-                    capture_output=True,
-                    text=True,
-                )
+                try:
+                    result = subprocess.run(
+                        command + ["-config", cfg.name, tla.name, "-cleanup", "-nowarning"],
+                        cwd=work,
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                    )
+                except subprocess.TimeoutExpired:
+                    failures.append(f"{module}.{name} timed out after 300s")
+                    print(f"   TIMEOUT     {module}.{name}")
+                    continue
                 output = result.stdout + result.stderr
                 if result.returncode != 0 and "Invariant Probe is violated" in output:
-                    print(f"   reachable   {module}.{name}")
+                    if "violated by the initial state" in output:
+                        failures.append(
+                            f"{module}.{name} is only violated in the initial state; "
+                            f"it is not a reachability witness: {probe['predicate']}"
+                        )
+                        print(f"   INITIAL     {module}.{name}")
+                    else:
+                        print(f"   reachable   {module}.{name}")
                 else:
                     detail = (
                         output.strip().splitlines()[-1]

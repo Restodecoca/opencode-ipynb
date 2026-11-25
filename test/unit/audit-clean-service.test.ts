@@ -38,6 +38,7 @@ describe("NotebookCleanService > output data safety", () => {
           "metadata": {},
           "data": {
             "IMAGE/PNG": "${"A".repeat(400)}",
+            "IMAGE/JPEG": "${"B".repeat(400)}",
             "__proto__": {"keep": true}
           }
         }],
@@ -65,7 +66,7 @@ describe("NotebookCleanService > output data safety", () => {
       const cell = result.notebook.cells[0]
       if (cell?.cell_type !== "code") throw new Error("expected code cell")
       const data = cell.outputs[0]?.["data"] as Record<string, unknown>
-      expect(result.removedImages).toBe(1)
+      expect(result.removedImages).toBe(2)
       expect(Object.prototype.hasOwnProperty.call(data, "__proto__")).toBe(true)
       expect(data["__proto__"]).toEqual({ keep: true })
       expect(data["IMAGE/PNG"]).toBeUndefined()

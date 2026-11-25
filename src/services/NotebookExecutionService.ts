@@ -34,7 +34,8 @@ import type {
 import { EnvReportSchema, RunRequestSchema, RunResponseSchema } from "../domain/execution.js"
 import {
   MAX_HELPER_STDOUT_BYTES,
-  MAX_RUN_RESPONSE_CHARS
+  MAX_RUN_RESPONSE_CHARS,
+  requestBudgetMs as budgetForTimeout
 } from "../utils/limits.js"
 import { formatHint, type TruncationHintKey } from "../utils/i18n.js"
 import { splitSourceLines, type NotebookRaw } from "../domain/notebook.js"
@@ -178,7 +179,7 @@ const runPython = (
           externalSignal?.removeEventListener("abort", onAbort)
           signal.removeEventListener("abort", onAbort)
         }
-        const requestBudgetMs = 3 * timeoutMs + 5_000
+        const requestBudgetMs = budgetForTimeout(timeoutMs)
         timer = setTimeout(() => {
           cleanup()
           killTree()

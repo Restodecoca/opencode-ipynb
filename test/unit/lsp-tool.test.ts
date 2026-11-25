@@ -60,8 +60,7 @@ describe("ipynb_lsp tool", () => {
     else process.env[ENV] = previousEnv
   })
 
-  it("reports timeout instead of claiming a clean notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports timeout instead of claiming a clean notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-timeout-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, makeNotebook())
@@ -78,8 +77,7 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
-  it("reports invalid output instead of claiming a clean notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports invalid output instead of claiming a clean notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-invalid-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, makeNotebook())
@@ -284,8 +282,7 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
-  it("returns a clean result for a successful diagnostics run", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("returns a clean result for a successful diagnostics run", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-clean-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, makeNotebook())
@@ -333,9 +330,7 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
-  it("propagates a fallback-temp permission denial instead of returning normal content", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("propagates a fallback-temp permission denial instead of returning normal content", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-fallback-denial-"))
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, makeNotebook())

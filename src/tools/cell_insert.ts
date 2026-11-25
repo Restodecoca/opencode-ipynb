@@ -1,4 +1,4 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { codeFence } from "../utils/fence.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
@@ -68,7 +68,7 @@ export const ipynbCellInsertTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Insert cell into ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

@@ -225,6 +225,40 @@ describe("layout-preserving writes", () => {
     })
   })
 
+  it("keeps lone-surrogate escape sequences byte-for-byte in untouched metadata", async () => {
+    await withTempRepo(async (dir) => {
+      const file = path.join(dir, "surrogate.ipynb")
+      const text = `{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# A"
+   ]
+  }
+ ],
+ "metadata": {
+  "note": "\\ud800"
+ },
+ "nbformat": 4,
+ "nbformat_minor": 4
+}
+`
+      fs.writeFileSync(file, text)
+      const { edit } = setup(dir)
+      await runOrThrow(
+        edit.editCell(file, { cellIndex: 0, source: "# Edited", clearOutputs: "never" })
+      )
+      const after = fs.readFileSync(file, "utf8")
+      expect(after).toContain("\\ud800")
+      expect(after).not.toContain("\uFFFD")
+      const parsed = JSON.parse(after) as { metadata: { note: string } }
+      expect(parsed.metadata.note.length).toBe(1)
+      expect(parsed.metadata.note.charCodeAt(0)).toBe(0xd800)
+    })
+  })
+
   it("keeps number literals in untouched metadata", async () => {
     await withTempRepo(async (dir) => {
       const file = path.join(dir, "numbers.ipynb")

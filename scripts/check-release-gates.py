@@ -19,6 +19,8 @@ GITHUB_ACTIONS_APP_ID = 15368
 def evaluate_gates(
     check_runs: list[dict], contexts: list[str], allowed_app_ids: list[int]
 ) -> list[str]:
+    if not contexts:
+        return ["required_status_checks.contexts is empty"]
     latest: dict[str, dict] = {}
     for check in check_runs:
         name = check.get("name")
@@ -66,6 +68,37 @@ def fetch_check_runs(repo: str, sha: str, token: str) -> list[dict]:
         page += 1
 
 
+def fetch_default_branch(repo: str, token: str) -> str:
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "opencode-ipynb-release-gates",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = json.load(response)
+    return str(payload["default_branch"])
+
+
+def commit_is_on_default(repo: str, sha: str, token: str) -> bool:
+    branch = fetch_default_branch(repo, token)
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/compare/{branch}...{sha}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "opencode-ipynb-release-gates",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        payload = json.load(response)
+    return payload.get("status") in {"ahead", "identical"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
@@ -92,6 +125,16 @@ def main() -> int:
         )
         return 2
     failures = evaluate_gates(checks, contexts, allowed_app_ids)
+    if not failures:
+        try:
+            if not commit_is_on_default(args.repo, args.sha, token):
+                failures.append("commit is not on the default branch")
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError) as error:
+            print(
+                f"release-gates: cannot compare {args.sha} with the default branch: {error}",
+                file=sys.stderr,
+            )
+            return 2
     if failures:
         print(
             f"release-gates: {args.repo}@{args.sha} is not release-ready",

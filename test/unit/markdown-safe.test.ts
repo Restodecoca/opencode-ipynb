@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
+  sanitizeAttachmentFilename,
+  sanitizeErrorText,
   sanitizeInline,
   truncateMarkdown
 } from "../../src/utils/markdown-safe.js"
@@ -8,6 +10,25 @@ import { sanitizeTerminal } from "../../src/utils/ansi.js"
 
 const fenceCount = (text: string): number =>
   (text.match(/^[ ]{0,3}(?:`{3,}|~{3,})/gm) ?? []).length
+
+describe("sanitizeAttachmentFilename", () => {
+  it("strips bidi and zero-width characters, caps length, and avoids Windows device names", () => {
+    expect(sanitizeAttachmentFilename("a\u202Eb\u200B.png")).toBe("ab.png")
+    expect(sanitizeAttachmentFilename("CON.png")).toBe("_CON.png")
+    expect(sanitizeAttachmentFilename("lpt9")).toBe("_lpt9")
+    expect(sanitizeAttachmentFilename("x".repeat(500)).length).toBe(120)
+    expect(sanitizeAttachmentFilename("..")).toBe("attachment")
+  })
+})
+
+describe("sanitizeErrorText", () => {
+  it("preserves operators and parentheses while neutralizing links and HTML", () => {
+    const text = sanitizeErrorText("start <= end (5) [click](javascript:alert(1)) <img>")
+    expect(text).toContain("start &lt;= end (5)")
+    expect(text).not.toContain("[click](")
+    expect(text).toContain("&lt;img&gt;")
+  })
+})
 
 describe("sanitizeTerminal", () => {
   it("removes OSC, ESC, C0 and C1 but keeps newlines", () => {

@@ -27,7 +27,6 @@ export interface NotebookDiagnostic {
   readonly severity: "error"
   readonly message: string
   readonly rule?: string
-  /** pyright reported this for the whole file and supplied no position. */
   readonly fileLevel?: boolean
 }
 
@@ -380,8 +379,6 @@ const PYRIGHT_AVAILABILITY_MAX = 32
 
 const rememberPyrightAvailability = (key: string, ok: boolean): void => {
   pyrightAvailability.set(key, { at: Date.now(), ok })
-  // The TTL only makes an entry stale; without a size bound a long-lived host
-  // that sees many pyright paths keeps one entry per path forever.
   if (pyrightAvailability.size > PYRIGHT_AVAILABILITY_MAX) {
     let oldestKey: string | undefined
     let oldestAt = Number.POSITIVE_INFINITY
@@ -701,9 +698,6 @@ export const diagnoseNotebook = async (
       let handle: Awaited<ReturnType<typeof fsp.open>> | undefined
       let safeToRemove = false
       try {
-        // O_EXCL is the Windows-safe no-follow boundary: if another process
-        // installs a symlink between the checks above and this open, creation
-        // fails instead of truncating the link target.
         handle = await fsp.open(
           file,
           fsConstants.O_WRONLY |
@@ -844,10 +838,6 @@ export const diagnoseNotebook = async (
           ? item.file
           : path.resolve(directory, item.file)
         if (canonicalDiagnosticPath(itemPath) !== canonicalDiagnosticPath(tempFile)) continue
-        // pyright omits `range` for a file-level report ("Code is too complex to
-        // analyze", syntax errors in the file prologue). Dereferencing it threw,
-        // the throw was swallowed, and EVERY diagnostic for the notebook was
-        // lost. Report those without a position instead of dropping the batch.
         if (item.range === undefined) {
           diagnostics.push({
             cellIndex: -1,

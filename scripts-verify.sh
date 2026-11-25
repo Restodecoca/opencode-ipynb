@@ -2,10 +2,23 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  rm -rf "$work"
+  rm -f "$root"/specs/*_TTrace_* "$root"/specs/*.bin 2>/dev/null || true
+}
+trap cleanup EXIT
+cleanup
 
 echo "== lean proofs =="
 if command -v lake >/dev/null 2>&1; then
+  if grep -RInE '\b(sorry|admit|native_decide|unsafe)\b' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
+    echo "FAIL: Lean proofs contain an unproved or unsafe construct" >&2
+    exit 1
+  fi
+  if grep -RInE '^[[:space:]]*axiom[[:space:]]' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
+    echo "FAIL: Lean proofs declare a new axiom" >&2
+    exit 1
+  fi
   (cd "$root/proofs" && lake build)
 else
   echo "SKIP: lake not on PATH" >&2
@@ -18,13 +31,21 @@ if [ -n "${TLA_JAR:-}" ]; then
     echo "FAIL: TLA_JAR does not exist: $TLA_JAR" >&2
     exit 1
   fi
-  tlc() { java -cp "$TLA_JAR" tlc2.TLC "$@"; }
+  tlc() { if command -v timeout >/dev/null 2>&1; then timeout 300 java -cp "$TLA_JAR" tlc2.TLC "$@"; else java -cp "$TLA_JAR" tlc2.TLC "$@"; fi; }
 elif command -v tlc >/dev/null 2>&1; then
-  tlc() { command tlc "$@"; }
+  tlc() { if command -v timeout >/dev/null 2>&1; then timeout 300 "$(command -v tlc)" "$@"; else command tlc "$@"; fi; }
 else
   echo "SKIP: neither tlc nor TLA_JAR is available" >&2
   exit 1
 fi
+
+for tla in "$root"/specs/*.tla; do
+  name="$(basename "${tla%.tla}")"
+  if [ ! -f "$root/specs/$name.cfg" ]; then
+    echo "FAIL $name: model has no .cfg and would never be checked" >&2
+    exit 1
+  fi
+done
 
 for cfg in "$root"/specs/*.cfg; do
   name="$(basename "${cfg%.cfg}")"
@@ -37,6 +58,10 @@ for cfg in "$root"/specs/*.cfg; do
   status=$?
   set -e
   if [ -f "$expected_file" ]; then
+    if [ ! -s "$expected_file" ]; then
+      echo "FAIL $name: empty .expect file accepts any failure" >&2
+      exit 1
+    fi
     want="$(cat "$expected_file")"
     if [ "$status" -eq 0 ] || ! printf '%s\n' "$out" | grep -qF "$want"; then
       echo "FAIL $name: TLC exited $status; expected nonzero and '$want'" >&2

@@ -11,7 +11,7 @@ import {
   type RunResponse
 } from "../domain/execution.js"
 import { helperSpawnEnv } from "./PythonService.js"
-import { MAX_HELPER_STDOUT_BYTES } from "../utils/limits.js"
+import { MAX_HELPER_STDOUT_BYTES, requestBudgetMs } from "../utils/limits.js"
 import {
   type Warning,
   type WarningSink,
@@ -386,14 +386,22 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       }
       if (!state.readyResolved && m.ready === undefined && m.error) {
         state.readyResolved = true
+        const message =
+          typeof m.error === "object" && m.error !== null && "message" in m.error
+            ? String((m.error as { message: unknown }).message ?? "kernel init failed")
+            : "kernel init failed"
+        const reportedDetail =
+          typeof m.error === "object" && m.error !== null && "detail" in m.error
+            ? String((m.error as { detail: unknown }).detail ?? "")
+            : ""
+        const detail =
+          reportedDetail.length > 0
+            ? reportedDetail
+            : state.stderrTail.slice(-8).join("\n").slice(-4_000)
         state.rejectReady(
           new PythonRunnerError({
-            message: typeof m.error === "object" && m.error !== null && "message" in m.error
-              ? String((m.error as { message: unknown }).message ?? "kernel init failed")
-              : "kernel init failed",
-            detail: typeof m.error === "object" && m.error !== null && "detail" in m.error
-              ? String((m.error as { detail: unknown }).detail ?? "")
-              : ""
+            message,
+            detail
           })
         )
         return
@@ -594,11 +602,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     const key = await canonicalPathForKernel(filePath)
     return withKernelLock(key, async () => {
       const state = await getOrStartUnlocked(key, request, runtimeFromRequest(runtimeInput))
-      // The state is keyed by the canonical path, but the kernel list must
-      // report the spelling the caller actually used: on macOS the session
-      // dir is a symlink (/tmp -> /private/tmp) and on Windows an 8.3 short
-      // name (RUNNER~1), and a canonical listing would show paths the user
-      // never typed.
       state.reportedPath = filePath
       return state
     })
@@ -788,10 +791,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
             detail: err instanceof Error ? err.message : String(err)
           })
       })
-      // execute canonicalizes before getOrStart, so getOrStart records the
-      // canonical spelling; the kernel list must report the one the caller
-      // used, which differs from the canonical form on macOS (symlinked temp
-      // dirs) and Windows (8.3 short names).
       state.reportedPath = filePath
       const requestSink = options?.warningSink
       const timeoutMs = request.timeoutMs ?? opts.defaultTimeoutMs
@@ -866,11 +865,11 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
                 stopKernelIfIdle(kernelPath, state)
                 reject(
                   new PythonRunnerError({
-                    message: `warm kernel request timed out after ${3 * timeoutMs + 5_000}ms`,
+                    message: `warm kernel request timed out after ${requestBudgetMs(timeoutMs)}ms`,
                     detail: `filePath=${kernelPath} id=${id} cellTimeoutMs=${timeoutMs}`
                   })
                 )
-              }, 3 * timeoutMs + 5_000)
+              }, requestBudgetMs(timeoutMs))
               timer.unref?.()
               handler.timer = timer
             }
@@ -971,12 +970,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     })
 
   const isRunning = (filePath: string): boolean => {
-    // States are keyed by canonicalPathForKernel, and its resolver and the
-    // sync one below disagree on Windows 8.3 spellings (RUNNER~1 vs the long
-    // name), so a fresh resolution can miss a kernel that is alive and well.
-    // Consult the alias recorded at registration first — the same spelling the
-    // state was stored under — and fall back to a fresh resolution only for
-    // paths that were never executed through this manager.
     const aliased = canonicalAliases.get(filePath)
     if (aliased !== undefined) {
       const known = states.get(aliased)
@@ -1003,9 +996,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     for (const state of states.values()) {
       if (!state.alive) continue
       out.push({
-        // The spelling the caller last used, not the canonical key: the list
-        // is user-facing and canonical paths differ from what was typed on
-        // every platform that resolves symlinks or 8.3 short names.
         filePath: state.reportedPath,
         pid: state.pid,
         lastUsedAt: state.lastUsed,

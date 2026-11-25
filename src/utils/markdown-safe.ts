@@ -7,21 +7,31 @@ export const sanitizeInline = (text: string): string =>
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/[`<>]/g, "'")
 
-// Inline labels are rendered as Markdown by the host. Keep terminal controls
-// out as above, then escape the delimiters that can turn untrusted output into
-// links, images, emphasis, or entity-decoded markup.
 export const sanitizeMarkdownInline = (text: string): string =>
   sanitizeInline(text)
     .replace(/&/g, "&amp;")
     .replace(/([\\[\]()*_~!])/g, "\\$1")
 
+export const sanitizeErrorText = (text: string): string =>
+  stripAnsi(text)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
+    .replace(/[\r\n\u2028\u2029]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/`/g, "'")
+    .replace(/([\\[\]*_~])/g, "\\$1")
+
 export const sanitizeAttachmentFilename = (name: string): string => {
   const basename = name.split(/[\\/]/).pop() ?? ""
   const cleaned = basename
-    .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
     .replace(/[<>:"|?*]/g, "_")
     .trim()
-  return cleaned === "" || /^\.+$/.test(cleaned) ? "attachment" : cleaned
+  if (cleaned === "" || /^\.+$/.test(cleaned)) return "attachment"
+  const capped = sliceCodePoints(cleaned, 120)
+  const stem = capped.split(".")[0]!.toUpperCase()
+  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${capped}` : capped
 }
 
 const OPENER = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/
@@ -52,10 +62,6 @@ const scanOpenFence = (text: string): OpenFence | undefined => {
   return open
 }
 
-// Slicing a JS string can cut a surrogate pair in half, producing a lone high
-// or low surrogate: an invalid UTF-16 sequence that would be written verbatim
-// (or mangled by the encoder) if it survived to the notebook. Trim it back to
-// the last well-formed boundary.
 const wellFormedPrefix = (value: string): string => {
   let result = value
   if (result.length > 0) {

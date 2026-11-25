@@ -43,8 +43,7 @@ describe("virtual notebook materialization", () => {
   })
 
 
-  it("forces 0600 even when the sidecar path pre-exists with 0644", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("forces 0600 even when the sidecar path pre-exists with 0644", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-mode-"))
     const file = path.join(dir, "nav.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
@@ -191,8 +190,7 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("replaces a symlink at the target instead of writing through it", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("replaces a symlink at the target instead of writing through it", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-out-"))
     const file = path.join(dir, "nav.ipynb")
@@ -369,8 +367,7 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("uses the real notebook identity for symlink aliases", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("uses the real notebook identity for symlink aliases", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-alias-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -412,8 +409,7 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("does not follow a replaced notebook directory during cleanup", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not follow a replaced notebook directory during cleanup", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-cleanup-race-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-cleanup-out-"))
     const sub = path.join(root, "sub")
@@ -437,8 +433,7 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("returns a lexical path when the session root itself is a symlink", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("returns a lexical path when the session root itself is a symlink", async () => {
     const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-real-"))
     const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-link-"))
     const link = path.join(linkParent, "root")
@@ -456,8 +451,7 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("maps an absolute real notebook path back under a symlinked session root", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("maps an absolute real notebook path back under a symlinked session root", async () => {
     const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-abs-real-"))
     const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-abs-link-"))
     const link = path.join(linkParent, "root")

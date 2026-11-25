@@ -343,7 +343,7 @@ describe("ipynb_read tool > swapped-range validation", () => {
         )
       )
       expect(result.output).toContain("Error")
-      expect(result.output).toMatch(/start.*<=.*end|must be <=/)
+      expect(result.output).toMatch(/start.*(&lt;=|<=).*end|must be (&lt;=|<=)/)
       expect(result.metadata).toEqual({ error: true, message: expect.any(String) })
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })

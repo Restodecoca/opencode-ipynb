@@ -2,136 +2,358 @@
   "modules": {
     "KernelWarningRing": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "NoDuplicatesWithinEpoch": ["WithinEpochDup"],
-        "DeliveredBounded": ["DeliveredThree"],
-        "Bounded": ["RingFilled"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "NoDuplicatesWithinEpoch": [
+          "SameEpochPair"
+        ],
+        "DeliveredBounded": [
+          "DeliveredThree"
+        ],
+        "Bounded": [
+          "RingFilled"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "RingFilled", "predicate": "Len(ring) = Capacity" },
-        { "name": "EpochAdvanced", "predicate": "epochs >= 1" },
-        { "name": "CrossEpochDup", "predicate": "\\E i, j \\in 1..Len(ring) : i # j /\\ ring[i] = ring[j] /\\ ringEpochs[i] # ringEpochs[j]" },
-        { "name": "WithinEpochDup", "predicate": "Len(ring) = Capacity /\\ epochs >= 1" },
-        { "name": "DeliveredThree", "predicate": "delivered >= 3" }
+        {
+          "name": "DomainReachable",
+          "predicate": "Len(ring) >= 1"
+        },
+        {
+          "name": "RingFilled",
+          "predicate": "Len(ring) = Capacity"
+        },
+        {
+          "name": "EpochAdvanced",
+          "predicate": "epochs >= 1"
+        },
+        {
+          "name": "CrossEpochDup",
+          "predicate": "\\E i, j \\in 1..Len(ring) : i # j /\\ ring[i] = ring[j] /\\ ringEpochs[i] # ringEpochs[j]"
+        },
+        {
+          "name": "WithinEpochDup",
+          "predicate": "Len(ring) = Capacity /\\ epochs >= 1"
+        },
+        {
+          "name": "DeliveredThree",
+          "predicate": "delivered >= 3"
+        },
+        {
+          "name": "SameEpochPair",
+          "predicate": "\\E i, j \\in 1..Len(ring) : i # j /\\ ring[i] # ring[j] /\\ ringEpochs[i] = ringEpochs[j]"
+        }
       ]
     },
     "KernelWarningRingNoDedup": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "NoDuplicatesWithinEpoch": ["WithinEpochDup"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "NoDuplicatesWithinEpoch": [
+          "WithinEpochDup"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "WithinEpochDup", "predicate": "\\E i, j \\in 1..Len(ring) : i # j /\\ ring[i] = ring[j] /\\ ringEpochs[i] = ringEpochs[j]" }
+        {
+          "name": "DomainReachable",
+          "predicate": "Len(ring) >= 1"
+        },
+        {
+          "name": "WithinEpochDup",
+          "predicate": "\\E i, j \\in 1..Len(ring) : i # j /\\ ring[i] = ring[j] /\\ ringEpochs[i] = ringEpochs[j]"
+        }
       ]
     },
     "NotebookAtomicReplace": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "TargetNeverPartial": ["DoneUnraised", "DoneRaised"],
-        "DoneSuccess": ["DoneUnraised"],
-        "RaisedKeepsOriginal": ["DoneRaised"],
-        "NoSilentVanish": ["DoneAbsent"],
-        "LeftoverBackupAnnounced": ["DoneBackupLeft"],
-        "OrphanTempRaised": ["DoneOrphanTemp"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "TargetNeverPartial": [
+          "DoneUnraised",
+          "DoneRaised"
+        ],
+        "DoneSuccess": [
+          "DoneUnraised"
+        ],
+        "RaisedKeepsOriginal": [
+          "DoneRaised"
+        ],
+        "NoSilentVanish": [
+          "DoneAbsent"
+        ],
+        "LeftoverBackupAnnounced": [
+          "DoneBackupLeft"
+        ],
+        "OrphanTempRaised": [
+          "DoneOrphanTemp"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "DoneUnraised", "predicate": "phase = \"done\" /\\ raised = FALSE /\\ target = \"new\"" },
-        { "name": "DoneRaised", "predicate": "phase = \"done\" /\\ raised /\\ target = \"old\"" },
-        { "name": "DoneAbsent", "predicate": "phase = \"done\" /\\ target = \"absent\" /\\ raised" },
-        { "name": "DoneBackupLeft", "predicate": "phase = \"done\" /\\ backup = \"old\" /\\ warned" },
-        { "name": "DoneOrphanTemp", "predicate": "phase = \"done\" /\\ temp = \"new\" /\\ raised" },
-        { "name": "RestorePathReached", "predicate": "phase = \"restoring\"" }
+        {
+          "name": "DomainReachable",
+          "predicate": "phase = \"done\""
+        },
+        {
+          "name": "DoneUnraised",
+          "predicate": "phase = \"done\" /\\ raised = FALSE /\\ target = \"new\""
+        },
+        {
+          "name": "DoneRaised",
+          "predicate": "phase = \"done\" /\\ raised /\\ target = \"old\""
+        },
+        {
+          "name": "DoneAbsent",
+          "predicate": "phase = \"done\" /\\ target = \"absent\" /\\ raised"
+        },
+        {
+          "name": "DoneBackupLeft",
+          "predicate": "phase = \"done\" /\\ backup = \"old\" /\\ warned"
+        },
+        {
+          "name": "DoneOrphanTemp",
+          "predicate": "phase = \"done\" /\\ temp = \"new\" /\\ raised"
+        },
+        {
+          "name": "RestorePathReached",
+          "predicate": "phase = \"restoring\""
+        }
       ]
     },
     "NotebookAtomicReplaceInPlace": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "TargetNeverPartial": ["PartialReached"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "TargetNeverPartial": [
+          "PartialReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "PartialReached", "predicate": "target = \"partial\"" }
+        {
+          "name": "DomainReachable",
+          "predicate": "phase = \"done\""
+        },
+        {
+          "name": "PartialReached",
+          "predicate": "target = \"partial\""
+        }
       ]
     },
     "NotebookExecutionSave": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "SavedVersionMatches": ["ChangingSaveReached", "NoOpSaveReached"],
-        "NoOpKeepsVersion": ["NoOpSaveReached"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "SavedVersionMatches": [
+          "ChangingSaveReached",
+          "NoOpSaveReached"
+        ],
+        "NoOpKeepsVersion": [
+          "NoOpSaveReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "ChangingSaveReached", "predicate": "stage = \"saved\" /\\ changed /\\ savedVersion = snapshot + 1" },
-        { "name": "NoOpSaveReached", "predicate": "stage = \"saved\" /\\ ~changed /\\ savedVersion = saveVersion" },
-        { "name": "AbortedReached", "predicate": "stage = \"aborted\"" },
-        { "name": "SaveAfterExternal", "predicate": "stage = \"saved\" /\\ snapshot >= 1" }
+        {
+          "name": "DomainReachable",
+          "predicate": "stage = \"saved\""
+        },
+        {
+          "name": "ChangingSaveReached",
+          "predicate": "stage = \"saved\" /\\ changed /\\ savedVersion = snapshot + 1"
+        },
+        {
+          "name": "NoOpSaveReached",
+          "predicate": "stage = \"saved\" /\\ ~changed /\\ savedVersion = saveVersion"
+        },
+        {
+          "name": "AbortedReached",
+          "predicate": "stage = \"aborted\""
+        },
+        {
+          "name": "SaveAfterExternal",
+          "predicate": "stage = \"saved\" /\\ snapshot >= 1"
+        }
       ]
     },
     "NotebookExecutionSaveNoRecheck": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "SavedVersionMatches": ["UncheckedSaveReached"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "SavedVersionMatches": [
+          "UncheckedSaveReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "UncheckedSaveReached", "predicate": "stage = \"saved\" /\\ snapshot >= 1 /\\ savedVersion # snapshot + 1" }
+        {
+          "name": "DomainReachable",
+          "predicate": "stage = \"saved\""
+        },
+        {
+          "name": "UncheckedSaveReached",
+          "predicate": "stage = \"saved\" /\\ snapshot >= 1 /\\ savedVersion # snapshot + 1"
+        }
       ]
     },
     "NotebookWriteLock": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "MutualExclusion": ["HeldNonEmpty"],
-        "HolderMatchesHeld": ["HolderSet"],
-        "NoLostUpdate": ["WroteNonEmpty"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "MutualExclusion": [
+          "HeldNonEmpty"
+        ],
+        "HolderMatchesHeld": [
+          "HolderSet"
+        ],
+        "NoLostUpdate": [
+          "WroteNonEmpty"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "HeldNonEmpty", "predicate": "Cardinality(held) = 1" },
-        { "name": "HolderSet", "predicate": "holder # None" },
-        { "name": "WroteNonEmpty", "predicate": "wrote # {} /\\ \\A w \\in wrote : stale[w] = FALSE" },
-        { "name": "StaleReachable", "predicate": "\\E w \\in Writers : stale[w]" },
-        { "name": "AbortReached", "predicate": "\\E w \\in Writers : w \\notin running /\\ w \\notin wrote" }
+        {
+          "name": "DomainReachable",
+          "predicate": "Cardinality(held) = 1"
+        },
+        {
+          "name": "HeldNonEmpty",
+          "predicate": "Cardinality(held) = 1"
+        },
+        {
+          "name": "HolderSet",
+          "predicate": "holder # None"
+        },
+        {
+          "name": "WroteNonEmpty",
+          "predicate": "wrote # {} /\\ \\A w \\in wrote : stale[w] = FALSE"
+        },
+        {
+          "name": "StaleReachable",
+          "predicate": "\\E w \\in Writers : stale[w]"
+        },
+        {
+          "name": "AbortReached",
+          "predicate": "\\E w \\in Writers : w \\notin running /\\ w \\notin wrote"
+        }
       ]
     },
     "NotebookWriteLockLostUpdate": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "NoLostUpdate": ["LostUpdateReached"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "NoLostUpdate": [
+          "LostUpdateReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "LostUpdateReached", "predicate": "wrote # {} /\\ \\E w \\in wrote : stale[w]" }
+        {
+          "name": "DomainReachable",
+          "predicate": "wrote # {}"
+        },
+        {
+          "name": "LostUpdateReached",
+          "predicate": "wrote # {} /\\ \\E w \\in wrote : stale[w]"
+        }
       ]
     },
     "KernelProtocol": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "ResponseIdentity": ["RequestDelivered"],
-        "AbortIsolation": ["RequestAborted"],
-        "KernelDeathRecovery": ["DeathReached", "RestartReached"],
-        "ShutdownPreempts": ["ShutdownReached"],
-        "NoReplyAfterAbort": ["RequestAborted"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "ResponseIdentity": [
+          "RequestDelivered"
+        ],
+        "AbortIsolation": [
+          "RequestAborted"
+        ],
+        "KernelDeathRecovery": [
+          "DeathReached",
+          "RestartReached"
+        ],
+        "ShutdownPreempts": [
+          "ShutdownReached"
+        ],
+        "NoReplyAfterAbort": [
+          "RequestAborted"
+        ],
+        "Settled": [
+          "SettledReached"
+        ],
+        "ShutdownAborts": [
+          "ShutdownAbortReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "RequestDelivered", "predicate": "delivered # {}" },
-        { "name": "RequestAborted", "predicate": "aborted # {} /\\ delivered \\intersect aborted = {}" },
-        { "name": "DeathReached", "predicate": "~kernelAlive /\\ aborted # {}" },
-        { "name": "RestartReached", "predicate": "phase = \"starting\" /\\ submitted # {}" },
-        { "name": "ShutdownReached", "predicate": "~kernelAlive /\\ submitted # {} /\\ delivered = {} /\\ aborted # {}" }
+        {
+          "name": "DomainReachable",
+          "predicate": "submitted # {}"
+        },
+        {
+          "name": "RequestDelivered",
+          "predicate": "delivered # {}"
+        },
+        {
+          "name": "RequestAborted",
+          "predicate": "aborted # {} /\\ delivered \\intersect aborted = {}"
+        },
+        {
+          "name": "DeathReached",
+          "predicate": "~kernelAlive /\\ aborted # {}"
+        },
+        {
+          "name": "RestartReached",
+          "predicate": "phase = \"starting\" /\\ submitted # {}"
+        },
+        {
+          "name": "ShutdownReached",
+          "predicate": "~kernelAlive /\\ submitted # {} /\\ delivered = {} /\\ aborted # {}"
+        },
+        {
+          "name": "SettledReached",
+          "predicate": "submitted # {} /\\ current # None"
+        },
+        {
+          "name": "ShutdownAbortReached",
+          "predicate": "shutdownAborted # {}"
+        }
       ]
     },
     "KernelProtocolNoIdentity": {
       "covers": {
-        "TypeOK": ["DomainReachable"],
-        "ResponseIdentity": ["WrongReplyReached"]
+        "TypeOK": [
+          "DomainReachable"
+        ],
+        "ResponseIdentity": [
+          "WrongReplyReached"
+        ]
       },
       "probes": [
-        { "name": "DomainReachable", "predicate": "TypeOK" },
-        { "name": "WrongReplyReached", "predicate": "\\E r \\in delivered : r \\notin submitted" }
+        {
+          "name": "DomainReachable",
+          "predicate": "delivered # {}"
+        },
+        {
+          "name": "WrongReplyReached",
+          "predicate": "\\E r \\in delivered : r \\notin submitted"
+        }
+      ]
+    },
+    "KernelProtocolShutdownDelivers": {
+      "covers": {
+        "ShutdownAborts": [
+          "ShutdownAbortReached"
+        ]
+      },
+      "probes": [
+        {
+          "name": "ShutdownAbortReached",
+          "predicate": "shutdownAborted # {}"
+        }
       ]
     }
   }

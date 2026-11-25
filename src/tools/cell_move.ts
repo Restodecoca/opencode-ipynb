@@ -1,9 +1,10 @@
-import { sanitizeInline } from "../utils/markdown-safe.js"
+import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import { errorToMessage } from "../domain/errors.js"
+import { assertReadPermission } from "./_readPermission.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -28,6 +29,7 @@ export const ipynbCellMoveTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
+      await assertReadPermission(context, input.filePath)
       const result = await runToolEffect(
         services.edit.moveCell(
           input.filePath,
@@ -58,7 +60,7 @@ export const ipynbCellMoveTool = tool({
       const message = errorToMessage(err)
       return {
         title: `Move cell ${input.fromIndex} to ${input.toIndex} in ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

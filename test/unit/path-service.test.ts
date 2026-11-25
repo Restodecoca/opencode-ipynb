@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -126,8 +126,7 @@ describe("PathService.ensureInsideWorktree", () => {
     expect(allowedResult).toBeUndefined()
   })
 
-  it("rejects a symlink inside the worktree that points outside", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a symlink inside the worktree that points outside", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-link-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-out-"))
     const target = path.join(outside, "secret.ipynb")
@@ -150,8 +149,7 @@ describe("PathService.ensureInsideWorktree", () => {
     }
   })
 
-  it("rejects a nonexistent target under a symlinked ancestor", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a nonexistent target under a symlinked ancestor", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-ancestor-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-ancestor-out-"))
     fs.symlinkSync(outside, path.join(worktree, "escape"))
@@ -171,8 +169,7 @@ describe("PathService.ensureInsideWorktree", () => {
     }
   })
 
-  it("rejects a dangling symlink whose target is outside", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a dangling symlink whose target is outside", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-dangling-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-path-dangling-out-"))
     const link = path.join(worktree, "dangling.ipynb")
@@ -210,8 +207,7 @@ describe("PathService.ensureInsideWorktree", () => {
     }
   })
 
-  it("rejects Windows paths on a different drive", async () => {
-    if (process.platform !== "win32") return
+  it.skipIf(process.platform !== "win32")("rejects Windows paths on a different drive", async () => {
     const pathSvc = makePathService({
       directory: "C:\\work",
       worktree: "C:\\work",
@@ -264,8 +260,7 @@ describe("PathService.toDisplay", () => {
 })
 
 
-  it("does not rewrite backslashes in POSIX filenames", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not rewrite backslashes in POSIX filenames", async () => {
     const pathSvc = makePathService({
       directory: "/foo",
       worktree: "/foo",
@@ -277,8 +272,7 @@ describe("PathService.toDisplay", () => {
   })
 
 describe("PathService.writeFileSafe", () => {
-  it("rejects a target symlink that escapes the worktree", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a target symlink that escapes the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-out-"))
     const target = path.join(outside, "keep.txt")
@@ -300,8 +294,7 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
-  it("writes through a symlink whose target stays inside the worktree", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("writes through a symlink whose target stays inside the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-"))
     const target = path.join(worktree, "target.txt")
     const link = path.join(worktree, "link.txt")
@@ -321,8 +314,53 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
-  it("rejects an ancestor symlink outside the worktree", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects an ancestor symlink swapped during the temp write", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-swap-out-"))
+    const sub = path.join(worktree, "sub")
+    const parked = path.join(worktree, "sub-parked")
+    fs.mkdirSync(sub)
+    const target = path.join(sub, "notes.md")
+    fs.writeFileSync(target, "ORIGINAL")
+    fs.writeFileSync(path.join(outside, "notes.md"), "OUTSIDE")
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    const original = fs.promises.open
+    let swapped = false
+    const spy = spyOn(fs.promises, "open").mockImplementation((async (
+      candidate: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const base = path.basename(String(candidate))
+      if (!swapped && base.startsWith(".notes.md.") && base.endsWith(".tmp")) {
+        swapped = true
+        fs.renameSync(sub, parked)
+        fs.symlinkSync(outside, sub)
+      }
+      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
+        candidate,
+        ...rest
+      )
+    }) as unknown as typeof fs.promises.open)
+    try {
+      const result = await Effect.runPromiseExit(
+        pathSvc.writeFileSafe(target, "SECRET")
+      )
+      expect(result._tag).toBe("Failure")
+      expect(fs.readFileSync(path.join(outside, "notes.md"), "utf8")).toBe("OUTSIDE")
+      expect(fs.readFileSync(path.join(parked, "notes.md"), "utf8")).toBe("ORIGINAL")
+      expect(fs.readdirSync(outside).filter((name) => name.endsWith(".tmp"))).toEqual([])
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(worktree, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("rejects an ancestor symlink outside the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-out-"))
     fs.symlinkSync(outside, path.join(worktree, "escape"))

@@ -5,6 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
+import { detectNotebookFormat } from "../../src/utils/json.js"
 
 const run = async <A, E>(effect: Effect.Effect<A, E, never>) =>
   Effect.runPromise(effect as Effect.Effect<A, E, never>)
@@ -90,9 +91,28 @@ describe("revision re-check reporting", () => {
     })
   })
 
-  it("refuses to write when the revision re-read fails for a reason other than absence", async () => {
-    if (process.platform === "win32") return
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(process.platform === "win32")("does not block when a FIFO is swapped into the revision path", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "n.ipynb")
+      const text = `${JSON.stringify(notebook(), null, 1)}\n`
+      fs.writeFileSync(file, text)
+      fs.rmSync(file)
+      const fifo = Bun.spawnSync(["mkfifo", file])
+      expect(fifo.exitCode).toBe(0)
+      const svc = makeNotebookFileService()
+      const started = Date.now()
+      const exit = await Effect.runPromiseExit(
+        svc.writeAtomic(file, notebook() as never, {
+          format: detectNotebookFormat(text),
+          previousText: text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(Date.now() - started).toBeLessThan(2_000)
+    })
+  })
+
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("refuses to write when the revision re-read fails for a reason other than absence", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "locked.ipynb")
       const sink = makeWarningSink()

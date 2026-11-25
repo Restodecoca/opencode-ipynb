@@ -6,6 +6,7 @@ import { buildServices } from "../services/index.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { pythonInterpreterResources } from "../services/PythonService.js"
 import {
+  sanitizeErrorText,
   sanitizeInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
@@ -30,7 +31,7 @@ export const ipynbDoctorTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: "ipynb_doctor (error)",
-          output: `Error: ${message}`,
+          output: `Error: ${sanitizeErrorText(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -148,7 +149,7 @@ export const ipynbDoctorTool = tool({
       const message = errorToMessage(err)
       return {
         title: "ipynb_doctor (error)",
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

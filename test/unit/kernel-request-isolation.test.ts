@@ -26,8 +26,7 @@ const notebook = (source: string): string =>
   })
 
 describeIf(realHelperEnabled(), "kernel request isolation", () => {
-  it("does not kill the kernel while another request is still pending", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not kill the kernel while another request is still pending", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-isolation-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(JSON.parse(notebook("import time\ntime.sleep(2)\nprint(1)"))))

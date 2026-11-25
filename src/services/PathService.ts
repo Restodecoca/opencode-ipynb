@@ -2,7 +2,6 @@ import { Effect } from "effect"
 import { randomBytes } from "node:crypto"
 import * as path from "node:path"
 import * as fs from "node:fs"
-import * as fsp from "node:fs/promises"
 import { replaceFile } from "../utils/atomic-replace.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 import {
@@ -19,6 +18,8 @@ import {
   resolveAgainstBase,
   toForwardSlashes
 } from "../utils/paths.js"
+
+const fsp = fs.promises
 
 export interface PathEnv {
   readonly directory: string
@@ -250,9 +251,6 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                 reportWalk(`inspecting ${target}`, error)
                 return undefined
               })
-              // Write through a handle so the content is fsynced before the
-              // rename: without it a crash loses an export that the tool
-              // already reported as written.
               const handle = await fsp.open(temp, "wx", existing !== undefined && !existing.isSymbolicLink()
                 ? existing.mode & 0o777
                 : 0o600)
@@ -274,6 +272,54 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
                   message: `cannot overwrite a directory: ${target}`,
                   filePath: absPath
                 })
+              }
+              if (allowOutside !== true) {
+                const freshRoot = await fsp.realpath(worktreeResolved).catch((error: unknown) => {
+                  reportWalk("resolving the worktree root", error)
+                  return worktreeResolved
+                })
+                const freshDir = await fsp.realpath(targetDir).catch((error: unknown) => {
+                  reportWalk(`resolving ${targetDir}`, error)
+                  return undefined
+                })
+                if (freshDir === undefined || !inside(freshRoot, freshDir)) {
+                  throw outsideError(
+                    absPath,
+                    "path resolves outside of the worktree (symlink swap before rename)"
+                  )
+                }
+                const freshTemp = await fsp.realpath(temp).catch((error: unknown) => {
+                  reportWalk(`resolving ${temp}`, error)
+                  return undefined
+                })
+                if (freshTemp === undefined || !inside(freshRoot, freshTemp)) {
+                  throw outsideError(
+                    absPath,
+                    "path resolves outside of the worktree (symlink swap before rename)"
+                  )
+                }
+                if (options?.noFollowFinal === true) {
+                  const current = await fsp.lstat(target).catch((error: unknown) => {
+                    reportWalk(`inspecting ${target}`, error)
+                    return undefined
+                  })
+                  if (current?.isSymbolicLink()) {
+                    throw new NotebookWriteError({
+                      message: "refusing to write through a symlink at the pinned target",
+                      filePath: absPath
+                    })
+                  }
+                }
+                const freshTarget = await fsp.realpath(target).catch((error: unknown) => {
+                  reportWalk(`resolving ${target}`, error)
+                  return undefined
+                })
+                if (freshTarget !== undefined && !inside(freshRoot, freshTarget)) {
+                  throw outsideError(
+                    absPath,
+                    "path resolves outside of the worktree (symlink swap before rename)"
+                  )
+                }
               }
               await replaceFile(temp, target, sink)
               if (process.platform !== "win32") {

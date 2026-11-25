@@ -70,13 +70,16 @@ describe("NotebookExportService > attachment expansion", () => {
       "```md",
       "![fenced](attachment:fenced.png)",
       "```",
+      "- - ```md",
+      "  ![nested-fenced](attachment:nested.png)",
+      "  ```",
       "![real](<attachment:plot%20(1).png>)",
       '<img src="attachment:html.png">',
       '<image src="attachment:literal.png">',
       "[download](attachment:literal.png)"
     ].join("\n")
     const attachments = Object.fromEntries(
-      ["literal.png", "inline.png", "fenced.png", "html.png", "plot (1).png"].map((name) => [
+      ["literal.png", "inline.png", "fenced.png", "nested.png", "html.png", "plot (1).png"].map((name) => [
         name,
         { "image/png": "QUJD" }
       ])
@@ -94,6 +97,7 @@ describe("NotebookExportService > attachment expansion", () => {
       expect(result.rendered).toContain("![literal](data:image/png;base64,QUJD)")
       expect(result.rendered).toContain("`![inline](attachment:inline.png)`")
       expect(result.rendered).toContain("![fenced](attachment:fenced.png)")
+      expect(result.rendered).toContain("![nested-fenced](attachment:nested.png)")
       expect(result.rendered).toContain("[download](attachment:literal.png)")
       expect(result.rendered).toContain("![real](<data:image/png;base64,QUJD>)")
       expect(result.rendered).toContain('<img src="data:image/png;base64,QUJD">')
@@ -149,6 +153,136 @@ describe("NotebookExportService > attachment budget", () => {
       const written = fs.readFileSync(out, "utf8")
       expect(written).toContain("omitted: export size limit reached")
       expect(written.length).toBeLessThan(MAX_EXPORT_ATTACHMENT_CHARS + 200_000)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > attachment scanning budget", () => {
+  it("bounds work for unclosed image starts instead of rescanning the rest of the cell", async () => {
+    const source = "![".repeat(80_000)
+    const started = performance.now()
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "markdown",
+          metadata: {},
+          source,
+          attachments: { "plot.png": { "image/png": "QUJD" } }
+        }
+      ],
+      "markdown"
+    )
+    try {
+      const elapsed = performance.now() - started
+      expect(result.rendered).not.toContain("data:image/png;base64")
+      expect(elapsed).toBeLessThan(2_000)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > attachment edge cases", () => {
+  it("does not expand escaped images or fences with an invalid backtick info string", async () => {
+    const source = [
+      "\\![escaped](attachment:escaped.png)",
+      "<!-- unclosed",
+      "![unclosed-comment](attachment:comment.png)"
+    ].join("\n")
+    const attachments = Object.fromEntries(
+      ["escaped.png", "comment.png"].map((name) => [
+        name,
+        { "image/png": "QUJD" }
+      ])
+    )
+    const { result, directory } = await exportCells(
+      [{ cell_type: "markdown", metadata: {}, source, attachments }],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("![escaped](attachment:escaped.png)")
+      expect(result.rendered).toContain("![unclosed-comment](data:image/png;base64,QUJD)")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("applies the documented 8000-character traceback cap in exports", async () => {
+    const traceback = Array.from(
+      { length: 400 },
+      (_, index) => `frame ${index} ${"x".repeat(60)}`
+    )
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "code",
+          execution_count: 1,
+          metadata: {},
+          source: "raise ValueError('boom')",
+          outputs: [
+            {
+              output_type: "error",
+              ename: "ValueError",
+              evalue: "boom",
+              traceback
+            }
+          ]
+        }
+      ],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("truncated")
+      expect(result.rendered).not.toContain("frame 399")
+      expect(result.rendered.length).toBeLessThan(20_000)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > raw attachment budget", () => {
+  it("omits a raw-cell attachment that exceeds the cumulative budget", async () => {
+    const payload = "A".repeat(6 * 1024 * 1024)
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "raw",
+          metadata: {},
+          source: "![big](attachment:big.png)",
+          attachments: { "big.png": { "image/png": payload } }
+        }
+      ],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("omitted: export size limit reached")
+      expect(result.rendered).not.toContain("data:image/png;base64")
+      expect(result.rendered.length).toBeLessThan(1_000_000)
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > summary sanitization", () => {
+  it("neutralizes active Markdown in summary first lines", async () => {
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "markdown",
+          metadata: {},
+          source: "[click](javascript:alert(1)) and *bold*"
+        }
+      ],
+      "summary"
+    )
+    try {
+      expect(result.rendered).not.toContain("[click](javascript:alert(1))")
+      expect(result.rendered).toContain("\\[click\\]")
+      expect(result.rendered).toContain("\\*bold\\*")
     } finally {
       fs.rmSync(directory, { recursive: true, force: true })
     }

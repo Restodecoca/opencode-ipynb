@@ -178,8 +178,7 @@ describe("permission ordering", () => {
     }
   })
 
-  it("includes both the lexical alias and the real target for a symlinked notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("includes both the lexical alias and the real target for a symlinked notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-perm-alias-"))
     const real = path.join(dir, "real.ipynb")
     const link = path.join(dir, "link.ipynb")

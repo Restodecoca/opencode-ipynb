@@ -82,9 +82,7 @@ describe("plugin hook reports swallowed failures", () => {
     }
   })
 
-  it("reports a sidecar cleanup failure when the plugin unloads", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("reports a sidecar cleanup failure when the plugin unloads", async () => {
     const dir = makeDir()
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebookText)
@@ -158,9 +156,7 @@ describe("plugin hook reports swallowed failures", () => {
     ])
   })
 
-  it("reports a swallowed diagnostics failure in metadata instead of dropping it", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("reports a swallowed diagnostics failure in metadata instead of dropping it", async () => {
     const dir = makeDir()
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebookText)
@@ -192,8 +188,7 @@ describe("plugin hook reports swallowed failures", () => {
     }
   })
 
-  it("keeps a diagnostics temp-file warning in the result metadata", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("keeps a diagnostics temp-file warning in the result metadata", async () => {
     const dir = makeDir()
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebookText)
@@ -247,8 +242,7 @@ describe("plugin hook reports swallowed failures", () => {
     }
   })
 
-  it("reports a configured pyright that exists but cannot run", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a configured pyright that exists but cannot run", async () => {
     const dir = makeDir()
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebookText)

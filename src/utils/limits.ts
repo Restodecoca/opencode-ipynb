@@ -6,6 +6,9 @@ export const DEFAULT_MAX_EXPORT_CHARS = 60_000
 export const DEFAULT_RUN_TIMEOUT_MS = 120_000
 export const DEFAULT_INSPECT_PREVIEW_CHARS = 240
 
+export const requestBudgetMs = (timeoutMs: number): number =>
+  3 * timeoutMs + 5_000
+
 export const MAX_NOTEBOOK_BYTES = 50 * 1024 * 1024
 export const MAX_READ_CELLS = 500
 

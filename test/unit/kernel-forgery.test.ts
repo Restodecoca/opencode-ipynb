@@ -36,8 +36,7 @@ const notebook = (source: string): string =>
   })
 
 describeIf(realHelperEnabled(), "kernel response forgery", () => {
-  it("ignores a response-shaped line a cell writes without the request nonce", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("ignores a response-shaped line a cell writes without the request nonce", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-forge-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, notebook("print('REAL')"))

@@ -11,8 +11,7 @@ const FIXTURES = path.resolve("test", "fixtures")
 const SKIP = !pythonHas("nbclient")
 
 describe("killPidTree failure reporting", () => {
-  it("reports when the group kill fails and the direct kill is refused", () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports when the group kill fails and the direct kill is refused", () => {
     // PID 2 is kthreadd only on Linux: on macOS no such process exists, both
     // kills report ESRCH, and the tree correctly stays silent. Simulate a
     // live process the caller cannot signal, so the refusal path is exercised
@@ -31,8 +30,7 @@ describe("killPidTree failure reporting", () => {
     expect((failures[0] as NodeJS.ErrnoException).code).toBe("EPERM")
   })
 
-  it("stays silent when the process is already gone", () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays silent when the process is already gone", () => {
     const failures: unknown[] = []
     killPidTree(10_000_000, "SIGTERM", (error) => failures.push(error))
     killPidTree(10_000_001, "SIGKILL", (error) => failures.push(error))
@@ -438,8 +436,7 @@ describeIf(!SKIP, "KernelManager", () => {
   }, 30_000)
 
 
-  it("uses one kernel for symlink aliases of the same notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("uses one kernel for symlink aliases of the same notebook", async () => {
     const { dir, file } = copyFixture("simple.ipynb")
     const alias = path.join(dir, "alias.ipynb")
     fs.symlinkSync(file, alias)

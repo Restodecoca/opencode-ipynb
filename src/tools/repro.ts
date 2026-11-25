@@ -1,3 +1,8 @@
+import {
+  sanitizeErrorText,
+  sanitizeMarkdownInline,
+  truncateMarkdown
+} from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import { Cause, Effect } from "effect"
@@ -26,7 +31,6 @@ import {
   MAX_ANALYSIS_WARNINGS,
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
-import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { codeFence } from "../utils/fence.js"
 
 const args = {
@@ -354,7 +358,7 @@ export const ipynbReproTool = tool({
         const message = `Invalid pythonPath: ${services.pythonPathError}`
         return {
           title: `ipynb_repro (error)`,
-          output: `Error: ${sanitizeMarkdownInline(message)}`,
+          output: `Error: ${sanitizeErrorText(message)}`,
           metadata: { error: true, message }
         }
       }
@@ -370,7 +374,7 @@ export const ipynbReproTool = tool({
       const message = errorToMessage(err)
       return {
         title: `ipynb_repro ${input.filePath} (error)`,
-        output: `Error: ${sanitizeMarkdownInline(message)}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

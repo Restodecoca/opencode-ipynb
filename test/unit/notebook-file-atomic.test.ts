@@ -35,8 +35,7 @@ const runOrThrow = async <A, E>(
 ): Promise<A> => Effect.runPromise(effect as Effect.Effect<A, E, never>)
 
 describe("NotebookFileService.writeAtomic", () => {
-  it("writes valid JSON that re-parses and equals the input", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("writes valid JSON that re-parses and equals the input", async () => {
     const fileSvc = makeNotebookFileService()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-"))
     const file = path.join(dir, "out.ipynb")
@@ -57,8 +56,7 @@ describe("NotebookFileService.writeAtomic", () => {
     }
   })
 
-  it("creates parent directories if they do not exist", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("creates parent directories if they do not exist", async () => {
     const fileSvc = makeNotebookFileService()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-"))
     const nested = path.join(dir, "a", "b", "c")

@@ -1,3 +1,4 @@
+import { sanitizeErrorText, sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import * as path from "node:path"
 import {
@@ -23,7 +24,6 @@ import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
 import { capDiagnosticMetadata } from "../utils/metadata.js"
-import { sanitizeInline, truncateMarkdown } from "../utils/markdown-safe.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -329,7 +329,7 @@ export const ipynbLspTool = tool({
       const message = errorToMessage(err)
       return {
         title: `ipynb_lsp ${input.filePath} (error)`,
-        output: `Error: ${message}`,
+        output: `Error: ${sanitizeErrorText(message)}`,
         metadata: { error: true, message }
       }
     }

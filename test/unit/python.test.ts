@@ -122,8 +122,7 @@ describe("PythonService > checkDependencies cache", () => {
 })
 
 describe("PythonService > probe cache", () => {
-  it("caches the no-interpreter result within the TTL", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("caches the no-interpreter result within the TTL", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-probe-"))
     const log = path.join(dir, "calls.log")
     const script = path.join(dir, "python")

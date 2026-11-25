@@ -58,8 +58,7 @@ const waitForWarnings = async (
 }
 
 describe("PermissionService.permissionAliases > realpath failures", () => {
-  it("reports a realpath failure that is not a missing path", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports a realpath failure that is not a missing path", async () => {
     const root = makeTmpDir("ipynb-warn-alias-")
     const blocked = makeBlockedDir(root, "blocked")
     const sink = makeWarningSink()
@@ -79,8 +78,7 @@ describe("PermissionService.permissionAliases > realpath failures", () => {
     }
   })
 
-  it("stays quiet for a path that does not exist yet", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet for a path that does not exist yet", async () => {
     const root = makeTmpDir("ipynb-warn-alias-quiet-")
     const sink = makeWarningSink()
     try {
@@ -98,8 +96,7 @@ describe("PermissionService.permissionAliases > realpath failures", () => {
 })
 
 describe("NotebookFileService.withFileLock > canonicalization failures", () => {
-  it("reports a lock key it could not canonicalize", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports a lock key it could not canonicalize", async () => {
     const root = makeTmpDir("ipynb-warn-lock-")
     const blocked = makeBlockedDir(root, "blocked")
     const sink = makeWarningSink()
@@ -118,8 +115,7 @@ describe("NotebookFileService.withFileLock > canonicalization failures", () => {
     }
   })
 
-  it("stays quiet for a notebook that does not exist yet", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet for a notebook that does not exist yet", async () => {
     const root = makeTmpDir("ipynb-warn-lock-quiet-")
     const sink = makeWarningSink()
     const svc = makeNotebookFileService({ warningSink: sink })
@@ -135,8 +131,7 @@ describe("NotebookFileService.withFileLock > canonicalization failures", () => {
 })
 
 describe("PermissionService.resolveDeepReal", () => {
-  it("reports the first unreadable ancestor once and still returns a path", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports the first unreadable ancestor once and still returns a path", async () => {
     const root = makeTmpDir("ipynb-warn-deep-")
     const blocked = makeBlockedDir(root, "blocked")
     const sink = makeWarningSink()
@@ -154,8 +149,7 @@ describe("PermissionService.resolveDeepReal", () => {
     }
   })
 
-  it("stays quiet for a not-yet-existing path", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet for a not-yet-existing path", async () => {
     const root = makeTmpDir("ipynb-warn-deep-quiet-")
     const sink = makeWarningSink()
     try {
@@ -170,8 +164,7 @@ describe("PermissionService.resolveDeepReal", () => {
 })
 
 describe("PathService.ensureInsideWorktree > unreadable components", () => {
-  it("reports an unreadable component it had to skip", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports an unreadable component it had to skip", async () => {
     const root = makeTmpDir("ipynb-warn-confinement-")
     const blocked = makeBlockedDir(root, "blocked")
     const sink = makeWarningSink()
@@ -194,8 +187,7 @@ describe("PathService.ensureInsideWorktree > unreadable components", () => {
     }
   })
 
-  it("reports a worktree root it could not resolve", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports a worktree root it could not resolve", async () => {
     const root = makeTmpDir("ipynb-warn-root-")
     const blocked = makeBlockedDir(root, "blocked")
     const worktree = path.join(blocked, "work")
@@ -220,8 +212,7 @@ describe("PathService.ensureInsideWorktree > unreadable components", () => {
     }
   })
 
-  it("stays quiet while walking ancestors that do not exist yet", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet while walking ancestors that do not exist yet", async () => {
     const root = makeTmpDir("ipynb-warn-confinement-quiet-")
     const sink = makeWarningSink()
     const pathSvc = makePathService({
@@ -242,8 +233,7 @@ describe("PathService.ensureInsideWorktree > unreadable components", () => {
 })
 
 describe("PathService.ensureExists > unreadable paths", () => {
-  it("reports an unreadable path that looks missing", async () => {
-    if (!canDenyByMode) return
+  it.skipIf(!canDenyByMode)("reports an unreadable path that looks missing", async () => {
     const root = makeTmpDir("ipynb-warn-exists-")
     const blocked = makeBlockedDir(root, "blocked")
     const sink = makeWarningSink()
@@ -268,8 +258,7 @@ describe("PathService.ensureExists > unreadable paths", () => {
     }
   })
 
-  it("stays quiet for a path that is genuinely absent", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet for a path that is genuinely absent", async () => {
     const root = makeTmpDir("ipynb-warn-exists-quiet-")
     const sink = makeWarningSink()
     const pathSvc = makePathService({
@@ -306,8 +295,7 @@ describe("PathService.writeFileSafe > mode probing", () => {
     })
   })
 
-  it("stays quiet when the target does not exist and when it is a regular file", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("stays quiet when the target does not exist and when it is a regular file", async () => {
     const root = makeTmpDir("ipynb-warn-write-quiet-")
     const sink = makeWarningSink()
     const pathSvc = makePathService({
@@ -329,8 +317,7 @@ describe("PathService.writeFileSafe > mode probing", () => {
 })
 
 describe("windows.killWindowsTree > spawn failures", () => {
-  it("reports a taskkill process that could not be started", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a taskkill process that could not be started", async () => {
     const sink = makeWarningSink()
     killWindowsTree(4242, sink)
     const warnings = await waitForWarnings(sink.drain)

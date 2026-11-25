@@ -5,9 +5,7 @@ import * as path from "node:path"
 import { permissionAliases } from "../../src/services/PermissionService.js"
 
 describe("permissionAliases", () => {
-  it("returns both the lexical and real path for a symlink alias", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("returns both the lexical and real path for a symlink alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-perm-alias-"))
     const real = path.join(dir, "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
@@ -26,9 +24,7 @@ describe("permissionAliases", () => {
     }
   })
 
-  it("resolves the real parent for a new file under a symlinked directory", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("resolves the real parent for a new file under a symlinked directory", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-perm-dir-"))
     const real = path.join(root, "real")
     const link = path.join(root, "link")
@@ -45,8 +41,7 @@ describe("permissionAliases", () => {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
-  it("emits relative aliases when the base root is itself a symlink", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("emits relative aliases when the base root is itself a symlink", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-perm-root-"))
     const real = path.join(root, "real")
     const link = path.join(root, "link")
@@ -62,9 +57,7 @@ describe("permissionAliases", () => {
     }
   })
 
-  it("resolves a not-yet-existing file through a symlinked ancestor", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("resolves a not-yet-existing file through a symlinked ancestor", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-perm-deep-"))
     const real = path.join(root, "real")
     const link = path.join(root, "link")

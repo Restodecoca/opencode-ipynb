@@ -13,6 +13,14 @@ if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
   process.exit(2)
 }
 
+const fileThreshold = Number(process.env.COVERAGE_FILE_THRESHOLD ?? "50")
+if (!Number.isFinite(fileThreshold) || fileThreshold < 0 || fileThreshold > 100) {
+  console.error(
+    `coverage: COVERAGE_FILE_THRESHOLD must be between 0 and 100, got ${fileThreshold}`
+  )
+  process.exit(2)
+}
+
 let report: string
 try {
   report = fs.readFileSync(reportPath, "utf8").replace(/\u001b\[[0-9;]*m/g, "")
@@ -42,4 +50,21 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log(`coverage: functions ${functions}%, lines ${lines}% (threshold ${threshold}%)`)
+const FILE_ROW = /^\s*(src\/\S+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/gm
+for (let match = FILE_ROW.exec(report); match !== null; match = FILE_ROW.exec(report)) {
+  const lines = Number(match[3])
+  if (!Number.isFinite(lines) || lines < fileThreshold) {
+    failures.push(
+      `${match[1]} line coverage ${lines}% is below the per-file floor ${fileThreshold}%`
+    )
+  }
+}
+
+if (failures.length > 0) {
+  for (const failure of failures) console.error(`coverage: ${failure}`)
+  process.exit(1)
+}
+
+console.log(
+  `coverage: functions ${functions}%, lines ${lines}% (threshold ${threshold}%; per-file lines ${fileThreshold}%)`
+)

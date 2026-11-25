@@ -1,5 +1,5 @@
-import { firstLine, truncatePreview } from "../utils/truncate.js"
-import { humanBytes, isImageMime } from "../utils/mime.js"
+import { firstLine, truncatePreview, codePointLength, sliceCodePoints } from "../utils/truncate.js"
+import { humanBytes, isImageMime, estimateBase64Bytes } from "../utils/mime.js"
 import { DEFAULT_INSPECT_PREVIEW_CHARS, DEFAULT_MAX_IMAGE_NOTICE_COUNT } from "../utils/limits.js"
 import type { CellRaw } from "../domain/cell.js"
 import { cellSource, splitSourceLines } from "../domain/notebook.js"
@@ -45,7 +45,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
         const text = outputTextToString(out["text"])
         streamBytes += text.length
         if (streamSummary.length < 400) {
-          streamSummary += text.slice(0, 200) + (text.length > 200 ? "..." : "")
+          streamSummary += sliceCodePoints(text, 200) + (codePointLength(text) > 200 ? "..." : "")
         }
       } else if (ot === "error") {
         const ename = String(out["ename"] ?? "")
@@ -60,11 +60,11 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
               hasImg = true
               imageCount++
               if (typeof value === "string") {
-                totalBytes += Math.floor((value.length * 3) / 4)
+                totalBytes += estimateBase64Bytes(value)
               }
             } else {
               const s = typeof value === "string" ? value : JSON.stringify(value)
-              totalBytes += s.length
+              totalBytes += Buffer.byteLength(s, "utf8")
             }
           }
         }
@@ -82,7 +82,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
     if (streamSummary) {
       const cleaned = streamSummary.replace(/\n/g, " ")
       summaryParts.push(
-        `stream: ${cleaned.length > 80 ? `${cleaned.slice(0, 79)}…` : cleaned}`
+        `stream: ${cleaned.length > 80 ? `${sliceCodePoints(cleaned, 79)}…` : cleaned}`
       )
     }
     if (errorSummary) {

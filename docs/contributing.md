@@ -118,6 +118,13 @@ read `process.env` for options inside tools/services.
   the `format` and `previousText` from `readWithText` to `writeAtomic`.
 - When changing the hook, test the changed/no-op matrix (`changed: false`,
   output-only clears, failed tools, `save: false`).
+- POSIX-only and root-only tests must use `skipIf`; an early `return` would be
+  reported as a pass on Windows or root and hide the gap.
+- The CI coverage gate enforces aggregate functions/lines and a 50 % line floor
+  for every `src/` file.
+- `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`;
+  `scripts-verify.sh` rejects `sorry`, `admit`, `native_decide`, `unsafe`, and
+  new axioms in Lean proofs.
 
 ## Release checklist
 

@@ -768,9 +768,7 @@ describe("inspectCell > large streams", () => {
 })
 
 describe("write refusal on unreadable targets", () => {
-  it("refuses to overwrite a notebook it cannot read", async () => {
-    if (process.platform === "win32") return
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("refuses to overwrite a notebook it cannot read", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-unreadable-"))
     const file = path.join(dir, "n.ipynb")
     const original = `${JSON.stringify(
@@ -822,9 +820,7 @@ describe("write refusal on unreadable targets", () => {
 })
 
 describe("revision re-read failure refuses the write", () => {
-  it("does not write when the pre-rename revision read fails", async () => {
-    if (process.platform === "win32") return
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("does not write when the pre-rename revision read fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-revision-fail-"))
     const file = path.join(dir, "n.ipynb")
     const body = `${JSON.stringify(
@@ -928,8 +924,7 @@ describe("union validation errors name the offending field", () => {
 })
 
 describe("excessively nested values", () => {
-  it("refuses the write with the depth limit named and the file untouched", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses the write with the depth limit named and the file untouched", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-deep-"))
     const file = path.join(dir, "n.ipynb")
     const depth = 5_000

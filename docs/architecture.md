@@ -156,9 +156,11 @@ state.
 - Explanatory comments are not used in `src/`; behaviour is pinned by tests,
   public types, and `docs/`. The intent behind a non-obvious branch belongs in a
   test name.
-- Formal verification lives outside the build: `specs/` models the write lock
-  and proves the lost-update hazard, `proofs/` proves the source splitting
-  round-trip. `scripts-verify.sh` runs both; CI executes it in a separate job.
+- Formal verification lives outside the build: `specs/` models the write lock,
+  save/recheck, atomic replace, kernel request lifecycle, warning ring, and their
+  dishonest twins; `proofs/` covers source splitting, defaults, UTF-16
+  comparator ordering, edits, and Markdown truncation bounds. `scripts-verify.sh`
+  runs TLC and Lean and rejects unproved constructs; CI executes it separately.
 - Custom tool names cannot use OpenCode's native edit renderer; the plugin
   keeps edit results concise instead of shipping a renderer patch.
 - Materialization is file-based, not LSP 3.17 notebook synchronization.

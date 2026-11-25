@@ -25,8 +25,7 @@ const notebook = {
 }
 
 describeIf(realHelperEnabled(), "kernel death recovery", () => {
-  it("drops a dead kernel state so the next request starts a fresh one", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("drops a dead kernel state so the next request starts a fresh one", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-dead-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))

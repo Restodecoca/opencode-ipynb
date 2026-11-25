@@ -22,8 +22,7 @@ const notebook = {
 }
 
 describe("ipynb_repro permission ordering", () => {
-  it("never spawns the interpreter when shell is denied", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("never spawns the interpreter when shell is denied", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-repro-perm-"))
     const file = path.join(dir, "n.ipynb")
     const log = path.join(dir, "python-called.log")

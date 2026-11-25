@@ -8,7 +8,7 @@ import {
 import type { NotebookFileServiceShape } from "./NotebookFileService.js"
 import type { PathServiceShape } from "./PathService.js"
 import { inspectCell, type CellInspection } from "../format/diagnostics.js"
-import { formatNotebookDiagnostics } from "../format/outputs.js"
+import { formatNotebookDiagnostics, boundJsonValue } from "../format/outputs.js"
 import {
   DEFAULT_MAX_INSPECT_CELLS,
   MAX_INSPECT_CELLS,
@@ -17,6 +17,7 @@ import {
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
 import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
+import { codePointLength, sliceCodePoints } from "../utils/truncate.js"
 import { cellSource } from "../domain/notebook.js"
 import { extractImportNames, isRelativeImport, isStdlibModule } from "../utils/imports.js"
 import type { CellRaw } from "../domain/cell.js"
@@ -353,11 +354,12 @@ export const formatInspectSummary = (summary: InspectSummary): string => {
   lines.push("")
   if (includeMetadata && Object.keys(summary.notebook.metadata).length > 0) {
     lines.push("## Metadata")
-    const metadataJson = JSON.stringify(summary.notebook.metadata, null, 2)
-    const metadataText =
-      metadataJson.length > MAX_METADATA_CHARS
-        ? `${metadataJson.slice(0, MAX_METADATA_CHARS)}\n... (metadata truncated)`
-        : metadataJson
+    const bounded = boundJsonValue(summary.notebook.metadata, MAX_METADATA_CHARS)
+    let metadataJson = JSON.stringify(bounded, null, 2)
+    if (codePointLength(metadataJson) > MAX_METADATA_CHARS) {
+      metadataJson = `${sliceCodePoints(metadataJson, MAX_METADATA_CHARS)}\n... (metadata truncated)`
+    }
+    const metadataText = metadataJson
     const fence = "`".repeat(
       Math.max(3, ...((metadataText.match(/`+/g) ?? []).map((r) => r.length + 1)))
     )

@@ -124,6 +124,24 @@ describeIf(
       expect(result.response.outputs[0]?.stdout).toContain("x.shape=")
     }, 120_000)
 
+    it("runs the requested cell and every following code cell with mode=from", async () => {
+      const result = await Effect.runPromise(
+        buildExec(FIXTURES).execute(path.join(FIXTURES, "sales.ipynb"), {
+          mode: "from",
+          cellIndex: 2,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 60_000,
+          save: false,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(result.executedCells).toEqual([2, 3, 4])
+      expect(result.response.success).toBe(true)
+    }, 120_000)
+
     it("mode=cell does not execute cells outside the requested target", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-cell-target-"))
       const file = path.join(dir, "target.ipynb")
@@ -296,6 +314,32 @@ describeIf(
           expect(typeof c.execution_count).toBe("number")
           expect((c.outputs ?? []).length).toBeGreaterThan(0)
         }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it("save=true leaves the notebook byte-identical when a cell raises", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-fail-"))
+      const file = path.join(dir, "x.ipynb")
+      fs.copyFileSync(path.join(FIXTURES, "error-propagation.ipynb"), file)
+      const before = fs.readFileSync(file)
+      try {
+        const exit = await Effect.runPromiseExit(
+          buildExec(dir).execute(file, {
+            mode: "all",
+            cellIndex: undefined,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: true,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        expect(exit._tag).toBe("Failure")
+        expect(fs.readFileSync(file).equals(before)).toBe(true)
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
       }

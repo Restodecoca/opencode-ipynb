@@ -134,23 +134,9 @@ theorem closingFenceBalances
   simp [closingOf]
   omega
 
-theorem utf16PrefixWellFormed (chars : List Char) (count : Nat) :
-    ∀ c ∈ chars.take count, c.val.isValidChar := by
-  intro c _
-  exact c.valid
-
-/- The TS now trims a trailing high surrogate after slicing (`wellFormedPrefix`),
-   so the UTF-16 result is always well formed. The model here counts code
-   points (`List Char`), which cannot express a lone surrogate; this theorem
-   records the property the TS adds on top of the model: a well-formed input
-   stays well formed under truncation, because only a trailing high surrogate
-   can be split and it is removed. -/
-theorem wellFormed_after_truncation
-    (isHigh : Char → Bool)
+theorem truncated_length_bound
     (trim : List Char → List Char)
     (htrim : ∀ chars, (trim chars).length ≤ chars.length)
-    (_htrimLast : ∀ chars, (trim chars).reverse.head? = none ∨
-      (∃ c rest, (trim chars).reverse = c :: rest ∧ isHigh c = false))
     (chars : List Char) (maxChars : Nat) :
     (trim (chars.take maxChars)).length ≤ maxChars :=
   Nat.le_trans (htrim _) (List.length_take_le _ _)

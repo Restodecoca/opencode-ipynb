@@ -292,9 +292,6 @@ semantics are represented explicitly by `unitLtFrom`. -/
 def javascriptGt (candidate key : String) : Bool :=
   unitLtFrom (utf16Units key) (utf16Units candidate)
 
-theorem javascriptGtIsUnitLt (candidate key : String) :
-    javascriptGt candidate key = unitLtFrom (utf16Units key) (utf16Units candidate) :=
-  rfl
 
 omit [BEq α] [LawfulBEq α] in
 theorem isSortedBy_all_lt (lt : α → α → Bool)

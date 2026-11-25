@@ -9,7 +9,7 @@ CONSTANTS Requests, None
 \* kernel after death. Timing, ZMQ sockets, process groups and nbclient internals
 \* are deliberately outside this model; see docs/assurance.md.
 
-VARIABLES phase, kernelAlive, current, submitted, delivered, aborted
+VARIABLES phase, kernelAlive, current, submitted, delivered, aborted, shutdownAborted
 
 Init ==
   /\ phase = "idle"
@@ -18,18 +18,19 @@ Init ==
   /\ submitted = {}
   /\ delivered = {}
   /\ aborted = {}
+  /\ shutdownAborted = {}
 
 StartKernel ==
   /\ phase = "idle"
   /\ ~kernelAlive
   /\ phase' = "starting"
   /\ kernelAlive' = TRUE
-  /\ UNCHANGED <<current, submitted, delivered, aborted>>
+  /\ UNCHANGED <<current, submitted, delivered, aborted, shutdownAborted>>
 
 KernelReady ==
   /\ phase = "starting"
   /\ phase' = "running"
-  /\ UNCHANGED <<kernelAlive, current, submitted, delivered, aborted>>
+  /\ UNCHANGED <<kernelAlive, current, submitted, delivered, aborted, shutdownAborted>>
 
 Submit(r) ==
   /\ phase = "running"
@@ -39,19 +40,19 @@ Submit(r) ==
   /\ r \notin submitted
   /\ current' = r
   /\ submitted' = submitted \union {r}
-  /\ UNCHANGED <<phase, kernelAlive, delivered, aborted>>
+  /\ UNCHANGED <<phase, kernelAlive, delivered, aborted, shutdownAborted>>
 
 Deliver(r) ==
   /\ current = r
   /\ current' = None
   /\ delivered' = delivered \union {r}
-  /\ UNCHANGED <<phase, kernelAlive, submitted, aborted>>
+  /\ UNCHANGED <<phase, kernelAlive, submitted, aborted, shutdownAborted>>
 
 Abort(r) ==
   /\ current = r
   /\ current' = None
   /\ aborted' = aborted \union {r}
-  /\ UNCHANGED <<phase, kernelAlive, submitted, delivered>>
+  /\ UNCHANGED <<phase, kernelAlive, submitted, delivered, shutdownAborted>>
 
 KernelDeath ==
   /\ kernelAlive
@@ -59,7 +60,7 @@ KernelDeath ==
   /\ phase' = "idle"
   /\ current' = None
   /\ aborted' = IF current = None THEN aborted ELSE aborted \union {current}
-  /\ UNCHANGED <<submitted, delivered>>
+  /\ UNCHANGED <<submitted, delivered, shutdownAborted>>
 
 ShutdownBusy ==
   /\ kernelAlive
@@ -68,6 +69,7 @@ ShutdownBusy ==
   /\ phase' = "idle"
   /\ current' = None
   /\ aborted' = aborted \union {current}
+  /\ shutdownAborted' = shutdownAborted \union {current}
   /\ UNCHANGED <<submitted, delivered>>
 
 ShutdownIdle ==
@@ -75,7 +77,7 @@ ShutdownIdle ==
   /\ current = None
   /\ kernelAlive' = FALSE
   /\ phase' = "idle"
-  /\ UNCHANGED <<current, submitted, delivered, aborted>>
+  /\ UNCHANGED <<current, submitted, delivered, aborted, shutdownAborted>>
 
 Next ==
   \/ StartKernel
@@ -87,7 +89,7 @@ Next ==
   \/ ShutdownBusy
   \/ ShutdownIdle
 
-Spec == Init /\ [][Next]_<<phase, kernelAlive, current, submitted, delivered, aborted>>
+Spec == Init /\ [][Next]_<<phase, kernelAlive, current, submitted, delivered, aborted, shutdownAborted>>
 
 TypeOK ==
   /\ phase \in {"idle", "starting", "running"}
@@ -96,6 +98,7 @@ TypeOK ==
   /\ submitted \subseteq Requests
   /\ delivered \subseteq Requests
   /\ aborted \subseteq Requests
+  /\ shutdownAborted \subseteq Requests
 
 ResponseIdentity ==
   \A r \in delivered : r \in submitted
@@ -113,5 +116,11 @@ ShutdownPreempts ==
 
 NoReplyAfterAbort ==
   \A r \in aborted : r \notin delivered
+
+Settled ==
+  \A r \in submitted : r \in delivered \union aborted \/ current = r
+
+ShutdownAborts ==
+  shutdownAborted \subseteq aborted
 
 =====================================

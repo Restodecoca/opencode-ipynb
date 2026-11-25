@@ -2,6 +2,15 @@ import { sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 
 export type AttachmentResolver = (name: string) => string | null | undefined
 
+interface ScanBudget {
+  left: number
+}
+
+const spend = (budget: ScanBudget): boolean => {
+  budget.left -= 1
+  return budget.left >= 0
+}
+
 export const ATTACHMENT_OMIT_PREFIX = "__opencode_ipynb_omit__:"
 
 const decodeAttachmentName = (raw: string): string => {
@@ -15,15 +24,20 @@ const decodeAttachmentName = (raw: string): string => {
 
 const skippedDestination = (
   text: string,
-  openParen: number
+  openParen: number,
+  budget: ScanBudget
 ): { readonly start: number; readonly end: number; readonly closeParen: number } | undefined => {
   let pos = openParen + 1
-  while (text[pos] === " " || text[pos] === "\t") pos += 1
+  while (text[pos] === " " || text[pos] === "\t") {
+    if (!spend(budget)) return undefined
+    pos += 1
+  }
   const start = pos
   if (text[pos] === "<") {
     pos += 1
     const destinationStart = pos
     while (pos < text.length && text[pos] !== ">") {
+      if (!spend(budget)) return undefined
       if (text[pos] === "\\") pos += 1
       pos += 1
     }
@@ -31,12 +45,13 @@ const skippedDestination = (
     return {
       start: destinationStart,
       end: pos,
-      closeParen: findCloseParen(text, pos + 1)
+      closeParen: findCloseParen(text, pos + 1, budget)
     }
   }
 
   let depth = 0
   while (pos < text.length) {
+    if (!spend(budget)) return undefined
     const char = text[pos]
     if (char === "\\") {
       pos += 2
@@ -51,22 +66,29 @@ const skippedDestination = (
     pos += 1
   }
   if (depth !== 0) return undefined
-  return { start, end: pos, closeParen: findCloseParen(text, pos) }
+  return { start, end: pos, closeParen: findCloseParen(text, pos, budget) }
 }
 
-const findCloseParen = (text: string, from: number): number => {
+const findCloseParen = (text: string, from: number, budget: ScanBudget): number => {
   let pos = from
-  while (text[pos] === " " || text[pos] === "\t") pos += 1
+  while (text[pos] === " " || text[pos] === "\t") {
+    if (!spend(budget)) return -1
+    pos += 1
+  }
   if (text[pos] === '"' || text[pos] === "'") {
     const quote = text[pos]
     pos += 1
     while (pos < text.length && text[pos] !== quote) {
+      if (!spend(budget)) return -1
       if (text[pos] === "\\") pos += 1
       pos += 1
     }
     if (text[pos] !== quote) return -1
     pos += 1
-    while (text[pos] === " " || text[pos] === "\t") pos += 1
+    while (text[pos] === " " || text[pos] === "\t") {
+      if (!spend(budget)) return -1
+      pos += 1
+    }
   }
   return text[pos] === ")" ? pos : -1
 }
@@ -74,11 +96,13 @@ const findCloseParen = (text: string, from: number): number => {
 const imageAt = (
   text: string,
   start: number,
-  resolve: AttachmentResolver
+  resolve: AttachmentResolver,
+  budget: ScanBudget
 ): { readonly end: number; readonly replacement: string } | undefined => {
   let pos = start + 2
   let depth = 1
   while (pos < text.length) {
+    if (!spend(budget)) return undefined
     if (text[pos] === "\\") {
       pos += 2
       continue
@@ -91,7 +115,7 @@ const imageAt = (
     pos += 1
   }
   if (depth !== 0 || text[pos + 1] !== "(") return undefined
-  const destination = skippedDestination(text, pos + 1)
+  const destination = skippedDestination(text, pos + 1, budget)
   if (destination === undefined || destination.closeParen < 0) return undefined
   const rawName = text.slice(destination.start, destination.end)
   if (!rawName.startsWith("attachment:")) return undefined
@@ -122,13 +146,15 @@ const imageAt = (
 const htmlImageAt = (
   text: string,
   start: number,
-  resolve: AttachmentResolver
+  resolve: AttachmentResolver,
+  budget: ScanBudget
 ): { readonly end: number; readonly replacement: string } | undefined => {
   const after = text[start + 4]
   if (after !== undefined && !/[\s/>]/.test(after)) return undefined
   let pos = start + 4
   let quote = ""
   while (pos < text.length) {
+    if (!spend(budget)) return undefined
     const char = text[pos]
     if (quote !== "") {
       if (char === quote) quote = ""
@@ -173,16 +199,20 @@ const LIST_MARKER = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/
 const BLOCK_PREFIX = /^(?: {0,3}>[ \t]?)+/
 
 const stripBlockPrefix = (line: string): string => {
-  let stripped = line.replace(BLOCK_PREFIX, "")
-  stripped = stripped.replace(LIST_MARKER, "")
-  return stripped
+  let stripped = line
+  for (;;) {
+    const next = stripped.replace(BLOCK_PREFIX, "").replace(LIST_MARKER, "")
+    if (next === stripped) return stripped
+    stripped = next
+  }
 }
 
 export const expandMarkdownAttachments = (
   source: string,
   resolve: AttachmentResolver
 ): string => {
-  let result = ""
+  const segments: string[] = []
+  const budget: ScanBudget = { left: 8_000_000 }
   let cursor = 0
   let pos = 0
   let atLineStart = true
@@ -211,7 +241,7 @@ export const expandMarkdownAttachments = (
         continue
       }
       const opener = FENCE.exec(stripped)
-      if (opener !== null) {
+      if (opener !== null && !(opener[1]![0] === "`" && opener[2]!.includes("`"))) {
         const run = opener[1]!
         fence = { char: run[0]!, length: run.length }
         pos = end < source.length ? end + 1 : end
@@ -224,9 +254,18 @@ export const expandMarkdownAttachments = (
       atLineStart = false
     }
 
+    if (source[pos] === "\\") {
+      pos += 2
+      continue
+    }
+
     if (source.startsWith("<!--", pos)) {
       const end = source.indexOf("-->", pos + 4)
-      pos = end < 0 ? source.length : end + 3
+      if (end < 0) {
+        pos += 1
+        continue
+      }
+      pos = end + 3
       continue
     }
 
@@ -240,12 +279,12 @@ export const expandMarkdownAttachments = (
     }
 
     const expanded = source.startsWith("![", pos)
-      ? imageAt(source, pos, resolve)
+      ? imageAt(source, pos, resolve, budget)
       : source.slice(pos, pos + 4).toLowerCase() === "<img"
-        ? htmlImageAt(source, pos, resolve)
+        ? htmlImageAt(source, pos, resolve, budget)
         : undefined
     if (expanded !== undefined) {
-      result += source.slice(cursor, pos) + expanded.replacement
+      segments.push(source.slice(cursor, pos), expanded.replacement)
       cursor = expanded.end
       pos = expanded.end
       continue
@@ -254,5 +293,6 @@ export const expandMarkdownAttachments = (
     if (source[pos] === "\n") atLineStart = true
     pos += 1
   }
-  return result + source.slice(cursor)
+  segments.push(source.slice(cursor))
+  return segments.join("")
 }

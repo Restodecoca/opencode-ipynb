@@ -176,8 +176,7 @@ describe("ipynb_run save race", () => {
     }
   })
 
-  it("rejects a FIFO instead of blocking before execution", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a FIFO instead of blocking before execution", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-fifo-"))
     const file = path.join(dir, "n.ipynb")
     const made = Bun.spawnSync(["mkfifo", file])
@@ -222,8 +221,7 @@ describe("ipynb_run save race", () => {
     }
   })
 
-  it("runs and saves through a symlink to a regular notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("runs and saves through a symlink to a regular notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-link-"))
     const real = path.join(dir, "real.ipynb")
     const link = path.join(dir, "link.ipynb")
@@ -382,8 +380,7 @@ JSON
     }
   })
 
-  it("saves to the pinned target when the notebook symlink is swapped during the prompt", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("saves to the pinned target when the notebook symlink is swapped during the prompt", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-swap-"))
     const first = path.join(dir, "first.ipynb")
     const second = path.join(dir, "second.ipynb")

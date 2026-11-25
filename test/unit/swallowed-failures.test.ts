@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { Cause, Effect } from "effect"
 import * as fs from "node:fs"
-import * as fsp from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { makeKernelManager } from "../../src/services/KernelManager.js"
@@ -16,6 +15,8 @@ import { samePhysicalPath } from "../helpers.js"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { DEFAULT_NOTEBOOK_FORMAT } from "../../src/utils/json.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
+
+const fsp = fs.promises
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -115,8 +116,7 @@ describe("swallowed failures stay observable", () => {
   })
   const restore: Array<() => void> = []
 
-  it("records a kernel warning for a non-protocol stdout line", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("records a kernel warning for a non-protocol stdout line", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-kernel-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -151,8 +151,7 @@ describe("swallowed failures stay observable", () => {
     }
   })
 
-  it("routes a kernel warning to the sink of the in-flight request", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("routes a kernel warning to the sink of the in-flight request", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-kernel-request-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -201,8 +200,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("records a non-object JSON line from the helper", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("records a non-object JSON line from the helper", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-kernel-json-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -235,8 +233,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("does not warn for a healthy kernel request or a clean shutdown", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not warn for a healthy kernel request or a clean shutdown", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-quiet-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -266,8 +263,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("keys a kernel correctly when the notebook is missing without warning", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("keys a kernel correctly when the notebook is missing without warning", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-missing-"))
     const file = path.join(dir, "missing.ipynb")
     const helper = shellHelper(dir, "")
@@ -298,8 +294,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("records the realpath fallback used to key a kernel", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("records the realpath fallback used to key a kernel", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-realpath-"))
     const file = path.join(dir, "missing.ipynb")
     const helper = shellHelper(dir, "")
@@ -351,25 +346,20 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-exec-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
-    const original = fs.promises.realpath
-    const spy = spyOn(fs.promises, "realpath").mockImplementation(((
-      target: fs.PathLike,
-      ...rest: unknown[]
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(file)) {
-        return Promise.reject(
-          Object.assign(new Error("cannot resolve notebook"), { code: "EACCES" })
+    const base = makeNotebookFileService()
+    const fileSvc = {
+      ...base,
+      read: (target: string) =>
+        Effect.flatMap(base.read(target), (value) =>
+          Effect.sync(() => {
+            fs.rmSync(file, { force: true })
+            return value
+          })
         )
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<string>)(
-        target,
-        ...rest
-      )
-    }) as unknown as typeof fs.promises.realpath)
-    restore.push(() => spy.mockRestore())
+    }
     const exec = makeExecutionImpl(
       makePathService({ directory: dir, worktree: dir, platform: process.platform }),
-      makeNotebookFileService(),
+      fileSvc,
       makePermissionService(makeContext(dir)),
       fakePython(),
       { kernelManager: fakeKernel(), warmKernel: true, defaultTimeoutMs: 30_000 }
@@ -631,8 +621,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     expect(sink.drain()).toEqual([])
   })
 
-  it("records a leftover sidecar temp file when the write fails", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("records a leftover sidecar temp file when the write fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-sidecar-tmp-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -686,8 +675,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("records a failed sidecar removal instead of dropping it", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("records a failed sidecar removal instead of dropping it", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-sidecar-clean-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -724,8 +712,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("records an unreadable legacy sidecar directory", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
+  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("records an unreadable legacy sidecar directory", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-legacy-"))
     const legacy = path.join(dir, ".opencode", "ipynb-lsp")
     fs.mkdirSync(legacy, { recursive: true })
@@ -759,8 +746,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("reports a diagnostics temp file that could not be removed", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a diagnostics temp file that could not be removed", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-diag-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -798,8 +784,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("reports a diagnostics directory it could not resolve", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a diagnostics directory it could not resolve", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-diag-dir-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -828,8 +813,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("reports a sidecar it could not inspect instead of assuming none", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a sidecar it could not inspect instead of assuming none", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-has-sidecar-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -878,8 +862,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("returns no diagnostics warnings for a clean run", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("returns no diagnostics warnings for a clean run", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-diag-clean-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))

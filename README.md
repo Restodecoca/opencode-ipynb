@@ -63,8 +63,8 @@ Then add the **absolute path** to this checkout to the `plugins` array in your `
 | `ipynb_cell_move`    | Move one cell to a new index. |
 | `ipynb_run`          | Execute one cell, a range, from a cell, or a full notebook via the Python helper. Supports save-to-notebook and optional warm kernels. |
 | `ipynb_outputs`      | List / read / read_error / clear_cell / clear_all outputs with pagination and permission gates for writes. |
-| `ipynb_clean`        | Strip outputs, execution counts, widget state, large images, and normalize `source` arrays for Git-friendly diffs. |
-| `ipynb_export`       | Export to Markdown, Python, or summary; optionally write to disk after permission. Files are written with full text outputs (images are represented by notices); the tool output is capped by `maxExportChars`. |
+| `ipynb_clean`        | Strip outputs, execution counts, widget state, large images, and normalize `source` arrays for Git-friendly diffs. `clearOutputs` runs first; `stripLargeImages` only affects outputs that survive it. |
+| `ipynb_export`       | Export to Markdown, Python, or summary; optionally write to disk after permission. Markdown with `includeOutputs=false` starts with YAML front matter. Files are written with full text outputs and a fixed 8 000-character traceback cap; attachment images are inlined up to a cumulative 4 MiB budget and omitted with a notice beyond it. The tool output is capped by `maxExportChars` (default 60 000, hard cap 120 000). |
 | `ipynb_doctor`       | Diagnose Python, helper discovery, and required Jupyter dependencies. |
 | `ipynb_repro`        | Reproducibility report: kernel/env info, `pip freeze`, filesystem reads, random seeds, non-determinism, missing packages. |
 | `ipynb_kernel`       | Inspect/restart/shutdown warm kernels when the `warmKernel` plugin option is enabled. `restart` stops the current kernel; the next run starts a new one. |
@@ -166,9 +166,10 @@ Note that a tool-level `edit: deny` also removes tools that declare `options.per
 
 Notebooks can be enormous. By default the plugin never dumps a full notebook into context:
 
-- `ipynb_inspect` returns a table with the first line of every cell, plus aggregate counts. It never includes the full source.
+- `ipynb_inspect` returns a table with a truncated first-line preview of every cell (200 characters by default; `maxCells` is hard-capped at 1 000), plus aggregate counts. It never includes the full source.
 - `ipynb_read` defaults to **not** including outputs. Set `includeOutputs: true` to opt in. Images/base64 are omitted by default; set `includeImages: true` to receive them as file attachments (the text block still only contains a size notice).
 - `maxSourceChars` (default 12 000) and `maxOutputChars` (default 6 000) cap per-cell source/output; tracebacks have their own 8 000-character cap.
+- `ipynb_export` markdown without outputs prepends YAML front matter (`source`, `kernel`, `language`, cell counts). Its attachment budget is cumulative across the export: data URIs are inlined until 4 MiB, then replaced by an omission notice.
 - Notebook reads are limited to 50 MB and `ipynb_read` ranges to 500 cells; use `ipynb_inspect` for a compact summary of very large notebooks.
 - `ipynb_run save=true` reports `saved:false` when no code cell was actually written (for example a markdown-only target).
 - Error tracebacks are capped internally at 8 000 characters.

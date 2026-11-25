@@ -516,11 +516,11 @@ def _build_cell_summary(
         "status": status,
         "durationMs": duration_ms,
     }
-    if "execution_count" in cell:
+    raw_outputs = [] if status == "skipped" else list(cell.get("outputs", []) or [])
+    if "execution_count" in cell and status != "skipped":
         ec = cell.get("execution_count")
         if ec is not None:
             summary["executionCount"] = int(ec)
-    raw_outputs = list(cell.get("outputs", []) or [])
     if raw_outputs and include_raw:
         try:
             encoded = json.dumps(raw_outputs)
@@ -689,6 +689,7 @@ def _run_nbclient(
     deadline = time.monotonic() + total_budget_s
     kernel_name = _resolve_kernel_name(req, nb) or "python3"
     durations_ms: Dict[int, int] = {}
+    client: Any = None
     try:
         client = NotebookClient(
             nb,
@@ -718,9 +719,9 @@ def _run_nbclient(
                 cell_start = time.monotonic()
                 client.execute_cell(nb.cells[idx], idx)
                 durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
-    except Exception as exc:
-        if type(exc).__name__ == "CellTimeoutError":
             _kill_kernel_process_group(client)
+    except Exception as exc:
+        _kill_kernel_process_group(client)
         failing_cell_index = getattr(exc, "cell_index", None)
         if not isinstance(failing_cell_index, int) or failing_cell_index < 0:
             msg = str(exc)
@@ -927,6 +928,7 @@ def _run_serve_request(
             )
             for i in target_code_cells
         ]
+        _cap_raw_outputs(outputs)
         response = {
             "success": True,
             "executedCells": [],
@@ -1078,35 +1080,11 @@ def _start_request_reader(
 
 
 def _start_parent_watchdog() -> None:
-    """Exit and kill the kernel when the parent process disappears.
-
-    The helper is spawned detached with a blocking stdin read, so a SIGKILL
-    of the plugin would otherwise leave the helper and its kernel alive until
-    the running cell finishes. The parent passes a pipe whose write end dies
-    with it; EOF on that descriptor means we are orphaned. When no descriptor
-    is passed, fall back to watching our parent pid.
-    """
-    raw = os.environ.pop("OPENCODE_IPYNB_PARENT_FD", None)
-    fd: Optional[int] = None
-    if raw is not None:
-        try:
-            candidate = int(raw)
-            os.fstat(candidate)
-            fd = candidate
-        except (TypeError, ValueError, OSError):
-            fd = None
-
     def watch() -> None:
         try:
-            if fd is not None:
-                while True:
-                    chunk = os.read(fd, 1)
-                    if not chunk:
-                        break
-            else:
-                parent = os.getppid()
-                while os.getppid() == parent:
-                    time.sleep(0.25)
+            parent = os.getppid()
+            while os.getppid() == parent:
+                time.sleep(0.25)
         except Exception:
             pass
         client = _ACTIVE_CLIENT
@@ -1180,6 +1158,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         kernel_name = _resolve_kernel_name(init_req, nb) or "python3"
 
     started = time.time()
+    client: Any = None
     try:
         client = NotebookClient(
             nb,
@@ -1203,11 +1182,11 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         # Jupyter starts it in its own session, so the parent cannot reap it
         # from the helper's process group.
         try:
-            _teardown_client(client)
+            _kill_kernel_process_group(client)
         except Exception:
             pass
         try:
-            _kill_kernel_process_group(client)
+            _teardown_client(client)
         except Exception:
             pass
         _ACTIVE_CLIENT = None

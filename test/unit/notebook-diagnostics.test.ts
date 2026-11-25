@@ -84,8 +84,7 @@ describe("notebook diagnostics", () => {
     }
   })
 
-  it("rejects a FIFO at the deterministic temp path without blocking", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("rejects a FIFO at the deterministic temp path without blocking", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-fifo-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
@@ -119,8 +118,7 @@ describe("notebook diagnostics", () => {
   })
 
 
-  it("reports a non-executable pyright as pyright-not-executable", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("reports a non-executable pyright as pyright-not-executable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-noexec-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
@@ -141,8 +139,7 @@ describe("notebook diagnostics", () => {
   })
 
 
-  it("refuses a hardlinked diagnostics temp file without touching the victim", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses a hardlinked diagnostics temp file without touching the victim", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-hardlink-"))
     const file = path.join(dir, "notebook.ipynb")
     const victim = path.join(dir, "victim.txt")
@@ -166,9 +163,7 @@ describe("notebook diagnostics", () => {
   })
 
 
-  it("reports temp-unwritable when the fallback temp directory is also unwritable", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("reports temp-unwritable when the fallback temp directory is also unwritable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-ro-"))
     const fallback = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-ro-tmp-"))
     const file = path.join(dir, "notebook.ipynb")
@@ -196,8 +191,7 @@ describe("notebook diagnostics", () => {
   })
 
 
-  it("preserves UTF-8 split across pyright stdout chunks", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("preserves UTF-8 split across pyright stdout chunks", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-utf8-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
@@ -234,8 +228,7 @@ sys.stdout.buffer.flush()
   })
 
 
-  it("refuses a world-readable pre-existing diagnostics temp file", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses a world-readable pre-existing diagnostics temp file", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-mode-"))
     const file = path.join(dir, "notebook.ipynb")
     const temp = diagnosticTempPath(file)
@@ -301,8 +294,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("maps pyright errors back to cells", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("maps pyright errors back to cells", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
@@ -336,8 +328,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("blanks IPython magics while preserving line positions", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("blanks IPython magics while preserving line positions", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-magic-"))
     const file = path.join(dir, "notebook.ipynb")
     const capture = path.join(dir, "captured.py")
@@ -373,8 +364,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("times out promptly even when a child keeps stdout open", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("times out promptly even when a child keeps stdout open", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-slow-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "slow-pyright")
@@ -413,8 +403,7 @@ sys.stdout.buffer.flush()
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
-  it("treats a fatal pyright exit as invalid output, not a clean notebook", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("treats a fatal pyright exit as invalid output, not a clean notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-fatal-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "fatal-pyright")
@@ -469,8 +458,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not report a pyright config rejection as clean", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not report a pyright config rejection as clean", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-config-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "config-pyright")
@@ -494,8 +482,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not report clean when pyright analyzed zero files", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not report clean when pyright analyzed zero files", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-zero-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "zero-pyright")
@@ -519,8 +506,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("recovers from a stale production temp file when the plugin owns it", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("recovers from a stale production temp file when the plugin owns it", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-stale-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "ok-pyright")
@@ -550,8 +536,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("falls back to the system temp dir when the notebook directory is read-only", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("falls back to the system temp dir when the notebook directory is read-only", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-ro-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(os.tmpdir(), `ok-pyright-${process.pid}-${Date.now()}`)
@@ -582,9 +567,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("places diagnostics next to the real notebook for symlink aliases", async () => {
-    if (typeof process.getuid === "function" && process.getuid() === 0) return
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("places diagnostics next to the real notebook for symlink aliases", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-alias-"))
     const aliasDir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-alias-link-"))
     const real = path.join(dir, "notebook.ipynb")
@@ -624,8 +607,7 @@ sys.stdout.buffer.flush()
     expect(text.split("\n")[0]?.length).toBe("df.head?".length)
   })
 
-  it("maps an incomplete-construct error at a cell boundary to the previous cell", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("maps an incomplete-construct error at a cell boundary to the previous cell", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-boundary-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -652,8 +634,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not remap a real error in the next cell", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not remap a real error in the next cell", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-negative-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -679,8 +660,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not treat a bracket inside a string as an open construct", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not treat a bracket inside a string as an open construct", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-string-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -706,8 +686,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not remap a semantic error after a comment ending in a colon", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not remap a semantic error after a comment ending in a colon", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-comment-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -733,8 +712,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("handles comments around an incomplete construct at a cell boundary", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("handles comments around an incomplete construct at a cell boundary", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-comment-boundary-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -760,8 +738,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("does not treat a comment-only colon as an open construct", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("does not treat a comment-only colon as an open construct", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-comment-fp-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(
@@ -787,8 +764,7 @@ sys.stdout.buffer.flush()
     }
   })
 
-  it("refuses to follow a symlink at the owned diagnostics temp path", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses to follow a symlink at the owned diagnostics temp path", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-temp-link-"))
     const file = path.join(dir, "notebook.ipynb")
     const victim = path.join(dir, "victim.py")
@@ -847,21 +823,20 @@ sys.stdout.buffer.flush()
 
 })
 
+const pythonUsable = process.platform === "win32" ? false : (() => {
+  try {
+    return Bun.spawnSync(["python", "-c", "print(1)"], {
+      stdout: "pipe",
+      stderr: "pipe"
+    }).exitCode === 0
+  } catch {
+    return false
+  }
+})()
+
 describe("pyright file-level errors", () => {
-  it("keeps the batch when a diagnostic has no range", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32" || !pythonUsable)("keeps the batch when a diagnostic has no range", async () => {
     // The fake pyright is a python script; skip where no interpreter is usable.
-    const pythonUsable = (() => {
-      try {
-        return Bun.spawnSync(["python", "-c", "print(1)"], {
-          stdout: "pipe",
-          stderr: "pipe"
-        }).exitCode === 0
-      } catch {
-        return false
-      }
-    })()
-    if (!pythonUsable) return
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-norange-"))
     const file = path.join(dir, "notebook.ipynb")
     const script = path.join(dir, "norange-pyright")

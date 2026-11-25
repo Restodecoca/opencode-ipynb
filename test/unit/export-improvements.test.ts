@@ -528,8 +528,7 @@ describe("NotebookExportService > write safety", () => {
     }
   })
 
-  it("refuses to overwrite the source through a symlink alias", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses to overwrite the source through a symlink alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-alias-"))
     const source = path.join(dir, "notebook.txt")
     const alias = path.join(dir, "alias.txt")
@@ -555,8 +554,7 @@ describe("NotebookExportService > write safety", () => {
     }
   })
 
-  it("refuses to overwrite a different notebook through a symlinked output", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses to overwrite a different notebook through a symlinked output", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-victim-"))
     const source = path.join(dir, "source.ipynb")
     const victim = path.join(dir, "victim.ipynb")
@@ -607,8 +605,7 @@ describe("NotebookExportService > write safety", () => {
     }
   })
 
-  it("writes the pinned target when the output symlink is swapped during the prompt", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("writes the pinned target when the output symlink is swapped during the prompt", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-swap-"))
     const source = path.join(dir, "source.ipynb")
     const victim = path.join(dir, "victim.ipynb")
@@ -646,8 +643,7 @@ describe("NotebookExportService > write safety", () => {
     }
   })
 
-  it("refuses when the pinned target itself becomes a symlink during the prompt", async () => {
-    if (process.platform === "win32") return
+  it.skipIf(process.platform === "win32")("refuses when the pinned target itself becomes a symlink during the prompt", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-pinned-swap-"))
     const source = path.join(dir, "source.ipynb")
     const victim = path.join(dir, "victim.ipynb")
