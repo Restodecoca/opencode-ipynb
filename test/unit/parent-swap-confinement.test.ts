@@ -68,6 +68,57 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
   })
 })
 
+describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the dirfd open", () => {
+  it.skipIf(process.platform === "win32")("does not write the notebook outside the worktree", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# A"))
+    let swapped = false
+    const originalOpen = fsp.open
+    try {
+      const svc = makeNotebookFileService({ worktree: dir })
+      const read = await Effect.runPromise(svc.readWithText(file))
+      const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
+        const flags = args[1]
+        if (
+          !swapped &&
+          path.resolve(String(args[0])) === sub &&
+          typeof flags === "number" &&
+          (flags & fs.constants.O_DIRECTORY) === fs.constants.O_DIRECTORY
+        ) {
+          swapped = true
+          fs.renameSync(sub, path.join(dir, "sub-parked"))
+          fs.symlinkSync(outside, sub)
+        }
+        return (originalOpen as any)(...args)
+      }) as typeof fsp.open)
+      try {
+        const edited = {
+          ...read.notebook,
+          cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
+        }
+        const exit = await Effect.runPromiseExit(
+          svc.writeAtomic(file, edited as never, {
+            format,
+            previousText: read.text
+          })
+        )
+        expect(swapped).toBe(true)
+        expect(exit._tag).toBe("Failure")
+        expect(fs.existsSync(path.join(outside, "n.ipynb"))).toBe(false)
+      } finally {
+        openSpy.mockRestore()
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
 describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the rename", () => {
   it.skipIf(process.platform === "win32")("does not write the notebook outside the worktree", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-swap-"))
@@ -156,6 +207,133 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped for si
         .filter((name) => name.startsWith("opencode-ipynb-lsp-") && name.endsWith(".py"))
       expect(escaped).toEqual([])
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(process.platform === "win32")("a parent directory swapped immediately before the sidecar dirfd open", () => {
+  it.skipIf(process.platform === "win32")("does not write the sidecar outside the worktree", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-sidecar-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-open-swap-sidecar-out-"))
+    const sub = path.join(dir, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# A"))
+    let swapped = false
+    const originalOpen = fsp.open
+    const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
+      const flags = args[1]
+      if (
+        !swapped &&
+        path.resolve(String(args[0])) === sub &&
+        typeof flags === "number" &&
+        (flags & fs.constants.O_DIRECTORY) === fs.constants.O_DIRECTORY
+      ) {
+        swapped = true
+        fs.renameSync(sub, path.join(dir, "sub-parked"))
+        fs.symlinkSync(outside, sub)
+      }
+      return (originalOpen as any)(...args)
+    }) as typeof fsp.open)
+    try {
+      const document = buildNotebookVirtualDocument(
+        JSON.parse(notebook("# A")) as never,
+        { filePath: file }
+      )
+      let failure: unknown
+      try {
+        await materializeVirtualDocument(document, dir)
+      } catch (error) {
+        failure = error
+      }
+      expect(swapped).toBe(true)
+      expect(failure).toBeDefined()
+      const escaped = fs
+        .readdirSync(outside)
+        .filter((name) => name.startsWith("opencode-ipynb-lsp-") && name.endsWith(".py"))
+      expect(escaped).toEqual([])
+    } finally {
+      openSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(process.platform === "win32")("a parent directory renamed after the sidecar dirfd open", () => {
+  it.skipIf(process.platform === "win32")("returns the directory that received the sidecar", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-sidecar-rename-"))
+    const sub = path.join(dir, "sub")
+    const renamed = path.join(dir, "sub-renamed")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("# A"))
+    let moved = false
+    setBeforeRenameHook(() => {
+      if (moved) return
+      moved = true
+      fs.renameSync(sub, renamed)
+    })
+    try {
+      const document = buildNotebookVirtualDocument(
+        JSON.parse(notebook("# A")) as never,
+        { filePath: file }
+      )
+      const materialized = await materializeVirtualDocument(document, dir)
+      expect(moved).toBe(true)
+      expect(materialized.path.startsWith(renamed + path.sep)).toBe(true)
+      expect(fs.existsSync(materialized.path)).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(process.platform === "win32")("a sidecar read fast path after a parent swap", () => {
+  it.skipIf(process.platform === "win32")("refuses an outside sidecar with matching content", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-sidecar-read-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-sidecar-read-swap-out-"))
+    const sub = path.join(dir, "sub")
+    const parked = path.join(dir, "sub-parked")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    fs.writeFileSync(file, notebook("print('secret')"))
+    const document = buildNotebookVirtualDocument(
+      JSON.parse(notebook("print('secret')")) as never,
+      { filePath: file }
+    )
+    let swapped = false
+    let sidecar = ""
+    let openSpy: ReturnType<typeof spyOn> | undefined
+    try {
+      const first = await materializeVirtualDocument(document, dir)
+      sidecar = first.path
+      fs.writeFileSync(
+        path.join(outside, path.basename(sidecar)),
+        fs.readFileSync(sidecar, "utf8")
+      )
+      const originalLstat = fsp.lstat
+      openSpy = spyOn(fsp, "lstat").mockImplementation((async (...args: any[]) => {
+        if (!swapped && path.resolve(String(args[0])) === path.resolve(sidecar)) {
+          swapped = true
+          fs.renameSync(sub, parked)
+          fs.symlinkSync(outside, sub)
+        }
+        return (originalLstat as any)(...args)
+      }) as typeof fsp.lstat)
+      let failure: unknown
+      try {
+        await materializeVirtualDocument(document, dir)
+      } catch (error) {
+        failure = error
+      }
+      expect(swapped).toBe(true)
+      expect(failure).toBeInstanceOf(Error)
+      expect(String(failure)).toContain("outside the session directory")
+    } finally {
+      openSpy?.mockRestore()
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }

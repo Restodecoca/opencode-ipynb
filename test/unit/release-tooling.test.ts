@@ -70,8 +70,8 @@ describe.skipIf(process.platform === "win32")("TLC exit handling", () => {
   })
 })
 
-describe.skipIf(process.platform === "win32")("vacuity tooling", () => {
-  it("uses tlc from PATH when TLA_JAR is absent", () => {
+describe("vacuity tooling", () => {
+  it.skipIf(process.platform === "win32")("uses tlc from PATH when TLA_JAR is absent", () => {
     const dir = temporaryRoot()
     try {
       fs.mkdirSync(path.join(dir, "specs"))
@@ -355,7 +355,10 @@ describe("formal assurance coverage", () => {
     expect(utf16).toContain("trimTrailingHigh_last_not_high")
     expect(utf16).toContain("trimTrailingHigh_length_le")
     expect(utf16).toContain("toWellFormed_wellFormed")
+    expect(utf16).toContain("toWellFormed_length")
     const fence = read("proofs/OpencodeIpynb/Fence.lean")
+    expect(fence).toContain("openFence_backtick_info")
+    expect(fence).toContain("openFence_indented")
     expect(fence).toContain("scanFence_append_closing")
   })
 

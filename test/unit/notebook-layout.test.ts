@@ -1174,6 +1174,33 @@ describe("defaults respect the file's existing key order", () => {
     })
   })
 
+  it("keeps integer-like metadata keys in numeric order through an actual write", async () => {
+    await withTempRepo(async (dir) => {
+      const file = path.join(dir, "integer-write.ipynb")
+      const { applyNotebookDefaults } = await import("../../src/domain/notebook.js")
+      const withDefaults = applyNotebookDefaults({
+        cells: [],
+        "10": 10,
+        "2": 2,
+        b: 3,
+        "1": 1,
+        nbformat: 4,
+        nbformat_minor: 5
+      } as never) as Record<string, unknown>
+      await runOrThrow(
+        makeNotebookFileService().writeAtomic(file, withDefaults as never)
+      )
+      const raw = fs.readFileSync(file, "utf8")
+      const after = JSON.parse(raw) as Record<string, unknown>
+      expect(Object.keys(after).filter((key) => /^\d+$/.test(key))).toEqual([
+        "1",
+        "2",
+        "10"
+      ])
+      expect(raw.match(/"1":|"2":|"10":/g)).toEqual(['"1":', '"2":', '"10":'])
+    })
+  })
+
   it("appends instead of reordering an unsorted object", async () => {
     const out = await apply({
       cells: [

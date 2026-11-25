@@ -250,11 +250,21 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
               const oDirectory =
                 (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0
               try {
-                stableHandle = await fsp.open(
+                const handle = await fsp.open(
                   targetDir,
                   fs.constants.O_RDONLY | oDirectory
                 )
-                stableDir = `/proc/self/fd/${stableHandle.fd}`
+                try {
+                  await fsp.stat(`/proc/self/fd/${handle.fd}/.`)
+                  stableHandle = handle
+                  stableDir = `/proc/self/fd/${handle.fd}`
+                } catch {
+                  await handle.close().catch((error: unknown) => {
+                    sink?.add(
+                      warningFrom("atomic-replace", error, `closing ${targetDir}`)
+                    )
+                  })
+                }
               } catch {
                 stableHandle = undefined
               }
@@ -354,6 +364,8 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
               })
               if (
                 landed === undefined ||
+                tempStat.ino === 0 ||
+                landed.ino === 0 ||
                 landed.dev !== tempStat.dev ||
                 landed.ino !== tempStat.ino
               ) {

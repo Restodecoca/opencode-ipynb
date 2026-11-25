@@ -4,19 +4,49 @@ structure Fence where
   char : Char
   length : Nat
 
+deriving DecidableEq, Repr
+
+def isFenceSpace (char : Char) : Bool :=
+  char = ' ' || char = '\t'
+
+def dropIndent : Nat → List Char → List Char
+  | 0, line => line
+  | fuel + 1, line =>
+      match line with
+      | char :: rest => if char = ' ' then dropIndent fuel rest else line
+      | [] => []
+
+def takeRun (char : Char) : List Char → List Char
+  | next :: rest =>
+      if next = char then next :: takeRun char rest else []
+  | [] => []
+
+def dropRun (char : Char) : List Char → List Char
+  | next :: rest =>
+      if next = char then dropRun char rest else next :: rest
+  | [] => []
+
 def closingLine (fence : Fence) : List Char :=
   List.replicate fence.length fence.char
 
 def closes (fence : Fence) (line : List Char) : Bool :=
-  decide (fence.length ≤ line.length) &&
-    line.all (fun char => char = fence.char)
+  let stripped := dropIndent 3 line
+  let run := takeRun fence.char stripped
+  let rest := dropRun fence.char stripped
+  decide (fence.length ≤ run.length) && rest.all isFenceSpace
 
 def openFence (line : List Char) : Option Fence :=
-  match line with
-  | char :: _ =>
-      if (char = '`' || char = '~') && 3 ≤ line.length &&
-          line.all (fun item => item = char) then
-        some ⟨char, line.length⟩
+  let stripped := dropIndent 3 line
+  match stripped with
+  | char :: rest =>
+      if char = '`' || char = '~' then
+        let run := char :: takeRun char rest
+        let info := dropRun char rest
+        let length := min run.length 32
+        if 3 ≤ length && (char ≠ '`' || !info.elem '`') then
+          some ⟨char, length⟩
+        else
+          none
       else
         none
   | [] => none
@@ -31,18 +61,72 @@ def scanFence : Option Fence → List (List Char) → Option Fence
       if closes fence line then scanFence none rest
       else scanFence (some fence) rest
 
-theorem closes_closingLine (fence : Fence) :
+theorem openFence_backtick_info :
+    openFence ['`', '`', '`', 'm', 'd'] = some ⟨'`', 3⟩ := by
+  rfl
+
+theorem openFence_indented :
+    openFence [' ', ' ', '`', '`', '`'] = some ⟨'`', 3⟩ := by
+  rfl
+
+theorem openFence_tilde_info :
+    openFence ['~', '~', '~', 'x'] = some ⟨'~', 3⟩ := by
+  rfl
+
+theorem closes_backtick_with_trailing_space :
+    closes ⟨'`', 3⟩ ['`', '`', '`', ' ', '\t'] = true := by
+  rfl
+
+theorem dropIndent_replicate_ne_space (char : Char) (hchar : char ≠ ' ')
+    (length : Nat) :
+    dropIndent 3 (List.replicate length char) =
+      List.replicate length char := by
+  induction length with
+  | zero => rfl
+  | succ rest ih =>
+      simp [List.replicate, dropIndent, hchar]
+
+theorem takeRun_replicate (char : Char) (length : Nat) :
+    takeRun char (List.replicate length char) =
+      List.replicate length char := by
+  induction length with
+  | zero => rfl
+  | succ rest ih =>
+      simp [List.replicate, takeRun, ih]
+
+theorem dropRun_replicate (char : Char) (length : Nat) :
+    dropRun char (List.replicate length char) = [] := by
+  induction length with
+  | zero => rfl
+  | succ rest ih =>
+      simp [List.replicate, dropRun, ih]
+
+theorem closes_replicate_of_ne_space (char : Char) (hchar : char ≠ ' ')
+    (length : Nat) :
+    closes ⟨char, length⟩
+      (List.replicate length char) = true := by
+  unfold closes
+  dsimp only
+  rw [dropIndent_replicate_ne_space char hchar]
+  rw [takeRun_replicate]
+  rw [dropRun_replicate]
+  simp
+
+theorem closes_closingLine (fence : Fence)
+    (hchar : fence.char ≠ ' ') :
     closes fence (closingLine fence) = true := by
-  simp [closes, closingLine]
+  unfold closingLine
+  exact closes_replicate_of_ne_space fence.char hchar fence.length
 
 theorem scanFence_append_closing (state : Option Fence) (lines : List (List Char))
-    (fence : Fence) (h : scanFence state lines = some fence) :
+    (fence : Fence) (hchar : fence.char ≠ ' ')
+    (h : scanFence state lines = some fence) :
     scanFence state (lines ++ [closingLine fence]) = none := by
   induction lines generalizing state with
   | nil =>
       simp only [scanFence] at h ⊢
       cases h
-      simp [scanFence, closes_closingLine]
+      simp [scanFence, closes_closingLine fence hchar]
   | cons line rest ih =>
       cases state with
       | none =>

@@ -41,38 +41,44 @@ the TypeScript and Python implementations.
 - `InsertSorted` models UTF-16 unit ordering and defines the JavaScript
   comparator; `JsObjectKeys` adds the non-index `Object.keys` model bridge.
 - `ApplyEdits` proves ordering, permutation, and totality for sorted edits
-  without overlap, and `applyEdits_sortEdits_accepts_iff` proves that arbitrary
-  lists are accepted exactly when they have no overlap.
+  without overlap, and `applyEdits_sortEdits_accepts_iff` proves that lists
+  with valid ranges (`start ≤ stop`) are accepted exactly when they have no
+  overlap.
 - `MarkdownSafe` proves the truncation length bound, hint survival conditions,
   and a fence-closure length bound; `Utf16` and `Fence` add the raw-unit
   trimming and scanner-closure proofs. A full CommonMark parser is still
   outside the model.
 
-## Formal closures (F49-F51)
+## Formal models and closures (F49-F51)
 
-- **F49 — UTF-16 and fence closure.** `Utf16` models raw 16-bit code units and
-  proves `trimTrailingHigh_last_not_high`: after trimming trailing high units,
-  the last unit is not a high surrogate, plus the length bound
-  `trimTrailingHigh_length_le`. `Fence` models a line fence scanner and proves
-  `scanFence_append_closing`: appending the closing line for the open fence
-  makes the scanner return no open fence. `toWellFormed_wellFormed` models
-  lone-surrogate replacement with U+FFFD and proves the output is well-formed.
-  The model removes all trailing high units; the TypeScript removes the single
-  high unit that a prefix cut can produce. The V8/Temporal binary remains
-  outside the model; differential tests cover the engine's `toWellFormed`,
-  lone surrogates, and the real truncator.
-- **F50 — Object.keys bridge.** `JsObjectKeys` models ordinary own key order:
-  integer-like keys are filtered first and sorted by `indexValue`, then
+- **F49 — UTF-16 and fence models.** `Utf16` models raw 16-bit code units and
+  proves `trimTrailingHigh_last_not_high`, the length bound
+  `trimTrailingHigh_length_le`, `toWellFormed_wellFormed` (lone-surrogate
+  replacement with U+FFFD yields a well-formed sequence), and
+  `toWellFormed_length` (the replacement preserves length). `Fence` models
+  indented backtick/tilde openers with info strings, a 32-unit cap, and closers
+  with trailing spaces; `openFence_backtick_info`/`openFence_indented` show the
+  model recognizes real fences, and `scanFence_append_closing` proves appending
+  the closing line makes the scanner return no open fence. These are
+  model-level theorems: `trimTrailingHigh` removes all trailing high units
+  while the TypeScript removes the single unit a prefix cut can produce, and
+  `Fence` is not a refinement of `src/utils/markdown-safe.ts`. The V8 binary
+  remains outside the model; differential tests cover the engine's
+  `toWellFormed`, lone surrogates, and the real truncator.
+- **F50 — Object.keys spec model.** `JsObjectKeys` models ordinary own key
+  order: integer-like keys are filtered first and sorted by `indexValue`, then
   non-index string keys follow in creation order (`objectKeys_spec`), with
   `objectKeys_indices_sorted` proving the index block is ordered. For the
   non-index block, `objectKeys_insertSorted_sorted` proves that inserting a key
   with the UTF-16 comparator yields a key list sorted by UTF-16 units, and
   `objectKeys_eq_creationOrder_of_no_index` is the spec bridge. The
   classification and numeric value of a key are parameters of the model; V8's
-  binary is not verified. Executable tests pin integer-like and astral key
-  behavior, including an actual `writeAtomic` round-trip.
-- **F51 — arbitrary overlapping edits.** `ApplyEdits` proves
-  `applyEdits_sortEdits_accepts_iff`: for edits with valid ranges, the sorted
+  binary and the TypeScript `insertSorted` function are not connected by a
+  refinement proof. Executable tests pin integer-like and astral key behavior,
+  including the engine differential and `writeAtomic` round-trips for both
+  integer-like and astral keys.
+- **F51 — overlapping edits with valid ranges.** `ApplyEdits` proves
+  `applyEdits_sortEdits_accepts_iff`: for edits with `start ≤ stop`, the sorted
   application returns `some` **iff** the original list has no overlap. The
   proof covers arbitrary order and overlap through
   `chainedFrom_false_of_not_noOverlap` and
@@ -85,13 +91,17 @@ the TypeScript and Python implementations.
 - Hard-link reads and writes: targets with `nlink > 1` are refused; tests cover
   the reader, the export writer, and the notebook writer.
 - Linux export, notebook, and sidecar writes: temp creation and rename go
-  through a directory fd, so a parent swap after the last path check cannot
-  redirect the write.
+  through a directory fd. `openStableDir` verifies that the opened fd still
+  names the expected directory; a pre-open swap fails closed instead of writing
+  through the replacement. A post-open swap stays pinned to the original
+  directory. Windows/macOS use revalidation plus post-rename `dev`/`ino`
+  checks.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
-- F49/F50/F51 also have executable cross-checks: astral write round-trip,
-  randomized overlap rejection, and lone-surrogate normalization.
+- F49/F50/F51 also have executable cross-checks: integer-like and astral
+  write round-trips, randomized overlap rejection, and lone-surrogate
+  normalization.
 
 ## What remains empirical
 
@@ -112,35 +122,49 @@ inspection rather than by Lean/TLA+:
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time, so a tag push can race in-progress checks and
   fails closed.
-- V8/Temporal binary behavior is checked differentially against the installed
+- Engine binary behavior is checked differentially against the installed
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys) and
-  `toWellFormed`/`JSON.stringify`; this is conformance evidence, not a formal
-  model of the engines.
+  `toWellFormed`/`JSON.stringify`. The installed Node/V8 and Bun builds do not
+  expose `Temporal`, so no Temporal API is exercised; this is conformance
+  evidence, not a formal model of the engines.
 - Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
   images, including full/collapsed/shortcut reference images, so inline code,
   fences, HTML blocks, lists, and blockquotes are classified by the parser
-  rather than by a scanner. HTML `<img>` tags are expanded only when the HTML
-  block consists solely of image tags. Conformance is differentially checked
-  against `markdown-it-py`; this is parser conformance, not a formal proof of
-  the parser implementation.
+  rather than by a scanner. Conformance is differentially checked against
+  `markdown-it-py`; this is parser conformance, not a formal proof of the
+  parser implementation.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
   `axiom` declarations by source scan; it is not a kernel-level proof audit.
-- Write confinement revalidates the parent and temp realpaths immediately before
-  `rename`. Linux uses `/proc/self/fd`; macOS and Windows have no verified
-  directory-fd path and rely on revalidation plus a post-rename `dev`/`ino`
-  check. The macOS `/dev/fd` route was not verified, so it is not used; a native
-  `renameat` addon would be required to close the last-instruction window
-  there.
+- Write confinement revalidates the parent and temp realpaths in the fallback
+  path. The Linux stable path verifies the opened fd target before writing and
+  otherwise pins the original directory; the export fd path adds post-open
+  realpath checks. macOS and Windows have no verified directory-fd path and rely
+  on revalidation plus a post-rename `dev`/`ino` check. The macOS `/dev/fd`
+  route was not verified, so it is not used; a native `renameat` addon would be
+  required to close the last-instruction window there.
 - Reads and writes refuse any target with `nlink > 1`, so a hard link already
   placed inside the worktree cannot alias an outside inode. Link creation by a
   concurrent process after the check remains outside the atomic-replace threat
   model.
 - Permission pattern glob semantics are host-defined; the plugin sends lexical
   and real aliases without escaping glob metacharacters in file names.
-- Attachment expansion follows a bounded CommonMark subset: escaped images,
-  fenced blocks (including nested list/blockquote prefixes), inline code, and
-  comments are recognized, but list-continuation indentation and exact
-  multi-backtick code-span runs are not a full CommonMark parser.
+- Attachment expansion parses CommonMark with `mdast`/`micromark`, so inline
+  code, fences, indented code, HTML blocks, lists, blockquotes, and
+  reference-style images are classified by the parser rather than a scanner.
+  HTML `<img>` tags are rewritten inside raw HTML blocks, while comments and
+  script/style/textarea/title contents are skipped. Inputs over 1 MB or over
+  10,000 lines are left unchanged. For smaller inputs, pathological runs above
+  4,000 inline delimiters, 64 repeated punctuation characters, 64 container
+  markers per line (512 total), or 64 leading whitespace columns (tabs scored
+  as four) are replaced with inert characters
+  in a same-length parse copy, preserving source offsets while bounding parser
+  work. Attachment and reference-image syntax (multiline alt delimiters,
+  shortcut references, definitions, and HTML `<img>` tags) is protected from
+  that replacement; emphasis characters inside alt text may still be
+  normalized. Candidates longer than 4,096 characters are skipped without
+  disabling protection for later images. Replacements whose original position
+  falls inside a closed fenced code block are discarded before the resolver is
+  called; indented code is left to the parser.
 
 ## Test and CI reporting caveats
 

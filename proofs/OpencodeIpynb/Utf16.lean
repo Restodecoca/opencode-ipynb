@@ -152,4 +152,27 @@ theorem toWellFormed_wellFormed :
           rw [wellFormed_cons_of_not first _ hfirstFalse hLow]
           exact toWellFormed_wellFormed (second :: rest)
 
+theorem toWellFormed_length :
+    ∀ units : List Nat, (toWellFormed units).length = units.length
+  | [] => rfl
+  | [unit] => by
+      simp only [toWellFormed]
+      by_cases h : isSurrogate unit = true
+      · simp [h]
+      · simp [h]
+  | first :: second :: rest => by
+      simp only [toWellFormed]
+      by_cases hfirst : isHigh first = true
+      · simp only [hfirst, ite_eq_left]
+        by_cases hsecond : isLow second = true
+        · simp [hsecond, toWellFormed_length rest]
+        · have hsecondFalse : isLow second = false := by simpa using hsecond
+          simp [hsecondFalse, toWellFormed_length (second :: rest)]
+      · have hfirstFalse : isHigh first = false := by simpa using hfirst
+        simp only [hfirstFalse]
+        by_cases hlow : isLow first = true
+        · simp [hlow, toWellFormed_length (second :: rest)]
+        · have hLow : isLow first = false := by simpa using hlow
+          simp [hLow, toWellFormed_length (second :: rest)]
+
 end OpencodeIpynb

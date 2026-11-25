@@ -20,23 +20,28 @@
 - Export Markdown neutralizes active syntax in labels, summaries, errors, and
   attachment names; Python export comments are safe against isolated CR.
 - Error messages preserve operators and parentheses while neutralizing links and
-  HTML entities; the attachment scanner has a bounded work budget for unclosed
-  image starts and honors escaped images and unclosed comments.
+  HTML entities; attachment expansion uses a bounded CommonMark parser input
+  (1 MB/10k-line skip plus same-length delimiter/container/indent
+  normalization) and honors escaped images, unclosed comments, and raw HTML
+  blocks.
 - Output sanitization and Markdown truncation normalize lone surrogates with
   `toWellFormed`, and attachment filenames strip bidi/zero-width characters,
   cap length, and avoid Windows device names.
-- The export, notebook, and sidecar writers revalidate the parent and temp
-  realpaths immediately before the rename; on Linux they create and rename the
-  temp through a directory fd so a parent swap cannot redirect the write.
+- Write confinement revalidates parent and temp realpaths in the fallback path.
+  Linux creates and renames the temp through a directory fd and verifies the fd
+  target in the notebook/sidecar path, so a pre-open parent swap fails closed;
+  the export fd path adds post-open realpath checks. Windows/macOS use
+  revalidation plus a post-rename inode check.
 - Notebook/revision reads open with `O_NONBLOCK`, enforce a regular-file check,
   and reject any growth after `stat` (even below the 50 MiB limit) instead of
   silently truncating the body.
 - Reads and writes refuse targets with multiple hard links, and a sparse
   oversized notebook is rejected from `stat` without allocating its body.
 - Reference-style attachment images and list-continuation images are expanded;
-  block classification uses bundled `mdast`/`micromark` (CommonMark). Linux
-  uses `/proc/self/fd`; macOS/Windows use revalidation plus a post-rename inode
-  check because a verified directory-fd path is unavailable.
+  block and inline classification uses bundled `mdast`/`micromark`
+  (CommonMark), with HTML image rewriting inside raw HTML blocks. Linux uses
+  `/proc/self/fd` with an fd target check; macOS/Windows use revalidation plus a
+  post-rename inode check because a verified directory-fd path is unavailable.
 - One-shot execution kills detached descendants on clean completion and on any
   startup failure; the warm all-skipped path applies the raw-output cap; skipped
   cells no longer report stale outputs or execution counts.
@@ -67,11 +72,14 @@
   state, every `.tla` must have a `.cfg`, and the Lean gate rejects `sorry`,
   `admit`, `native_decide`, `unsafe`, and new axioms.
 - Added `KernelProtocol` settlement/shutdown invariants and a dishonest
-  shutdown-delivers twin, the no-op save model, and formal closures for F49
-  (UTF-16 trimming and fence scanner), F50 (non-index `Object.keys` bridge), and
-  F51 (sorted edits accepted iff non-overlapping, plus rejection of invalid
-  ranges), plus `Utf16.toWellFormed_wellFormed` for lone-surrogate replacement,
-  and `docs/assurance.md`.
+  shutdown-delivers twin, the no-op save model, and formal model theorems for
+  F49 (UTF-16 trimming, fence scanner, and lone-surrogate replacement), F50
+  (integer-like filtering plus non-index `Object.keys` order), and F51 (sorted
+  edits accepted iff non-overlapping for valid ranges, plus rejection of
+  invalid ranges), and `docs/assurance.md`. F49 models indented/info-string
+  fences and length-preserving surrogate replacement; F49/F50 remain
+  model-level: the V8 binary and the TypeScript helpers are covered by
+  executable differential tests, not refinement proofs.
 - The tarball is rebuilt, installed, and imported before publishing.
 
 ## 3.0.0

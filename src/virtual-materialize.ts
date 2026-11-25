@@ -98,6 +98,20 @@ const trackSidecar = (
   return target
 }
 
+const visiblePath = async (
+  target: string,
+  actual: string,
+  sink: WarningSink | undefined
+): Promise<string> => {
+  const visible = await fsp.realpath(target).catch((error: unknown) => {
+    if (!isMissing(error)) {
+      sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${target}`))
+    }
+    return undefined
+  })
+  return visible === actual ? target : actual
+}
+
 const readSidecar = async (
   file: string,
   sink: WarningSink | undefined
@@ -163,9 +177,27 @@ const writeSidecar = async (
   const safeTarget = path.join(directoryReal, path.basename(target))
   const current = await readSidecar(safeTarget, sink)
   if (current === text) {
-    return trackSidecar(rootReal, safeTarget, target)
+    const actual = await fsp.realpath(safeTarget).catch((error: unknown) => {
+      sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${safeTarget}`))
+      return undefined
+    })
+    if (actual === undefined || !pathInside(rootReal, actual)) {
+      throw new Error(
+        `Refusing to use a sidecar outside the session directory: ${safeTarget}`
+      )
+    }
+    return trackSidecar(
+      rootReal,
+      actual,
+      await visiblePath(target, actual, sink)
+    )
   }
-  const stable = await openStableDir(directoryReal, sink)
+  const stableResult = await openStableDir(directoryReal, sink)
+  if (stableResult.kind === "changed") {
+    throw new Error(`Refusing to write outside the session directory: ${safeTarget}`)
+  }
+  const stable =
+    stableResult.kind === "stable" ? stableResult.dir : undefined
   const writeDir = stable?.path ?? directoryReal
   const stableTarget = path.join(writeDir, path.basename(safeTarget))
   const temp = path.join(
@@ -185,7 +217,10 @@ const writeSidecar = async (
     let writtenTarget: string
     if (stable !== undefined) {
       await replaceFile(temp, stableTarget, sink)
-      writtenTarget = safeTarget
+      writtenTarget = path.join(
+        await stable.readPath(),
+        path.basename(safeTarget)
+      )
     } else {
       const freshDir = await fsp.realpath(path.dirname(safeTarget))
       if (!pathInside(rootReal, freshDir)) {
@@ -208,6 +243,8 @@ const writeSidecar = async (
     })
     if (
       landed === undefined ||
+      tempStat.ino === 0 ||
+      landed.ino === 0 ||
       landed.dev !== tempStat.dev ||
       landed.ino !== tempStat.ino
     ) {
@@ -242,7 +279,11 @@ const writeSidecar = async (
         })
       }
     }
-    return trackSidecar(rootReal, writtenTarget, target)
+    return trackSidecar(
+      rootReal,
+      writtenTarget,
+      await visiblePath(target, writtenTarget, sink)
+    )
   } catch (error) {
     await fsp.rm(temp, { force: true }).catch((cleanupError: unknown) => {
       sink?.add(warningFrom("temp-unlink", cleanupError, `left ${temp}`))

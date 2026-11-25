@@ -672,7 +672,16 @@ const buildFileService = (
               ]
             })
           }
-          const stable = await openStableDir(targetDir, warningSink)
+          const stableResult = await openStableDir(targetDir, warningSink)
+          if (stableResult.kind === "changed") {
+            throw new PathOutsideWorktreeError({
+              message: "the notebook directory changed while it was being opened",
+              filePath,
+              worktree: root ?? ""
+            })
+          }
+          const stable =
+            stableResult.kind === "stable" ? stableResult.dir : undefined
           const writeDir = stable?.path ?? targetDir
           const targetPath = path.join(writeDir, path.basename(target))
           const tmp = path.join(
