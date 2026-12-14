@@ -1123,8 +1123,22 @@ def _start_parent_watchdog() -> None:
     def watch() -> None:
         try:
             parent = os.getppid()
-            while os.getppid() == parent:
-                time.sleep(0.25)
+            if sys.platform == "win32":
+                import ctypes
+
+                handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, parent)
+                if handle:
+                    try:
+                        while ctypes.windll.kernel32.WaitForSingleObject(handle, 500) == 0x102:
+                            pass
+                    finally:
+                        ctypes.windll.kernel32.CloseHandle(handle)
+                else:
+                    while True:
+                        time.sleep(0.25)
+            else:
+                while os.getppid() == parent:
+                    time.sleep(0.25)
         except Exception:
             pass
         client = _ACTIVE_CLIENT
