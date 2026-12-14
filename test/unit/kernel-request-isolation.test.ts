@@ -29,7 +29,17 @@ describeIf(realHelperEnabled(), "kernel request isolation", () => {
   it.skipIf(process.platform === "win32")("does not kill the kernel while another request is still pending", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-isolation-"))
     const file = path.join(dir, "n.ipynb")
-    fs.writeFileSync(file, JSON.stringify(JSON.parse(notebook("import time\ntime.sleep(2)\nprint(1)"))))
+    const countFile = path.join(dir, "count.txt")
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        JSON.parse(
+          notebook(
+            `import pathlib, time\np = pathlib.Path(${JSON.stringify(countFile)})\np.write_text(str((int(p.read_text()) if p.exists() else 0) + 1))\ntime.sleep(2)\nprint(1)`
+          )
+        )
+      )
+    )
     const manager = makeKernelManager({
       pythonPath: "python",
       helperPath: path.resolve("python", "ipynb_runner.py"),
@@ -57,6 +67,8 @@ describeIf(realHelperEnabled(), "kernel request isolation", () => {
       expect(cancelledExit._tag).toBe("Failure")
       const survivor = await slow
       expect(survivor.success).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(fs.readFileSync(countFile, "utf8")).toBe("1")
       expect(manager.isRunning(file)).toBe(true)
     } finally {
       await Effect.runPromise(manager.disposeAll())

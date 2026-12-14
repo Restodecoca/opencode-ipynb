@@ -161,6 +161,25 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it("defaults unsupported-language output to 6000 and caps oversized requests", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cap-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const language = "x".repeat(130_000)
+    fs.writeFileSync(file, makeNotebook(language))
+    try {
+      const defaultResult = await runTool(file, makeContext(dir))
+      expect(defaultResult.output.length).toBeLessThanOrEqual(6_000)
+      const hugeResult = (await ipynbLspTool.execute(
+        { filePath: file, operation: "diagnostics", maxOutputChars: 10_000_000 },
+        makeContext(dir)
+      )) as ObjectToolResult
+      expect(hugeResult.output.length).toBeLessThanOrEqual(120_000)
+      expect(hugeResult.output.length).toBeGreaterThan(6_000)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("materializes the virtual document and returns the cell map", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-materialize-"))
     const file = path.join(dir, "notebook.ipynb")

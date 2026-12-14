@@ -579,5 +579,139 @@ raise RuntimeError("boom")`
         fs.rmSync(dir, { recursive: true, force: true })
       }
     }, 30_000)
+
+    it("does not start a kernel when every selected cell is skipped or empty", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-noexec-"))
+      const file = path.join(dir, "noexec.ipynb")
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          nbformat: 4,
+          nbformat_minor: 5,
+          metadata: {
+            kernelspec: {
+              display_name: "Missing",
+              language: "python",
+              name: "definitely-not-a-kernel"
+            }
+          },
+          cells: [
+            {
+              cell_type: "code",
+              execution_count: null,
+              metadata: {},
+              outputs: [],
+              source: ""
+            },
+            {
+              cell_type: "code",
+              execution_count: null,
+              metadata: { tags: ["skip-execution"] },
+              outputs: [],
+              source: "raise RuntimeError('must not run')"
+            }
+          ]
+        })
+      )
+      try {
+        const result = await Effect.runPromise(
+          buildExec(dir).execute(file, {
+            mode: "all",
+            cellIndex: undefined,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        expect(result.executedCells).toEqual([])
+        expect(result.response.outputs).toHaveLength(2)
+        expect(result.response.outputs.every((output) => output.status === "skipped")).toBe(
+          true
+        )
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.skipIf(process.platform !== "linux")("kills a double-forked descendant after the cell completes", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-double-fork-"))
+      const file = path.join(dir, "fork.ipynb")
+      const pidFile = path.join(dir, "fork.pid")
+      const script = `setsid sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}`
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          nbformat: 4,
+          nbformat_minor: 5,
+          metadata: {
+            kernelspec: { display_name: "Python 3", language: "python", name: "python3" }
+          },
+          cells: [
+            {
+              cell_type: "code",
+              execution_count: null,
+              metadata: {},
+              outputs: [],
+              source: `import subprocess\nsubprocess.run(["sh", "-c", ${JSON.stringify(script)}], check=True)`
+            }
+          ]
+        })
+      )
+      try {
+        await Effect.runPromise(
+          buildExec(dir).execute(file, {
+            mode: "cell",
+            cellIndex: 0,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        const deadline = Date.now() + 20_000
+        let pid = 0
+        while (Date.now() < deadline) {
+          if (fs.existsSync(pidFile)) {
+            pid = Number(fs.readFileSync(pidFile, "utf8"))
+            if (pid > 0) break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        expect(pid).toBeGreaterThan(0)
+        const running = (): boolean => {
+          try {
+            process.kill(pid, 0)
+          } catch {
+            return false
+          }
+          try {
+            const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+            const at = stat.lastIndexOf(")")
+            const state = stat.slice(at + 2, at + 3)
+            return state !== "Z" && state !== "X"
+          } catch {
+            return true
+          }
+        }
+        let alive = true
+        while (Date.now() < deadline && alive) {
+          if (!running()) {
+            alive = false
+            break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        expect(alive).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }, 120_000)
   }
 )
