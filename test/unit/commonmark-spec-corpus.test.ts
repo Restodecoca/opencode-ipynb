@@ -23,6 +23,7 @@ const python =
   process.platform === "win32"
     ? Bun.which("python") ?? Bun.which("python3")
     : Bun.which("python3") ?? Bun.which("python")
+const ciRequiresOracle = process.env.CI === "true" || process.env.CI === "1"
 const referenceAvailable =
   python !== null &&
   Bun.spawnSync([python, "-c", "import markdown_it"], {
@@ -57,9 +58,10 @@ print(json.dumps(['<img src="attachment:probe.png"' in md.render(s) for s in sou
 }
 
 describe("CommonMark 0.31.2 spec corpus", () => {
-  it.skipIf(!referenceAvailable)(
+  it.skipIf(!referenceAvailable && !ciRequiresOracle)(
     "expands a trailing attachment exactly when markdown-it sees it",
     () => {
+    expect(referenceAvailable).toBe(true)
     expect(examples).toHaveLength(652)
     const sources = examples.map((example) => `${example.markdown}\n\n${probe}\n`)
     const expectedAll = referenceProbe(sources)
@@ -80,7 +82,8 @@ describe("CommonMark 0.31.2 spec corpus", () => {
     }
   )
 
-  it.skipIf(!referenceAvailable)("keeps an attachment in an inline code span inert", () => {
+  it.skipIf(!referenceAvailable && !ciRequiresOracle)("keeps an attachment in an inline code span inert", () => {
+    expect(referenceAvailable).toBe(true)
     const sources = examples.map(
       (example) => `${example.markdown}\n\n\`${probe}\`\n`
     )

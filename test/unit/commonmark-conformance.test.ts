@@ -48,6 +48,7 @@ const python =
   process.platform === "win32"
     ? Bun.which("python") ?? Bun.which("python3")
     : Bun.which("python3") ?? Bun.which("python")
+const ciRequiresOracle = process.env.CI === "true" || process.env.CI === "1"
 const parserAvailable =
   python !== null &&
   Bun.spawnSync([python, "-c", "import markdown_it"], {
@@ -218,7 +219,8 @@ describe("CommonMark image conformance", () => {
     }
   ]
 
-  it.skipIf(!parserAvailable)("expands exactly the attachment images the reference parser sees", () => {
+  it.skipIf(!parserAvailable && !ciRequiresOracle)("expands exactly the attachment images the reference parser sees", () => {
+    expect(parserAvailable).toBe(true)
     const parsed = parse(cases.map((entry) => entry.source))
     for (let index = 0; index < cases.length; index += 1) {
       const expected = (parsed[index] ?? [])
