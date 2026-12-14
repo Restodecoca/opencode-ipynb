@@ -543,22 +543,36 @@ export const cleanupVirtualDocuments = async (
             return undefined
           })
         if (parentReal === undefined || !pathInside(rootReal, parentReal)) return
-        const target = path.join(parentReal, path.basename(file))
-        const stat = await fsp.lstat(target).catch((error: unknown) => {
-          if (!isMissing(error)) {
-            sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
-          }
-          return undefined
-        })
-        if (stat === undefined || stat.isDirectory()) return
-        const removed = await fsp.rm(target, { force: true }).then(
-          () => true,
-          (error: unknown) => {
-            sink?.add(warningFrom("sidecar-cleanup", error, `removing ${target}`))
-            return false
-          }
-        )
-        if (!removed) failed.add(file)
+        const stable = await openStableDir(parentReal, sink)
+        if (stable.kind === "changed") {
+          failed.add(file)
+          return
+        }
+        const stableDir = stable.kind === "stable" ? stable.dir : undefined
+        const target = path.join(stableDir?.path ?? parentReal, path.basename(file))
+        try {
+          const stat = await fsp.lstat(target).catch((error: unknown) => {
+            if (!isMissing(error)) {
+              sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
+            }
+            return undefined
+          })
+          if (stat === undefined || stat.isDirectory()) return
+          const removed = await fsp.rm(target, { force: true }).then(
+            () => true,
+            (error: unknown) => {
+              sink?.add(warningFrom("sidecar-cleanup", error, `removing ${target}`))
+              return false
+            }
+          )
+          if (!removed) failed.add(file)
+        } finally {
+          await stableDir?.close().catch((error: unknown) => {
+            sink?.add(
+              warningFrom("sidecar-cleanup", error, `closing ${parentReal}`)
+            )
+          })
+        }
       })
     )
     const latest = activeSidecars.get(rootReal) ?? tracked
