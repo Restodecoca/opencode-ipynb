@@ -118,6 +118,45 @@ theorem closes_closingLine (fence : Fence)
   unfold closingLine
   exact closes_replicate_of_ne_space fence.char hchar fence.length
 
+theorem openFence_length_le (line : List Char) (fence : Fence)
+    (h : openFence line = some fence) : fence.length ≤ 32 := by
+  simp only [openFence] at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        exact Nat.min_le_right _ 32
+      · cases h
+    · cases h
+  · cases h
+
+theorem scanFence_length_le (state : Option Fence) (lines : List (List Char))
+    (fence : Fence)
+    (hstate : ∀ candidate, state = some candidate → candidate.length ≤ 32)
+    (h : scanFence state lines = some fence) : fence.length ≤ 32 := by
+  induction lines generalizing state with
+  | nil => exact hstate fence h
+  | cons line rest ih =>
+      cases state with
+      | none =>
+          simp only [scanFence] at h
+          cases hopen : openFence line with
+          | none =>
+              rw [hopen] at h
+              exact ih none (by simp) h
+          | some opened =>
+              rw [hopen] at h
+              exact ih (some opened) (fun candidate hc => by
+                cases hc
+                exact openFence_length_le line opened hopen) h
+      | some current =>
+          simp only [scanFence] at h
+          by_cases hclose : closes current line = true
+          · rw [ite_eq_left hclose] at h
+            exact ih none (by simp) h
+          · rw [ite_eq_right hclose] at h
+            exact ih (some current) hstate h
+
 theorem scanFence_append_closing (state : Option Fence) (lines : List (List Char))
     (fence : Fence) (hchar : fence.char ≠ ' ')
     (h : scanFence state lines = some fence) :

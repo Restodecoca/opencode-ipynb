@@ -58,13 +58,17 @@ the TypeScript and Python implementations.
   `toWellFormed_length` (the replacement preserves length). `Fence` models
   indented backtick/tilde openers with info strings, a 32-unit cap, and closers
   with trailing spaces; `openFence_backtick_info`/`openFence_indented` show the
-  model recognizes real fences, and `scanFence_append_closing` proves appending
-  the closing line makes the scanner return no open fence. These are
-  model-level theorems: `trimTrailingHigh` removes all trailing high units
-  while the TypeScript removes the single unit a prefix cut can produce, and
-  `Fence` is not a refinement of `src/utils/markdown-safe.ts`. The V8 binary
-  is covered by differential conformance rather than the Lean model; tests
-  cover the engine's `toWellFormed`, lone surrogates, and the real truncator.
+  model recognizes real fences, `openFence_length_le`/`scanFence_length_le`
+  bound every scanner result by the 32-unit cap, and `scanFence_append_closing`
+  proves appending the closing line makes the scanner return no open fence.
+  These are model-level theorems: `trimTrailingHigh` removes all trailing high
+  units while the TypeScript removes the single unit a prefix cut can produce,
+  and `Fence` is not a refinement of `src/utils/markdown-safe.ts`. `Utf16`
+  uses unbounded `Nat` rather than a restricted 16-bit domain; values above
+  `0xFFFF` are outside the model's intended input space, and `toWellFormed`
+  treats them as ordinary units. The V8 binary is covered by differential
+  conformance rather than the Lean model; tests cover the engine's
+  `toWellFormed`, lone surrogates, and the real truncator.
 - **F50 — Object.keys spec model.** `JsObjectKeys` models ordinary own key
   order: integer-like keys are filtered first and sorted by `indexValue`, then
   non-index string keys follow in creation order (`objectKeys_spec`), with
@@ -85,6 +89,14 @@ the TypeScript and Python implementations.
   `applyEditsFrom_none_of_not_chained`. `applyEditsChecked_invalid` and
   `applyEditsChecked_sortEdits_accepts_iff` add the production guard for
   `start > stop`; the randomized JS test remains as an executable cross-check.
+  The model uses `List Char` for text while production offsets are UTF-16 code
+  units, so the accept/reject theorem is independent of text slicing; the
+  production guard is the inline check in `json-patch.ts` mirrored by the
+  `applyEditsChecked` wrapper. `NotebookDefaults` uses Lean `String` ordering
+  (UTF-8 code points) while production `insertSorted` compares UTF-16 code
+  units; the default metadata keys are ASCII, so the ordering agrees there,
+  but the generic insertion-order theorem is not a refinement for non-ASCII
+  keys.
 
 ## Additional hardening and cross-checks
 
