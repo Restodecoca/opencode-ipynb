@@ -467,6 +467,7 @@ export const pythonInterpreterResources = (
     try {
       out.add(fs.realpathSync(candidate))
     } catch {
+      out.add(candidate)
     }
     return true
   }
@@ -486,6 +487,7 @@ export const pythonInterpreterResources = (
             fs.accessSync(candidate, fs.constants.X_OK)
             if (add(candidate)) break outer
           } catch {
+            continue
           }
         }
       }
@@ -504,6 +506,7 @@ export const pythonInterpreterResources = (
           break
         }
       } catch {
+        continue
       }
     }
     if (found) break

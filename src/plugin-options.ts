@@ -88,6 +88,7 @@ const findExecutable = (name: string): string | undefined => {
         if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK)
         return candidate
       } catch {
+        continue
       }
     }
   }

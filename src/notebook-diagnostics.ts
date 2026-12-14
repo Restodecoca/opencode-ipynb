@@ -335,6 +335,7 @@ const findOnPath = (name: string): string | undefined => {
         }
         return candidate
       } catch {
+        continue
       }
     }
   }
@@ -473,6 +474,7 @@ const diagnosticHash = (filePath: string): string => {
   try {
     real = realpathSync(filePath)
   } catch {
+    real = path.resolve(filePath)
   }
   return createHash("sha256").update(real).digest("hex").slice(0, 16)
 }
