@@ -251,6 +251,45 @@ describe("CommonMark image conformance", () => {
     expect(reference).not.toContain(")]")
   })
 
+  it("keeps offsets aligned with more than one leading BOM", () => {
+    const rendered = expandMarkdownAttachments(
+      "\uFEFF\uFEFF![x](attachment:x.png)",
+      (name) => `resolved:${name}`
+    )
+    expect(rendered).toBe("\uFEFF\uFEFF![x](resolved:x.png)")
+  })
+
+  it("decodes HTML numeric references with HTML5 replacement rules", () => {
+    const names: string[] = []
+    expandMarkdownAttachments(
+      '<img src="attachment:a&#128;b.png"><img src="attachment:x&#0;y.png"><img src="attachment:u&#xD800;v.png">',
+      (name) => {
+        names.push(name)
+        return "resolved"
+      }
+    )
+    expect(names).toEqual(["a€b.png", "x\uFFFDy.png", "u\uFFFDv.png"])
+  })
+
+  it("quotes rewritten unquoted src attributes", () => {
+    const rendered = expandMarkdownAttachments(
+      "<img src=attachment:x.png>",
+      (name) => `resolved:${name}`
+    )
+    expect(rendered).toBe('<img src="resolved:x.png">')
+  })
+
+  it("does not strip literal blockquote markers from a non-blockquote HTML block", () => {
+    const calls: string[] = []
+    const source = '<div>\n<img\n> src="attachment:x.png"\n</div>'
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls.push(name)
+      return "resolved"
+    })
+    expect(calls).toEqual([])
+    expect(rendered).toBe(source)
+  })
+
   it("round-trips alt text and titles through Markdown", () => {
     const cases = [
       "![a\\`b](attachment:x.png) and `later`",

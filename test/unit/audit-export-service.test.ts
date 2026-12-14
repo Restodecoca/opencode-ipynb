@@ -108,6 +108,88 @@ describe("NotebookExportService > attachment expansion", () => {
   })
 })
 
+describe("NotebookExportService > payload normalization", () => {
+  it("accepts base64url and full data URIs", async () => {
+    const { result, directory } = await exportCells(
+      [
+        {
+          cell_type: "markdown",
+          metadata: {},
+          source: "![a](attachment:a.png)\n![b](attachment:b.png)",
+          attachments: {
+            "a.png": { "image/png": "--8" },
+            "b.png": { "image/png": "data:image/png;base64,QUJDRA==" }
+          }
+        }
+      ],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("data:image/png;base64,++8=")
+      expect(result.rendered).toContain("data:image/png;base64,QUJDRA==")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > YAML controls", () => {
+  it("escapes control characters in front matter", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-yaml-"))
+    const file = path.join(dir, "n.ipynb")
+    const out = path.join(dir, "out.md")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "a\u0000b\u0085c", name: "x", language: "python" },
+          language_info: { name: "python" }
+        },
+        cells: []
+      })
+    )
+    try {
+      const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
+      const service = makeExportImpl(
+        pathSvc,
+        makeNotebookFileService(),
+        makePermissionService(context(dir))
+      )
+      await run(
+        service.export(file, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: out,
+          maxExportChars: 60_000
+        })
+      )
+      const text = fs.readFileSync(out, "utf8")
+      expect(text).not.toContain("\u0000")
+      expect(text).toContain("a\\x00b\\Nc")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("NotebookExportService > markdown cell line endings", () => {
+  it("normalizes lone CR and CRLF to LF", async () => {
+    const { result, directory } = await exportCells(
+      [{ cell_type: "markdown", metadata: {}, source: "a\rb\r\nc\r" }],
+      "markdown"
+    )
+    try {
+      expect(result.rendered).toContain("a\nb\nc\n")
+      expect(result.rendered).not.toContain("\r")
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("NotebookExportService > markdown source preservation", () => {
   it("keeps leading indentation and code blocks in cell source", async () => {
     const { result, directory } = await exportCells(
