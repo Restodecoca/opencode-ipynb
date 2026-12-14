@@ -216,6 +216,11 @@ const parseNode = (
   throw new SyntaxError(`unexpected token at ${start}`)
 }
 
+const isPlainObject = (value: object): boolean => {
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 export const jsonEqual = (left: unknown, right: unknown): boolean => {
   if (left === right) return true
   if (left === null || right === null) return false
@@ -229,11 +234,7 @@ export const jsonEqual = (left: unknown, right: unknown): boolean => {
     return a.every((item, index) => jsonEqual(item, b[index]))
   }
   if (typeof left === "object") {
-    const plain = (value: object): boolean => {
-      const prototype = Object.getPrototypeOf(value)
-      return prototype === Object.prototype || prototype === null
-    }
-    if (!plain(left) || !plain(right as object)) return false
+    if (!isPlainObject(left) || !isPlainObject(right as object)) return false
     const leftKeys = Object.keys(left as object)
     const rightKeys = Object.keys(right as object)
     if (leftKeys.length !== rightKeys.length) return false
@@ -370,8 +371,7 @@ const formatValue = (
       .map((item) => `${childIndent}${formatValue(item, childIndent, true, layout)}`)
       .join(separator)}${style.newline}${indent}]`
   }
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null) {
+  if (!isPlainObject(value)) {
     throw new TypeError("only plain objects can be represented in JSON")
   }
   const record = value as Record<string, unknown>
