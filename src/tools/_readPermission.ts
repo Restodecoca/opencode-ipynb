@@ -1,4 +1,5 @@
 import * as path from "node:path"
+import { promises as fsp } from "node:fs"
 import type { ToolContext } from "../tool.js"
 import { PermissionDeniedError } from "../domain/errors.js"
 import {
@@ -6,6 +7,8 @@ import {
   recordPermissionAlias,
   resolveDeepReal
 } from "../services/PermissionService.js"
+import { recordReadIdentity } from "../utils/read-identity.js"
+import { warningFrom } from "../utils/warnings.js"
 
 export const assertReadPermission = async (
   context: ToolContext,
@@ -16,6 +19,12 @@ export const assertReadPermission = async (
     : path.resolve(context.directory, filePath)
   const canonical = await resolveDeepReal(absolute, {
     warningSink: context.warningSink
+  })
+  const identity = await fsp.stat(canonical).catch((error: unknown) => {
+    context.warningSink?.add(
+      warningFrom("permission-alias", error, `inspecting ${canonical}`)
+    )
+    return undefined
   })
   const patterns = await permissionAliases(absolute, [
     context.directory,
@@ -36,5 +45,8 @@ export const assertReadPermission = async (
     })
   }
   recordPermissionAlias(canonical, filePath, context.directory)
+  if (identity !== undefined) {
+    recordReadIdentity(canonical, identity.dev, identity.ino)
+  }
   return canonical
 }

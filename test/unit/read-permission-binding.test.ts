@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { ipynbEditTool } from "../../src/tools/edit.js"
+import { ipynbReadTool } from "../../src/tools/read.js"
 import { ipynbOutputsTool } from "../../src/tools/outputs.js"
 import { ipynbRunTool } from "../../src/tools/run.js"
 import type { ToolContext } from "../../src/tool.js"
@@ -53,6 +54,37 @@ const context = (
   }) as unknown as ToolContext
 
 describe("read permission is bound to the approved canonical file", () => {
+  it("rejects a same-path replacement after the read was approved", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-inode-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, makeNotebook("a = 1"))
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    try {
+      const replaced = await ipynbReadTool.execute(
+        {
+          filePath: file,
+          cellIndex: 0,
+          includeOutputs: false,
+          includeErrors: true,
+          includeMetadata: false,
+          includeImages: false,
+          maxSourceChars: 12_000
+        },
+        context(dir, asks, (permission) => {
+          if (permission !== "read") return
+          const next = path.join(dir, "next.ipynb")
+          fs.writeFileSync(next, makeNotebook("b = 2"))
+          fs.renameSync(next, file)
+        })
+      )
+      const rendered = outputOf(replaced)
+      expect(rendered).toContain("changed after the read was approved")
+      expect(rendered).not.toContain("b = 2")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")(
     "edits the approved target even if the alias is swapped during the prompt",
     async () => {

@@ -34,6 +34,7 @@ import {
 import { MAX_NOTEBOOK_BYTES } from "../utils/limits.js"
 import { replaceFile } from "../utils/atomic-replace.js"
 import { afterRenameHook, beforeRenameHook } from "../utils/rename-hook.js"
+import { consumeReadIdentity } from "../utils/read-identity.js"
 
 export interface NotebookFileServiceOptions {
   readonly worktree?: string
@@ -382,6 +383,23 @@ const buildFileService = (
                 message: "path resolves outside of the worktree after opening (symlink swap)",
                 filePath,
                 worktree: root
+              })
+            }
+            const expectedIdentity =
+              consumeReadIdentity(target) ?? consumeReadIdentity(openedReal)
+            if (
+              expectedIdentity !== undefined &&
+              opened.dev !== 0 &&
+              opened.ino !== 0 &&
+              (opened.dev !== expectedIdentity.dev ||
+                opened.ino !== expectedIdentity.ino)
+            ) {
+              throw new NotebookValidationError({
+                message: "notebook changed after the read was approved",
+                filePath,
+                issues: [
+                  "the approved path now resolves to a different file; re-read it and retry"
+                ]
               })
             }
             const current = await fsp.stat(openedReal)
