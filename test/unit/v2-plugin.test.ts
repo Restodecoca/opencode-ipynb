@@ -308,6 +308,28 @@ describe("V2 tool adapter", () => {
     expect(toV2Result("plain")).toEqual({ content: "plain" })
   })
 
+  it("keeps drained warnings when a tool throws", async () => {
+    const definition = tool({
+      description: "Throws after warning",
+      args: {},
+      async execute(_input, context) {
+        context.warningSink?.add({
+          source: "cleanup",
+          message: "warn",
+          detail: "detail"
+        })
+        throw new Error("boom")
+      }
+    })
+    const registered: CapturedTool[] = []
+    await registerV2Tools(makeContext(registered) as never, [
+      { name: "thrower", definition }
+    ])
+    await expect(
+      registered[0]!.execute({}, makeToolContext())
+    ).rejects.toThrow("boom\n\nwarning [cleanup]: warn (detail)")
+  })
+
   it("passes the plugin instance options through the tool context", async () => {
     let seen: unknown
     const definition = tool({

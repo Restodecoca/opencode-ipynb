@@ -270,14 +270,17 @@ export const toToolContext = async (
   }
 }
 
-const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
-  const rendered = warnings
+const renderWarnings = (warnings: ReadonlyArray<Warning>): string =>
+  warnings
     .map(
       (warning) =>
         `warning [${warning.source}]: ${sanitizeErrorText(warning.message)}` +
         (warning.detail === undefined ? "" : ` (${sanitizeErrorText(warning.detail)})`)
     )
     .join("\n")
+
+const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
+  const rendered = renderWarnings(warnings)
   if (typeof result === "string") return `${result}\n\n${rendered}`
   if (result !== null && typeof result === "object") {
     const record = result as { output?: unknown; metadata?: Record<string, unknown> }
@@ -357,10 +360,22 @@ export const toV2Tool = (
         directory: toolContext.directory,
         worktree: toolContext.worktree
       })
-      const result = await registration.definition.execute(
-        parsed.data as never,
-        toolContext
-      )
+      let result: ToolResult
+      try {
+        result = await registration.definition.execute(
+          parsed.data as never,
+          toolContext
+        )
+      } catch (error) {
+        const warnings = sink.drain()
+        if (warnings.length === 0) throw error
+        const rendered = renderWarnings(warnings)
+        if (error instanceof Error) {
+          error.message = `${error.message}\n\n${rendered}`
+          throw error
+        }
+        throw new Error(`${String(error)}\n\n${rendered}`)
+      }
       const warnings = sink.drain()
       if (warnings.length === 0) return toV2Result(result)
       return toV2Result(appendWarnings(result, warnings) as never)
