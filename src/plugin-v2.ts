@@ -31,6 +31,7 @@ export interface V2ToolRegistration {
 export interface V2ToolLifecycle {
   disposed: boolean
   readonly active?: Set<Promise<unknown>>
+  readonly disposeSignal?: Promise<void>
 }
 
 export interface V2FileContent {
@@ -331,13 +332,20 @@ export const toV2Tool = (
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
       const sink = warningSink ?? makeWarningSink()
-      const toolContext = await toToolContext(
+      const pendingContext = toToolContext(
         pluginContext,
         context,
         pluginOptions,
         sink
       )
-      if (isDisposed()) {
+      const toolContext =
+        lifecycle?.disposeSignal === undefined
+          ? await pendingContext
+          : await Promise.race([
+              pendingContext,
+              lifecycle.disposeSignal.then(() => undefined)
+            ])
+      if (toolContext === undefined || isDisposed()) {
         const message = "the plugin registration was disposed; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
@@ -373,7 +381,15 @@ export const registerV2Tools = async (
   pluginOptions: unknown = context.options,
   onSessionLocation?: (location: SessionLocation) => void
 ) => {
-  const lifecycle: V2ToolLifecycle = { disposed: false, active: new Set() }
+  let resolveDispose!: () => void
+  const disposeSignal = new Promise<void>((resolve) => {
+    resolveDispose = resolve
+  })
+  const lifecycle: V2ToolLifecycle = {
+    disposed: false,
+    active: new Set(),
+    disposeSignal
+  }
   const registration = await context.tool.transform((editor) => {
     for (const entry of registrations) {
       editor.add(
@@ -393,6 +409,7 @@ export const registerV2Tools = async (
     dispose: async (): Promise<void> => {
       if (disposal !== undefined) return disposal
       lifecycle.disposed = true
+      resolveDispose()
       await Promise.allSettled([...(lifecycle.active ?? [])])
       disposal = registration.dispose()
       await disposal
