@@ -46,6 +46,10 @@ describe.skipIf(process.platform === "win32")("TLC exit handling", () => {
       fs.writeFileSync(path.join(dir, "specs", "Good.cfg"), "SPECIFICATION Spec\n")
       fs.writeFileSync(path.join(dir, "specs", "Good.tla"), "---- MODULE Good ----\nSpec == TRUE\n====\n")
       fs.copyFileSync(path.join(root, "scripts-verify.sh"), path.join(dir, "scripts-verify.sh"))
+      fs.mkdirSync(path.join(dir, "scripts"))
+      fs.writeFileSync(path.join(dir, "scripts", "check-lean.py"), "#!/usr/bin/env python3\n", {
+        mode: 0o755
+      })
       fs.writeFileSync(path.join(dir, "scripts-vacuity.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
       const bin = path.join(dir, "bin")
       fs.mkdirSync(bin)
