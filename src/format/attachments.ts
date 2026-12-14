@@ -561,6 +561,9 @@ interface Replacement {
 interface Definition {
   readonly url: string
   readonly title?: string | null | undefined
+  readonly urlStart?: number | undefined
+  readonly urlEnd?: number | undefined
+  expanded?: boolean
 }
 
 interface MarkdownNode {
@@ -641,6 +644,51 @@ const replacementText = (
   return undefined
 }
 
+const markdownDestination = (resolved: string): string =>
+  /[()\s<>\\]/.test(resolved)
+    ? `<${resolved
+        .replace(/\\/g, "\\\\")
+        .replace(/</g, "%3C")
+        .replace(/>/g, "%3E")
+        .replace(/[\r\n]+/g, "%0A")}>`
+    : resolved
+
+const definitionUrlStart = (
+  source: string,
+  start: number,
+  end: number
+): number | undefined => {
+  const raw = source.slice(start, end)
+  const colon = raw.indexOf("]:")
+  if (colon < 0) return undefined
+  let index = colon + 2
+  while (index < raw.length && /\s/.test(raw[index]!)) index += 1
+  if (raw[index] === "<") {
+    const close = raw.indexOf(">", index + 1)
+    return close < 0 ? undefined : start + index
+  }
+  return index < raw.length ? start + index : undefined
+}
+
+const definitionUrlEnd = (
+  source: string,
+  start: number,
+  end: number
+): number | undefined => {
+  const raw = source.slice(start, end)
+  const colon = raw.indexOf("]:")
+  if (colon < 0) return undefined
+  let index = colon + 2
+  while (index < raw.length && /\s/.test(raw[index]!)) index += 1
+  if (raw[index] === "<") {
+    const close = raw.indexOf(">", index + 1)
+    return close < 0 ? undefined : start + close + 1
+  }
+  const urlStart = index
+  while (index < raw.length && !/\s/.test(raw[index]!)) index += 1
+  return index > urlStart ? start + index : undefined
+}
+
 const resolveImage = (
   node: MarkdownNode,
   resolve: AttachmentResolver,
@@ -651,6 +699,7 @@ const resolveImage = (
     node.type === "imageReference" && node.identifier !== undefined
       ? definitions.get(node.identifier)
       : undefined
+  if (definition?.expanded === true) return undefined
   const url = node.type === "image" ? node.url : definition?.url
   if (url === undefined || !url.startsWith("attachment:")) {
     return undefined
@@ -667,16 +716,23 @@ const resolveImage = (
   if (omittedText !== undefined) {
     return { start, end, text: omittedText }
   }
+  if (
+    node.type === "imageReference" &&
+    definition !== undefined &&
+    definition.urlStart !== undefined &&
+    definition.urlEnd !== undefined
+  ) {
+    definition.expanded = true
+    return {
+      start: definition.urlStart,
+      end: definition.urlEnd,
+      text: markdownDestination(resolved as string)
+    }
+  }
   const title = node.type === "image" ? node.title : definition?.title
   const titleSuffix =
     title === undefined || title === null ? "" : ` "${inlineTitle(title)}"`
-  const destination = /[()\s<>\\]/.test(resolved as string)
-    ? `<${(resolved as string)
-        .replace(/\\/g, "\\\\")
-        .replace(/</g, "%3C")
-        .replace(/>/g, "%3E")
-        .replace(/[\r\n]+/g, "%0A")}>`
-    : (resolved as string)
+  const destination = markdownDestination(resolved as string)
   return {
     start,
     end,
@@ -1143,7 +1199,8 @@ const collectDefinitions = (
   root: MarkdownNode,
   out: Map<string, Definition>,
   code: ReadonlyArray<CodeRange>,
-  positionOffset: number
+  positionOffset: number,
+  source: string
 ): void => {
   const stack = [root]
   while (stack.length > 0) {
@@ -1156,7 +1213,31 @@ const collectDefinitions = (
       !insideCode(start === undefined ? undefined : start + positionOffset, code) &&
       !out.has(node.identifier)
     ) {
-      out.set(node.identifier, { url: node.url, title: node.title })
+      const nodeStart = node.position?.start.offset
+      const nodeEnd = node.position?.end.offset
+      const urlStart =
+        nodeStart === undefined || nodeEnd === undefined
+          ? undefined
+          : definitionUrlStart(
+              source,
+              nodeStart + positionOffset,
+              nodeEnd + positionOffset
+            )
+      const urlEnd =
+        nodeStart === undefined || nodeEnd === undefined
+          ? undefined
+          : definitionUrlEnd(
+              source,
+              nodeStart + positionOffset,
+              nodeEnd + positionOffset
+            )
+      out.set(node.identifier, {
+        url: node.url,
+        title: node.title,
+        urlStart,
+        urlEnd,
+        expanded: false
+      })
     }
     const children = node.children
     if (children !== undefined) {
@@ -1245,7 +1326,7 @@ export const expandMarkdownAttachments = (
     bounded === source ? parserCode : parserCode.concat(codeRanges(source))
   )
   const definitions = new Map<string, Definition>()
-  collectDefinitions(root, definitions, code, positionOffset)
+  collectDefinitions(root, definitions, code, positionOffset, source)
   const replacements = collectReplacements(
     root,
     source,

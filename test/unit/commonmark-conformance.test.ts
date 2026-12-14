@@ -247,8 +247,7 @@ describe("CommonMark image conformance", () => {
       "\uFEFF[r]: attachment:r.png\n\n![x][r]",
       (name) => `resolved:${name}`
     )
-    expect(reference).toContain("![x](resolved:r.png)")
-    expect(reference).not.toContain(")]")
+    expect(reference).toBe("\uFEFF[r]: resolved:r.png\n\n![x][r]")
   })
 
   it("keeps offsets aligned with more than one leading BOM", () => {
@@ -257,6 +256,18 @@ describe("CommonMark image conformance", () => {
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe("\uFEFF\uFEFF![x](resolved:x.png)")
+  })
+
+  it("rewrites a reference definition once instead of duplicating it per occurrence", () => {
+    let calls = 0
+    const source = "![a][r] ".repeat(100) + "\n\n[r]: attachment:r.png"
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(calls).toBe(1)
+    expect(rendered.match(/resolved:r\.png/g) ?? []).toHaveLength(1)
+    expect(rendered).toContain("[r]: resolved:r.png")
   })
 
   it("decodes HTML numeric references with HTML5 replacement rules", () => {

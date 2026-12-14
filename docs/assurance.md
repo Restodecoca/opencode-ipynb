@@ -155,7 +155,8 @@ an executable check, a CI job, or a documented disposition.
   The repository treats the engine binary as conformance-only: a formal engine
   model is not part of the product contract and is not claimed.
 - Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
-  images, including full/collapsed/shortcut reference images, so inline code,
+  images, including full/collapsed/shortcut reference images (a reference
+  definition is rewritten once rather than duplicated per occurrence), so inline code,
   fences, HTML blocks, lists, and blockquotes are classified by the parser
   rather than by a scanner. Conformance is differentially checked against
   `markdown-it-py` (mandatory in CI), and the attachment probes run against all
