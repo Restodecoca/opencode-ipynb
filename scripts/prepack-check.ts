@@ -18,7 +18,8 @@ const required = [
   "python/requirements.txt",
   "README.md",
   "CHANGELOG.md",
-  "LICENSE"
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md"
 ]
 
 const failures: string[] = []

@@ -120,12 +120,14 @@ an executable check, a CI job, or a documented disposition.
   sidecar path uses a bounded read; adversarial allocation after the guard is
   not a CI test.
 - npm tarball installation and import resolution; the smoke checks file
-  presence and runtime imports, not a TypeScript consumer compile.
+  presence, runtime imports through the `server.js` export map, and a TypeScript
+  consumer compile with `tsc --noEmit`.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
-  GitHub Actions app for every policy context, plus a commit that is an ancestor
-  of the default branch. CI uses static job names (no matrix) so the check names
-  match the policy exactly.
+  GitHub Actions app for every policy context, plus a commit that is on the
+  default-branch history (`identical` or `behind`, not an unmerged `ahead`
+  commit). Branch protection pins the GitHub Actions app id. CI uses static job
+  names (no matrix) so the check names match the policy exactly.
 - Engine binary behavior is checked differentially against the installed
   Node/V8 and Bun engines for `Object.keys` (integer-like and astral keys),
   `toWellFormed`/`JSON.stringify`, and Temporal operations. Node 20+ runs with
@@ -138,11 +140,15 @@ an executable check, a CI job, or a documented disposition.
   images, including full/collapsed/shortcut reference images, so inline code,
   fences, HTML blocks, lists, and blockquotes are classified by the parser
   rather than by a scanner. Conformance is differentially checked against
-  `markdown-it-py`, and the attachment probes run against all 652 examples of
-  the CommonMark 0.31.2 corpus. This is parser conformance; a formal proof of
-  the parser implementation is not part of the product contract.
+  `markdown-it-py` (mandatory in CI), and the attachment probes run against all
+  652 examples of the CommonMark 0.31.2 corpus. This is parser conformance; a
+  formal proof of the parser implementation is not part of the product
+  contract.
 - The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
-  `axiom` declarations by source scan; it is not a kernel-level proof audit.
+  `axiom` declarations with comments stripped, builds the proof library, and
+  audits every theorem with `#print axioms`; only `propext`,
+  `Classical.choice`, and `Quot.sound` are accepted. The audit is generated
+  from the theorem declarations in `proofs/OpencodeIpynb/*.lean`.
 - Write confinement revalidates the parent and temp realpaths in the fallback
   path. The Linux stable path is used by the export, notebook, and sidecar
   writers: it verifies the opened fd target before writing, pins the original
@@ -190,12 +196,16 @@ an executable check, a CI job, or a documented disposition.
   alt text, and HTML `<img>` tags) is protected from that replacement. Alt text
   and titles are re-emitted with escapes for backslashes, brackets, code spans,
   HTML metacharacters, entities, and emphasis markers, so a reparse preserves
-  the decoded alt/title. A leading BOM is excluded from the parse input and its
+  the decoded alt/title. Leading BOMs are excluded by the parser and their
   offset is added back to every replacement. HTML tags/comments and
   inline link syntax are also preserved so backticks in their attributes or
   destinations cannot create false code spans. HTML `src` entities use the
-  complete named-character-reference table. Candidates longer than 4,096
-  characters are skipped without disabling protection for later images.
+  complete named-character-reference table plus HTML5 numeric replacement
+  rules; unquoted `src` attributes are quoted on rewrite. The HTML-block scanner
+  covers comments, raw-text elements, CDATA, processing instructions,
+  declarations, and quoted-angle type-7 tags; blockquote markers are stripped
+  only when the node value shows they belong to the blockquote. Candidates up
+  to 16,384 characters are protected without disabling later images.
   Replacements whose original position falls inside an MDAST `code` or
   `inlineCode` node are discarded before the resolver is called. When
   normalization changes the source, closed fenced ranges from the original

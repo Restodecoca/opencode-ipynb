@@ -36,7 +36,8 @@ try {
     "python/requirements.txt",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ]) {
     assert.ok(fs.existsSync(path.join(installed, required)), `installed tarball is missing ${required}`)
   }

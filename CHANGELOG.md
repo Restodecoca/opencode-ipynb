@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.1.0 - 2026-12-14
 
 ### Correctness and safety
 
@@ -66,6 +66,37 @@
   `ename`/`evalue`/traceback and fall back to its stderr tail.
 - Byte-stable writes preserve lone-surrogate `\uXXXX` escapes in untouched
   metadata instead of normalizing them through a re-encode.
+- Notebook post-rename verification fails closed when the read-back fails;
+  sidecar fast paths require the exact 0600 mode; temp recovery scans only the
+  worktree; the V2 adapter cancels pending session lookups during disposal and
+  waits for active tools; the approved-alias registry is bounded and cleared on
+  plugin unload.
+- Warm kernels are not started when every selected cell is empty or skipped;
+  the Linux helper becomes a child subreaper so double-forked descendants are
+  cleaned up; aborted queued requests emit a cancel message; disposal rejects
+  new work; `ipynb_lsp` enforces the documented 6 000-character default and
+  120 000-character hard cap and requests permission for the resolved pyright
+  binary.
+- CommonMark handling also covers multiple leading BOMs, HTML5 numeric entity
+  replacement rules, type 3/4/5/7 HTML blocks and `--!>` comments, unquoted
+  `src` attributes, raw-text elements, long protected destinations, and
+  blockquote marker stripping only inside blockquotes. Export accepts base64url
+  and full base64 data URIs and escapes YAML control characters; MIME JSON
+  detection matches nbformat's case-sensitive check; truncation lengths use
+  code points; attachment filenames are bounded by UTF-8 bytes and trim trailing
+  dots/spaces; Markdown export normalizes lone CR; reproducibility line counts
+  use the shared source splitter; full tracebacks stay well-formed and CRLF is
+  normalized.
+- Release gates require the tagged commit to be on the default-branch history
+  (`identical`/`behind`) and branch protection pins the GitHub Actions app id;
+  coverage enumerates `src/` from the repository root; the tarball ships
+  `server.d.ts`, exercises the `server.js` export map, and compiles a TypeScript
+  consumer; the CommonMark reference oracle is mandatory in CI.
+- Added ast-grep rules and tests for comments, console logging, empty catches,
+  typed Effect promises, and shell spawning; Lean proofs are scanned with
+  comment stripping and audited through `#print axioms`; every TLA+ vacuity
+  probe is referenced by a cover, `Bounded` is no longer implied by `TypeOK`,
+  and the no-dedup twin checks `DeliveredBounded`.
 - Markdown export preserves leading indentation and code blocks in cell source
   instead of trimming the first and last lines.
 - JSON Schema defaults and mode-specific requirements now match the tool
