@@ -493,8 +493,13 @@ const boundedSource = (source: string): string | undefined => {
   return bounded
 }
 
-const decodeAttachmentName = (raw: string): string => {
-  const unescaped = raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
+const decodeAttachmentName = (
+  raw: string,
+  unescapeBackslashes = true
+): string => {
+  const unescaped = unescapeBackslashes
+    ? raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
+    : raw
   try {
     return decodeURIComponent(unescaped)
   } catch {
@@ -868,7 +873,10 @@ const htmlImageReplacements = (
     stripped === undefined ? index : mappedOffset(stripped.map, index)
   const replacements: Replacement[] = []
   for (const image of findHtmlImages(text)) {
-    const name = decodeAttachmentName(image.value.slice("attachment:".length))
+    const name = decodeAttachmentName(
+      image.value.slice("attachment:".length),
+      false
+    )
     const resolved = resolve(name)
     if (resolved === undefined) continue
     const imageStart = start + mapOffset(image.start)

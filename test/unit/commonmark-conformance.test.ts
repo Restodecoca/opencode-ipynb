@@ -457,7 +457,7 @@ describe("CommonMark image conformance", () => {
   })
 
   it("skips expansion when a large input exhausts the delimiter budget", () => {
-    const source = "![".repeat(200_000)
+    const source = "![".repeat(200_000) + " ![x](attachment:x.png)"
     let calls = 0
     const rendered = expandMarkdownAttachments(source, (name) => {
       calls += 1
@@ -465,6 +465,15 @@ describe("CommonMark image conformance", () => {
     })
     expect(calls).toBe(0)
     expect(rendered).toBe(source)
+  })
+
+  it("keeps HTML src backslashes literal when resolving attachment names", () => {
+    const names: string[] = []
+    expandMarkdownAttachments('<img src="attachment:a\\_b.png">', (name) => {
+      names.push(name)
+      return "resolved"
+    })
+    expect(names).toEqual(["a\\_b.png"])
   })
 
   it("bounds pathological one-megabyte inputs", () => {
