@@ -102,6 +102,12 @@ the TypeScript and Python implementations.
 
 - Hard-link reads and writes: targets with `nlink > 1` are refused; tests cover
   the reader, the export writer, and the notebook writer.
+- JSON patch comparisons use JavaScript-parsed values: integers beyond
+  `2^53`, `-0`, and non-finite numbers collapse before comparison. Untouched
+  literals (including `1e400`, `1.0`, and `\uXXXX` escapes) are preserved by
+  raw splicing, but changing a value that parses equal to another cannot be
+  distinguished and non-finite replacements are refused rather than written as
+  `null`.
 - Linux export, notebook, and sidecar writes: temp creation and rename go
   through a directory fd. `openStableDir` verifies that the opened fd still
   names the expected directory; a pre-open swap fails closed instead of writing
@@ -208,7 +214,7 @@ an executable check, a CI job, or a documented disposition.
   alt text, and HTML `<img>` tags) is protected from that replacement. Alt text
   and titles are re-emitted with escapes for backslashes, brackets, code spans,
   HTML metacharacters, entities, and emphasis markers, so a reparse preserves
-  the decoded alt/title. Leading BOMs are excluded by the parser and their
+  the decoded alt/title under CommonMark line-ending normalization. Leading BOMs are excluded by the parser and their
   offset is added back to every replacement. HTML tags/comments and
   inline link syntax are also preserved so backticks in their attributes or
   destinations cannot create false code spans. HTML `src` entities use the
