@@ -59,6 +59,21 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("rewrites a matching sidecar whose mode is not exactly 0600", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-fast-mode-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const first = await materializeVirtualDocument(document, dir)
+      fs.chmodSync(first.path, 0o400)
+      const second = await materializeVirtualDocument(document, dir)
+      expect(fs.statSync(second.path).mode & 0o777).toBe(0o600)
+      expect(fs.readFileSync(second.path, "utf8")).toBe(document.text)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("does not read an oversized existing sidecar into memory", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-large-"))
     const file = path.join(dir, "nav.ipynb")

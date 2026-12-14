@@ -51,6 +51,37 @@ describe("writeAtomic temp handling", () => {
     })
   })
 
+  it("fails closed when the post-rename verification read fails", async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, "n.ipynb")
+      fs.writeFileSync(file, `${JSON.stringify(notebook(), null, 1)}\n`)
+      const original = fs.promises.readFile
+      const spy = spyOn(fs.promises, "readFile").mockImplementation(((
+        target: fs.PathLike,
+        ...rest: unknown[]
+      ) => {
+        if (path.basename(String(target)) === "n.ipynb") {
+          return Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }))
+        }
+        return (original as (...args: unknown[]) => Promise<unknown>)(
+          target,
+          ...rest
+        )
+      }) as typeof fs.promises.readFile)
+      try {
+        const sink = makeWarningSink()
+        const svc = makeNotebookFileService({ warningSink: sink })
+        const edited = notebook()
+        edited["cells"] = [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
+        await expect(
+          run(svc.writeAtomic(file, edited as never))
+        ).rejects.toBeDefined()
+      } finally {
+        spy.mockRestore()
+      }
+    })
+  })
+
   it("reports when the serialized notebook exceeds the size limit", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "big.ipynb")
