@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const reportPath = process.argv[2]
 if (reportPath === undefined) {
   console.error("coverage: usage: bun run scripts/check-coverage.ts <report-file>")
@@ -65,7 +67,7 @@ for (let match = FILE_ROW.exec(report); match !== null; match = FILE_ROW.exec(re
 }
 
 {
-  const sourceRoot = path.join(process.cwd(), "src")
+  const sourceRoot = path.join(root, "src")
   const sourceFiles: string[] = []
   const walk = (directory: string): void => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -74,7 +76,7 @@ for (let match = FILE_ROW.exec(report); match !== null; match = FILE_ROW.exec(re
         walk(absolute)
       } else if (entry.isFile() && entry.name.endsWith(".ts")) {
         sourceFiles.push(
-          path.relative(process.cwd(), absolute).replace(/\\/g, "/")
+          path.relative(root, absolute).replace(/\\/g, "/")
         )
       }
     }

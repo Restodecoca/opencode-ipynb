@@ -16,6 +16,23 @@ ROOT = Path(__file__).resolve().parent.parent
 GITHUB_ACTIONS_APP_ID = 15368
 
 
+def required_contexts(policy: dict) -> list[str]:
+    required = policy.get("required_status_checks") or {}
+    checks = required.get("checks")
+    if isinstance(checks, list) and checks:
+        return [
+            str(check["context"])
+            for check in checks
+            if isinstance(check, dict) and isinstance(check.get("context"), str)
+        ]
+    contexts = required.get("contexts")
+    return [str(context) for context in contexts] if isinstance(contexts, list) else []
+
+
+def commit_status_is_on_default(status: str) -> bool:
+    return status in {"identical", "behind"}
+
+
 def evaluate_gates(
     check_runs: list[dict], contexts: list[str], allowed_app_ids: list[int]
 ) -> list[str]:
@@ -96,7 +113,7 @@ def commit_is_on_default(repo: str, sha: str, token: str) -> bool:
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         payload = json.load(response)
-    return payload.get("status") in {"ahead", "identical"}
+    return commit_status_is_on_default(str(payload.get("status")))
 
 
 def main() -> int:
@@ -114,7 +131,7 @@ def main() -> int:
         print("release-gates: GH_TOKEN or GITHUB_TOKEN is required", file=sys.stderr)
         return 2
     policy = json.loads(args.policy.read_text())
-    contexts = policy["required_status_checks"]["contexts"]
+    contexts = required_contexts(policy)
     allowed_app_ids = policy.get("allowed_check_app_ids", [GITHUB_ACTIONS_APP_ID])
     try:
         checks = fetch_check_runs(args.repo, args.sha, token)

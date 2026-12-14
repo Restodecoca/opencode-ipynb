@@ -31,6 +31,7 @@ try {
     "dist/lsp.js",
     "dist/rpc.js",
     "server.js",
+    "server.d.ts",
     "python/ipynb_runner.py",
     "python/requirements.txt",
     "README.md",
@@ -56,8 +57,10 @@ import plugin, {
 } from "opencode-ipynb"
 import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
+import serverPlugin from "opencode-ipynb/server.js"
 
 assert.equal(plugin.id, "opencode-ipynb")
+assert.equal(serverPlugin.id, "opencode-ipynb")
 assert.equal(typeof plugin.setup, "function")
 assert.equal(typeof lsp.buildNotebookVirtualDocument, "function")
 assert.equal(typeof RpcExport, "object")
@@ -84,7 +87,50 @@ console.log("tarball-smoke: root, lsp, rpc and server.js imports passed")
     stdio: "inherit"
   })
   await import(pathToFileURL(path.join(installed, "server.js")).href)
-  console.log("tarball-smoke: server.js import passed")
+  if (process.platform !== "win32") {
+    const tsc = path.resolve(import.meta.dir, "..", "node_modules", ".bin", "tsc")
+    if (fs.existsSync(tsc)) {
+      fs.writeFileSync(
+        path.join(consumer, "consumer.ts"),
+        `import plugin, { buildNotebookVirtualDocument, type NotebookLike } from "opencode-ipynb"
+import * as lsp from "opencode-ipynb/lsp"
+import { NotebookRpc } from "opencode-ipynb/rpc"
+import serverPlugin from "opencode-ipynb/server.js"
+const notebook: NotebookLike = { metadata: {}, cells: [] }
+const document = buildNotebookVirtualDocument(notebook, { filePath: "/tmp/notebook.ipynb" })
+void plugin
+void lsp
+void NotebookRpc
+void serverPlugin
+void document
+`
+      )
+      fs.writeFileSync(
+        path.join(consumer, "tsconfig.json"),
+        JSON.stringify(
+          {
+            compilerOptions: {
+              target: "ES2022",
+              module: "NodeNext",
+              moduleResolution: "NodeNext",
+              strict: true,
+              noEmit: true,
+              skipLibCheck: true,
+              types: []
+            },
+            include: ["consumer.ts"]
+          },
+          null,
+          2
+        ) + "\n"
+      )
+      execFileSync(tsc, ["--project", path.join(consumer, "tsconfig.json")], {
+        cwd: consumer,
+        stdio: "inherit"
+      })
+    }
+  }
+  console.log("tarball-smoke: server.js import and TypeScript consumer check passed")
 } finally {
   fs.rmSync(consumer, { recursive: true, force: true })
 }

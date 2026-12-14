@@ -20,7 +20,10 @@
       "types": "./dist/rpc.d.ts",
       "import": "./dist/rpc.js"
     },
-    "./server.js": "./server.js"
+    "./server.js": {
+      "types": "./server.d.ts",
+      "import": "./server.js"
+    }
   },
   "repository": {
     "type": "git",
@@ -37,7 +40,8 @@
     "python/requirements.txt",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "server.d.ts"
   ],
   "publishConfig": {
     "access": "public"

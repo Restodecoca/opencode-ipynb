@@ -1,14 +1,35 @@
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": [
-      "Typecheck, test, build, pack",
-      "TLA+ models and Lean proofs",
-      "Dependency audit",
-      "Windows typecheck and tests",
-      "macOS typecheck and tests",
-      "Linux Python 3.10 typecheck and tests",
-      "Linux Python 3.13 typecheck and tests"
+    "checks": [
+      {
+        "context": "Typecheck, test, build, pack",
+        "app_id": 15368
+      },
+      {
+        "context": "TLA+ models and Lean proofs",
+        "app_id": 15368
+      },
+      {
+        "context": "Dependency audit",
+        "app_id": 15368
+      },
+      {
+        "context": "Windows typecheck and tests",
+        "app_id": 15368
+      },
+      {
+        "context": "macOS typecheck and tests",
+        "app_id": 15368
+      },
+      {
+        "context": "Linux Python 3.10 typecheck and tests",
+        "app_id": 15368
+      },
+      {
+        "context": "Linux Python 3.13 typecheck and tests",
+        "app_id": 15368
+      }
     ]
   },
   "required_pull_request_reviews": {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-repo="${GITHUB_REPOSITORY:-$(git -C "$root" remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')}"
+repo="${GITHUB_REPOSITORY:-$(git -C "$root" remote get-url origin | sed -E 's#^(git@github.com:|ssh://git@github.com/|https?://github.com/)##; s#\.git$##')}"
 branch="${1:-main}"
 
 if ! command -v gh >/dev/null 2>&1; then

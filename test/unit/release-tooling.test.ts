@@ -276,13 +276,14 @@ describe("CI release gates", () => {
   it("names every CI job exactly as branch protection requires", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const policy = JSON.parse(read(".github/branch-protection.json")) as {
-      required_status_checks: { contexts: string[] }
+      required_status_checks: { checks: Array<{ context: string; app_id: number }> }
     }
     const jobNames = Object.values(
       ci.jobs as Record<string, { name?: string }>
     ).map((job) => job.name)
-    for (const context of policy.required_status_checks.contexts) {
-      expect(jobNames).toContain(context)
+    for (const check of policy.required_status_checks.checks) {
+      expect(jobNames).toContain(check.context)
+      expect(check.app_id).toBe(15368)
     }
     for (const job of Object.values(
       ci.jobs as Record<string, { name?: string; strategy?: unknown }>
@@ -309,6 +310,25 @@ describe("CI release gates", () => {
     )
     expect(result.status).toBe(0)
     expect(result.stdout).toContain("contexts is empty")
+  })
+
+  it("accepts only commits on the default branch history", () => {
+    const result = spawnSync(
+      python ?? "python3",
+      [
+        "-c",
+        [
+          "import importlib.util",
+          "spec = importlib.util.spec_from_file_location('g', 'scripts/check-release-gates.py')",
+          "m = importlib.util.module_from_spec(spec)",
+          "spec.loader.exec_module(m)",
+          "print([m.commit_status_is_on_default(s) for s in ['identical', 'behind', 'ahead', 'diverged']])"
+        ].join("\n")
+      ],
+      { cwd: root, encoding: "utf8" }
+    )
+    expect(result.status).toBe(0)
+    expect(result.stdout.trim()).toBe("[True, True, False, False]")
   })
 
   it("keeps branch protection in the boolean shape the API accepts", () => {
@@ -340,10 +360,15 @@ describe("CI release gates", () => {
     const gate = steps.find((step) => step.name === "Verify commit passed all release gates")
     expect(gate?.run).toContain("scripts/check-release-gates.py")
     const policy = JSON.parse(read(".github/branch-protection.json")) as {
-      required_status_checks: { strict: boolean; contexts: string[] }
+      required_status_checks: {
+        strict: boolean
+        checks: Array<{ context: string; app_id: number }>
+      }
     }
     expect(policy.required_status_checks.strict).toBe(true)
-    expect(policy.required_status_checks.contexts).toEqual(
+    expect(
+      policy.required_status_checks.checks.map((check) => check.context)
+    ).toEqual(
       expect.arrayContaining([
         "Typecheck, test, build, pack",
         "TLA+ models and Lean proofs",
@@ -352,6 +377,11 @@ describe("CI release gates", () => {
         "Dependency audit"
       ])
     )
+    expect(
+      policy.required_status_checks.checks.every(
+        (check) => check.app_id === 15368
+      )
+    ).toBe(true)
   })
 
   it("audits dependencies and configures Dependabot", () => {
@@ -362,7 +392,8 @@ describe("CI release gates", () => {
     expect(dependabot.updates).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ "package-ecosystem": "npm" }),
-        expect.objectContaining({ "package-ecosystem": "github-actions" })
+        expect.objectContaining({ "package-ecosystem": "github-actions" }),
+        expect.objectContaining({ "package-ecosystem": "pip" })
       ])
     )
   })

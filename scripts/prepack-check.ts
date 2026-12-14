@@ -13,6 +13,7 @@ const required = [
   "dist/rpc.js",
   "dist/rpc.d.ts",
   "server.js",
+  "server.d.ts",
   "python/ipynb_runner.py",
   "python/requirements.txt",
   "README.md",
