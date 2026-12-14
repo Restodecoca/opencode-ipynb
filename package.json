@@ -61,7 +61,8 @@
     "test:coverage": "bun test --coverage",
     "check:coverage": "bun run scripts/check-coverage.ts",
     "lint:ast-grep": "ast-grep scan src",
-    "test:ast-grep": "ast-grep test"
+    "test:ast-grep": "ast-grep test",
+    "bench:hotpaths": "bun run scripts/bench-hotpaths.ts"
   },
   "keywords": [
     "opencode",

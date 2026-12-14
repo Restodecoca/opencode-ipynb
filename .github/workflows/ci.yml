@@ -90,6 +90,9 @@ jobs:
       - name: Write scaling benchmark
         run: bun run scripts/bench-writes.ts
 
+      - name: Hot-path benchmark
+        run: bun run bench:hotpaths
+
       - name: Build
         run: bun run build
 
