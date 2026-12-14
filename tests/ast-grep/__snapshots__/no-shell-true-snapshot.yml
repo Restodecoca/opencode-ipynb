@@ -1,0 +1,8 @@
+id: no-shell-true
+snapshots:
+  "spawn(\"/bin/echo\", [\"ok\"], { shell: true })\n":
+    labels:
+    - source: "{ shell: true }"
+      style: primary
+      start: 27
+      end: 42

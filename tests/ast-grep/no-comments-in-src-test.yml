@@ -1,0 +1,8 @@
+id: no-comments-in-src
+valid:
+  - |
+    const value = 1
+invalid:
+  - |
+    // comment
+    const value = 1

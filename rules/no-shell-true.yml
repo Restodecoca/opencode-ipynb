@@ -1,0 +1,8 @@
+id: no-shell-true
+language: TypeScript
+severity: error
+message: Do not spawn through a shell; pass the executable and argument array directly.
+files:
+  - src/**/*.ts
+rule:
+  pattern: "{ shell: true }"

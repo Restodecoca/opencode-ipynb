@@ -1,0 +1,7 @@
+id: no-effect-promise-in-file-service
+valid:
+  - |
+    Effect.tryPromise({ try: () => read(), catch: (error) => error })
+invalid:
+  - |
+    Effect.promise(() => read())

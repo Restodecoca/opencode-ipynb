@@ -1,0 +1,11 @@
+id: no-console-log-in-src
+language: TypeScript
+severity: error
+message: Do not write debug logs from src/; use the warning sink or the tool output.
+files:
+  - src/**/*.ts
+rule:
+  pattern: console.$METHOD($$$ARGS)
+constraints:
+  METHOD:
+    regex: ^(log|debug|info)$

@@ -58,7 +58,9 @@
     "prepare:effect-lsp": "effect-language-service patch",
     "prepack": "bun run build && bun run scripts/prepack-check.ts",
     "test:coverage": "bun test --coverage",
-    "check:coverage": "bun run scripts/check-coverage.ts"
+    "check:coverage": "bun run scripts/check-coverage.ts",
+    "lint:ast-grep": "ast-grep scan src",
+    "test:ast-grep": "ast-grep test"
   },
   "keywords": [
     "opencode",
@@ -76,6 +78,7 @@
   },
   "dependencies": {},
   "devDependencies": {
+    "@ast-grep/cli": "0.51.3",
     "@effect/language-service": "^0.87.5",
     "@opencode/plugin": "2.4.1",
     "@types/bun": "^1.4.4",
@@ -89,5 +92,8 @@
     "effect": "4.1.5",
     "glob": "14.0.6",
     "minimatch": "11.0.9"
-  }
+  },
+  "trustedDependencies": [
+    "@ast-grep/cli"
+  ]
 }

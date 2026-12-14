@@ -1,0 +1,7 @@
+id: no-shell-true
+valid:
+  - |
+    spawn("/bin/echo", ["ok"], { shell: false })
+invalid:
+  - |
+    spawn("/bin/echo", ["ok"], { shell: true })

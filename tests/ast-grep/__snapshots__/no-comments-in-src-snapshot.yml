@@ -1,0 +1,8 @@
+id: no-comments-in-src
+snapshots:
+  "// comment\nconst value = 1\n":
+    labels:
+    - source: // comment
+      style: primary
+      start: 0
+      end: 10

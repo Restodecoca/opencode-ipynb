@@ -1,0 +1,8 @@
+id: no-comments-in-src
+language: TypeScript
+severity: error
+message: Comments are not used under src/; put intent in tests, types, or docs.
+files:
+  - src/**/*.ts
+rule:
+  kind: comment

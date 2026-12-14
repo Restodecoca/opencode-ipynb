@@ -1,0 +1,14 @@
+id: no-empty-catch
+snapshots:
+  "try { work() } catch (error) { }\n":
+    labels:
+    - source: try { work() } catch (error) { }
+      style: primary
+      start: 0
+      end: 32
+  "try { work() } catch { }\n":
+    labels:
+    - source: try { work() } catch { }
+      style: primary
+      start: 0
+      end: 24

@@ -1,0 +1,10 @@
+id: no-empty-catch
+language: TypeScript
+severity: error
+message: Empty catch blocks swallow failures; report them through a warning sink or rethrow.
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - pattern: try { $$$A } catch ($ERROR) { }
+    - pattern: try { $$$A } catch { }

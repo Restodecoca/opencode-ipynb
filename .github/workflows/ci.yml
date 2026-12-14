@@ -57,6 +57,11 @@ jobs:
       - name: Typecheck tests
         run: bun run typecheck:tests
 
+      - name: Lint TypeScript with ast-grep
+        run: |
+          bun run lint:ast-grep
+          bun run test:ast-grep
+
       - name: Test with coverage
         env:
           SKIP_LOCK_BENCH: "1"

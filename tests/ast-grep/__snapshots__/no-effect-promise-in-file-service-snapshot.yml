@@ -1,0 +1,8 @@
+id: no-effect-promise-in-file-service
+snapshots:
+  "Effect.promise(() => read())\n":
+    labels:
+    - source: Effect.promise(() => read())
+      style: primary
+      start: 0
+      end: 28

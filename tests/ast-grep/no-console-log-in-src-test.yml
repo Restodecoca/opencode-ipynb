@@ -1,0 +1,9 @@
+id: no-console-log-in-src
+valid:
+  - |
+    console.warn("ok")
+invalid:
+  - |
+    console.log("debug")
+  - |
+    console.info("debug")
