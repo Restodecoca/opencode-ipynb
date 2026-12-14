@@ -65,6 +65,13 @@ describe("truncate > edge-case budgets", () => {
     expect(result.truncated).toBe(false)
     expect(result.text).toBe("😀")
   })
+
+  it("reports lengths in code points consistently with the budget", () => {
+    const result = truncate("😀😀😀", 2, OUTPUT_HINT)
+    expect(result.originalLength).toBe(3)
+    expect(result.finalLength).toBe(Array.from(result.text).length)
+  })
+
 })
 
 describe("truncatePreview > edge cases", () => {

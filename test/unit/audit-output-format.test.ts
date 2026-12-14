@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { formatCellMarkdown, formatCellMarkdownDetailed } from "../../src/format/markdown.js"
-import { boundJsonValue, formatOutputs, formatOutputsDetailed } from "../../src/format/outputs.js"
+import {
+  boundJsonValue,
+  formatOutputs,
+  formatOutputsDetailed,
+  normalizeMimeValue
+} from "../../src/format/outputs.js"
 import type { CodeCellRaw } from "../../src/domain/cell.js"
 
 const codeCell = (outputs: ReadonlyArray<Record<string, unknown>>): CodeCellRaw => ({
@@ -123,6 +128,14 @@ describe("formatCellMarkdownDetailed > attachment names", () => {
     expect(unsafe.attachments.every((attachment) => !(attachment.filename ?? "").includes("/"))).toBe(true)
     expect(unsafe.attachments.every((attachment) => !(attachment.filename ?? "").includes("\\"))).toBe(true)
     expect(unsafe.attachments.every((attachment) => !/[\r\n]/.test(attachment.filename ?? ""))).toBe(true)
+  })
+})
+
+describe("normalizeMimeValue", () => {
+  it("matches nbformat's case-sensitive JSON MIME check", () => {
+    expect(normalizeMimeValue("application/json", ["a", "b"])).toEqual(["a", "b"])
+    expect(normalizeMimeValue("APPLICATION/JSON", ["a", "b"])).toBe("ab")
+    expect(normalizeMimeValue("application/ld+json", ["a", "b"])).toEqual(["a", "b"])
   })
 })
 

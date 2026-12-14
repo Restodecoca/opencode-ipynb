@@ -18,6 +18,11 @@ describe("sanitizeAttachmentFilename", () => {
     expect(sanitizeAttachmentFilename("lpt9")).toBe("_lpt9")
     expect(sanitizeAttachmentFilename("x".repeat(500)).length).toBe(120)
     expect(sanitizeAttachmentFilename("..")).toBe("attachment")
+    expect(sanitizeAttachmentFilename("x".repeat(119) + ".")).toBe("x".repeat(119))
+    expect(sanitizeAttachmentFilename("CONIN$.png")).toBe("_CONIN$.png")
+    const emojiName = sanitizeAttachmentFilename("😀".repeat(120))
+    expect(Array.from(emojiName).length).toBeLessThanOrEqual(60)
+    expect(new TextEncoder().encode(emojiName).length).toBeLessThanOrEqual(240)
   })
 })
 
