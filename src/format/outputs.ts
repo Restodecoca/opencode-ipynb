@@ -32,6 +32,15 @@ const defaultOpts = (override: Partial<OutputFormatOptions> = {}): OutputFormatO
   ...override
 })
 
+const jsonText = (value: unknown): string => JSON.stringify(value) ?? "null"
+
+const wellFormedText = (text: string): string => {
+  const candidate = text as { toWellFormed?: () => string }
+  return typeof candidate.toWellFormed === "function"
+    ? candidate.toWellFormed()
+    : text
+}
+
 export interface FormattedOutput {
   readonly rendered: string
   readonly attachments: ReadonlyArray<ToolAttachment>
@@ -73,7 +82,7 @@ export const boundJsonValue = (
       }
       const bounded = boundJsonValue(item, Math.max(1, left), depth + 1)
       out.push(bounded)
-      left -= JSON.stringify(bounded).length
+      left -= jsonText(bounded).length
     }
     return out
   }
@@ -96,7 +105,7 @@ export const boundJsonValue = (
         depth + 1
       )
       defineOwn(out, boundedKey, bounded)
-      left -= codePointLength(JSON.stringify(boundedKey)) + codePointLength(JSON.stringify(bounded)) + 1
+      left -= codePointLength(jsonText(boundedKey)) + codePointLength(jsonText(bounded)) + 1
     }
     return out
   }
@@ -119,10 +128,9 @@ export const normalizeMimeValue = (mime: string, value: unknown): unknown => {
   if (!Array.isArray(value) || !value.every((part) => typeof part === "string")) {
     return value
   }
-  const normalizedMime = mime.toLowerCase()
   const isJson =
-    normalizedMime === "application/json" ||
-    (normalizedMime.startsWith("application/") && normalizedMime.endsWith("+json"))
+    mime === "application/json" ||
+    (mime.startsWith("application/") && mime.endsWith("+json"))
   return isJson ? value : outputTextToString(value)
 }
 
@@ -346,7 +354,7 @@ export const formatOutputs = (
   }
   const rendered = sections.join("\n\n")
   return opts.includeFullTraceback === true
-    ? rendered
+    ? wellFormedText(rendered.replace(/\r\n?/g, "\n"))
     : truncateMarkdown(
         rendered,
         opts.maxOutputChars,
@@ -426,7 +434,7 @@ export const formatOutputsDetailed = async (
   return {
     rendered:
       opts.includeFullTraceback === true
-        ? rendered
+        ? wellFormedText(rendered.replace(/\r\n?/g, "\n"))
         : truncateMarkdown(
             rendered,
             opts.maxOutputChars,

@@ -8,9 +8,12 @@ const wellFormed = (text: string): string => {
     : text
 }
 
+const CONTROL_OR_BIDI =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g
+
 export const sanitizeInline = (text: string): string =>
   wellFormed(stripAnsi(text))
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
+    .replace(CONTROL_OR_BIDI, "")
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/[`<>]/g, "'")
 
@@ -21,7 +24,7 @@ export const sanitizeMarkdownInline = (text: string): string =>
 
 export const sanitizeErrorText = (text: string): string =>
   wellFormed(stripAnsi(text))
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "")
+    .replace(CONTROL_OR_BIDI, "")
     .replace(/[\r\n\u2028\u2029]+/g, " ")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -29,16 +32,29 @@ export const sanitizeErrorText = (text: string): string =>
     .replace(/`/g, "'")
     .replace(/([\\[\]*_~])/g, "\\$1")
 
+const ATTACHMENT_UTF8_LIMIT = 240
+const utf8Length = (text: string): number =>
+  typeof TextEncoder === "function"
+    ? new TextEncoder().encode(text).length
+    : text.length
+
 export const sanitizeAttachmentFilename = (name: string): string => {
   const basename = wellFormed(name).split(/[\\/]/).pop() ?? ""
-  const cleaned = basename
-    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+  let cleaned = basename
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\u2028\u2029\uFEFF]/g, "")
     .replace(/[<>:"|?*]/g, "_")
     .trim()
   if (cleaned === "" || /^\.+$/.test(cleaned)) return "attachment"
-  const capped = sliceCodePoints(cleaned, 120)
-  const stem = capped.split(".")[0]!.toUpperCase()
-  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${capped}` : capped
+  let capped = sliceCodePoints(cleaned, 120)
+  while (utf8Length(capped) > ATTACHMENT_UTF8_LIMIT) {
+    capped = sliceCodePoints(capped, codePointLength(capped) - 1)
+  }
+  capped = capped.replace(/[. ]+$/g, "")
+  if (capped === "" || /^\.+$/.test(capped)) return "attachment"
+  const stem = capped.split(".")[0]!.replace(/[. ]+$/g, "").toUpperCase()
+  return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|CONIN\$|CONOUT\$)$/.test(stem)
+    ? `_${capped}`
+    : capped
 }
 
 const OPENER = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/

@@ -18,7 +18,7 @@ import {
 } from "../utils/limits.js"
 import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { codePointLength, sliceCodePoints } from "../utils/truncate.js"
-import { cellSource } from "../domain/notebook.js"
+import { cellSource, splitSourceLines } from "../domain/notebook.js"
 import { extractImportNames, isRelativeImport, isStdlibModule } from "../utils/imports.js"
 import type { CellRaw } from "../domain/cell.js"
 import type { NotebookRaw } from "../domain/notebook.js"
@@ -219,7 +219,7 @@ export const analyzeReproducibility = (notebook: NotebookRaw): ReadonlyArray<str
     const cell = notebook.cells[i]
     if (!cell || cell.cell_type !== "code") continue
     const source = cellSource(cell)
-    const lineCount = source.split("\n").length
+    const lineCount = splitSourceLines(source).length
     if (lineCount > LONG_SOURCE_LINE_THRESHOLD) {
       if (warnings.length < MAX_ANALYSIS_WARNINGS) {
         warnings.push(`cell ${i}: source is ${lineCount} lines (consider splitting)`)

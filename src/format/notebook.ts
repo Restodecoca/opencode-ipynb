@@ -22,15 +22,15 @@ const renderCell = (
 ): string[] => {
   const out: string[] = []
   if (cell.cell_type === "markdown") {
-    out.push(cell.source.replace(/\n$/, ""))
+    out.push(normalizeNewlines(cell.source).replace(/\n$/, ""))
   } else if (cell.cell_type === "code") {
-    const source = cell.source.replace(/\n$/, "")
+    const source = normalizeNewlines(cell.source).replace(/\n$/, "")
     const fence = codeFence(source)
     out.push(`${fence}python`)
     out.push(source)
     out.push(fence)
   } else {
-    const source = cell.source.replace(/\n$/, "")
+    const source = normalizeNewlines(cell.source).replace(/\n$/, "")
     const fence = codeFence(source)
     out.push(fence)
     out.push(source)

@@ -48,7 +48,7 @@ const buildSuffix = (hint: TruncateHint, maxChars: number): string => {
 }
 
 export const truncate = (text: string, maxChars: number, hint: TruncateHint = "truncated"): TruncateResult => {
-  const originalLength = text.length
+  const originalLength = codePointLength(text)
   if (maxChars <= 0) {
     return { text: "", truncated: codePointLength(text) > 0, originalLength, finalLength: 0 }
   }
@@ -67,7 +67,7 @@ export const truncate = (text: string, maxChars: number, hint: TruncateHint = "t
       text: suffix,
       truncated: true,
       originalLength,
-      finalLength: suffix.length
+      finalLength: codePointLength(suffix)
     }
   }
   const result = sliceCodePoints(text, budget) + suffix
@@ -75,7 +75,7 @@ export const truncate = (text: string, maxChars: number, hint: TruncateHint = "t
     text: result,
     truncated: true,
     originalLength,
-    finalLength: result.length
+    finalLength: codePointLength(result)
   }
 }
 
@@ -87,7 +87,7 @@ export const truncatePreview = (text: string, maxChars: number): string => {
     return text
   }
   const suffix = "\n... (truncated)"
-  return sliceCodePoints(text, Math.max(0, maxChars - suffix.length)) + suffix
+  return sliceCodePoints(text, Math.max(0, maxChars - codePointLength(suffix))) + suffix
 }
 
 export const firstLine = (text: string): string => {

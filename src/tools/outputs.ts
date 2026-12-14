@@ -64,7 +64,7 @@ export const ipynbOutputsTool = tool({
         lines.push(`Outputs in \`${sanitizeInline(list.displayPath)}\`:`)
         lines.push("")
         if (list.entries.length === 0) {
-          lines.push(list.total === 0 ? "(no code cells with outputs)" : "(no entries in this page)")
+          lines.push(list.total === 0 ? "(no code cells)" : "(no entries in this page)")
         } else {
           lines.push("| cell | type | #outputs | hasError | hasImage | total bytes |")
           lines.push("| --- | --- | --- | --- | --- | --- |")
