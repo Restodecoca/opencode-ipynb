@@ -6,10 +6,14 @@
           "DomainReachable"
         ],
         "NoDuplicatesWithinEpoch": [
-          "SameEpochPair"
+          "SameEpochPair",
+          "EpochAdvanced",
+          "CrossEpochDup",
+          "WithinEpochDup"
         ],
         "DeliveredBounded": [
-          "DeliveredThree"
+          "DeliveredThree",
+          "WithinEpochDup"
         ],
         "Bounded": [
           "RingFilled"
@@ -53,6 +57,9 @@
         ],
         "NoDuplicatesWithinEpoch": [
           "WithinEpochDup"
+        ],
+        "DeliveredBounded": [
+          "WithinEpochDup"
         ]
       },
       "probes": [
@@ -79,7 +86,8 @@
           "DoneUnraised"
         ],
         "RaisedKeepsOriginal": [
-          "DoneRaised"
+          "DoneRaised",
+          "RestorePathReached"
         ],
         "NoSilentVanish": [
           "DoneAbsent"
@@ -145,7 +153,9 @@
     "NotebookExecutionSave": {
       "covers": {
         "TypeOK": [
-          "DomainReachable"
+          "DomainReachable",
+          "AbortedReached",
+          "SaveAfterExternal"
         ],
         "SavedVersionMatches": [
           "ChangingSaveReached",
@@ -201,7 +211,9 @@
     "NotebookWriteLock": {
       "covers": {
         "TypeOK": [
-          "DomainReachable"
+          "DomainReachable",
+          "StaleReachable",
+          "AbortReached"
         ],
         "MutualExclusion": [
           "HeldNonEmpty"

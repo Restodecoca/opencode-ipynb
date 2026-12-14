@@ -58,7 +58,6 @@ Spec == Init /\ [][Next]_<<seen, ring, ringEpochs, delivered, epochs>>
 
 TypeOK ==
   /\ ring \in Seq(Messages)
-  /\ Len(ring) <= Capacity
   /\ seen \subseteq Messages
   /\ Cardinality(seen) <= ClearThreshold
   /\ Len(ringEpochs) = Len(ring)

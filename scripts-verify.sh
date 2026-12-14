@@ -11,15 +11,15 @@ cleanup
 
 echo "== lean proofs =="
 if command -v lake >/dev/null 2>&1; then
-  if grep -RInE '(^|[^A-Za-z0-9_])(sorryAx|sorry|admit|native_decide|unsafe)([^A-Za-z0-9_]|$)' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
+  if ! python3 "$root/scripts/check-lean.py" "$root"; then
     echo "FAIL: Lean proofs contain an unproved or unsafe construct" >&2
     exit 1
   fi
-  if grep -RInE '(^|[^A-Za-z0-9_])axiom([^A-Za-z0-9_]|$)' "$root/proofs" --include='*.lean' | grep -v '/\.lake/'; then
-    echo "FAIL: Lean proofs declare a new axiom" >&2
+  (cd "$root/proofs" && lake build)
+  if ! python3 "$root/scripts/check-lean.py" "$root" --axioms; then
+    echo "FAIL: Lean kernel axiom audit failed" >&2
     exit 1
   fi
-  (cd "$root/proofs" && lake build)
 else
   echo "SKIP: lake not on PATH" >&2
   exit 1

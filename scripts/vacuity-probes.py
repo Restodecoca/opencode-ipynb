@@ -108,6 +108,14 @@ def check_inventory(specs: Path = SPECS, manifest_path: Path = MANIFEST) -> list
                         failures.append(
                             f"{name}.cfg {section} {invariant} references unknown probe {probe_name}"
                         )
+        referenced = {
+            probe_name
+            for covered_by in covers.values()
+            if isinstance(covered_by, list)
+            for probe_name in covered_by
+        }
+        for probe_name in sorted(probe_names - referenced):
+            failures.append(f"{name} probe {probe_name} is not referenced by any cover")
         for invariant, covered_by in covers.items():
             if invariant not in configured_names(cfg).get(
                 "INVARIANT", []

@@ -65,4 +65,7 @@ NoDuplicatesWithinEpoch ==
   \A i, j \in 1..Len(ring) :
     (ring[i] = ring[j] /\ ringEpochs[i] = ringEpochs[j]) => i = j
 
+DeliveredBounded ==
+  delivered <= Cardinality(seen) + ClearThreshold * epochs
+
 =====================================
