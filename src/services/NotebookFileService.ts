@@ -44,17 +44,22 @@ export interface NotebookFileServiceOptions {
 const locateTemp = async (
   known: string,
   base: string,
-  sink: WarningSink | undefined
+  sink: WarningSink | undefined,
+  allowedRoot?: string
 ): Promise<string | undefined> => {
+  const allowed = (candidate: string): boolean =>
+    allowedRoot === undefined || pathInside(allowedRoot, candidate)
   const exists = (candidate: string): Promise<boolean> =>
-    fsp.stat(candidate).then(
-      (stat) => stat.isFile(),
-      () => false
-    )
+    allowed(candidate)
+      ? fsp.stat(candidate).then(
+          (stat) => stat.isFile(),
+          () => false
+        )
+      : Promise.resolve(false)
   if (await exists(known)) return known
   const parent = path.dirname(known)
   const grandParent = path.dirname(parent)
-  const candidates = [path.join(grandParent, base)]
+  const candidates = [path.join(grandParent, base)].filter(allowed)
   const siblings = await fsp.readdir(grandParent, { withFileTypes: true }).catch((error: unknown) => {
     sink?.add(
       warningFrom(
@@ -66,7 +71,10 @@ const locateTemp = async (
     return []
   })
   for (const entry of siblings) {
-    if (entry.isDirectory()) candidates.push(path.join(grandParent, entry.name, base))
+    if (entry.isDirectory()) {
+      const candidate = path.join(grandParent, entry.name, base)
+      if (allowed(candidate)) candidates.push(candidate)
+    }
   }
   for (const candidate of candidates) {
     if (await exists(candidate)) return candidate
@@ -1025,14 +1033,12 @@ const buildFileService = (
                 })
               }
               const landed = await fsp.readFile(freshTarget, "utf8").catch((error: unknown) => {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-                  warningSink?.add(
-                    warningFrom("revision-check", error, `reading ${freshTarget} after the write`)
-                  )
-                }
+                warningSink?.add(
+                  warningFrom("revision-check", error, `reading ${freshTarget} after the write`)
+                )
                 return undefined
               })
-              if (landed !== undefined && landed !== serialized) {
+              if (landed === undefined || landed !== serialized) {
                 throw new NotebookValidationError({
                   message:
                     "another process rewrote the notebook right after the write",
@@ -1072,7 +1078,7 @@ const buildFileService = (
               }
             }
             const base = path.basename(tmp)
-            const relocated = await locateTemp(tmp, base, warningSink)
+            const relocated = await locateTemp(tmp, base, warningSink, root)
             if (relocated !== undefined && !found.has(relocated)) {
               try {
                 await fsp.unlink(relocated)

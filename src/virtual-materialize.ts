@@ -81,6 +81,7 @@ export const materializedPath = (filePath: string, root?: string): string => {
       return path.join(lexicalDir, fileNameFor(filePath))
     }
   } catch {
+    return path.join(realDir, fileNameFor(filePath))
   }
   return path.join(realDir, fileNameFor(filePath))
 }
@@ -199,7 +200,7 @@ const writeSidecar = async (
             )
             return undefined
           }))?.mode
-    if (mode !== undefined && (mode & 0o077) === 0) {
+    if (mode !== undefined && (mode & 0o777) === 0o600) {
       return trackSidecar(
         rootReal,
         actual,
