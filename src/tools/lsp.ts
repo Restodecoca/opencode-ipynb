@@ -3,6 +3,7 @@ import {
   sanitizeMarkdownInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
+import { promises as fsp } from "node:fs"
 import { z } from "zod"
 import {
   rethrowPermissionDenied,
@@ -13,7 +14,8 @@ import {
   diagnoseNotebook,
   diagnosticFallbackTempPath,
   diagnosticTempPath,
-  isPyrightAvailable
+  isPyrightAvailable,
+  resolvePyrightCommand
 } from "../notebook-diagnostics.js"
 import { loadNotebookDocument } from "../load-document.js"
 import {
@@ -71,7 +73,7 @@ export const ipynbLspTool = tool({
         output: truncateMarkdown(
           `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
           Math.min(
-            input.maxOutputChars ?? MAX_READ_RESPONSE_CHARS,
+            input.maxOutputChars ?? 6_000,
             MAX_READ_RESPONSE_CHARS
           ),
           "\n... (truncated)"
@@ -102,7 +104,7 @@ export const ipynbLspTool = tool({
           output: truncateMarkdown(
             `ipynb_lsp currently supports Python notebooks only (detected language: ${sanitizeMarkdownInline(document.languageId)}).`,
             Math.min(
-              input.maxOutputChars ?? MAX_READ_RESPONSE_CHARS,
+              input.maxOutputChars ?? 6_000,
               MAX_READ_RESPONSE_CHARS
             ),
             "\n... (truncated)"
@@ -212,6 +214,42 @@ export const ipynbLspTool = tool({
           action: "lsp",
           cause: err
         })
+      }
+      let pyrightBinary: string | undefined
+      try {
+        pyrightBinary = resolvePyrightCommand(pluginOpts.pyrightPath).command
+      } catch {
+        pyrightBinary = undefined
+      }
+      const pyrightExists =
+        pyrightBinary !== undefined &&
+        (await fsp.access(pyrightBinary).then(
+          () => true,
+          () => false
+        ))
+      if (
+        pyrightExists &&
+        pyrightBinary !== undefined &&
+        !lspPaths.includes(pyrightBinary)
+      ) {
+        const binaryPaths = await permissionAliases(pyrightBinary, [
+          context.directory,
+          context.worktree
+        ])
+        try {
+          await context.ask({
+            permission: "lsp",
+            patterns: [...binaryPaths],
+            always: [...binaryPaths],
+            metadata: { filePath: absolute, operation: "diagnostics-pyright" }
+          })
+        } catch (err) {
+          throw new PermissionDeniedError({
+            message: err instanceof Error ? err.message : String(err),
+            action: "lsp",
+            cause: err
+          })
+        }
       }
       if (
         !(await isPyrightAvailable(

@@ -26,6 +26,10 @@ export interface AliasResolutionOptions {
 const approvedAliasRegistry = new Map<string, Set<string>>()
 const MAX_ALIAS_REGISTRY = 2_048
 
+export const clearPermissionAliases = (): void => {
+  approvedAliasRegistry.clear()
+}
+
 export const recordPermissionAlias = (
   canonical: string,
   requested: string,
@@ -49,7 +53,12 @@ export const recordPermissionAlias = (
     approvedAliasRegistry.set(key, aliases)
   }
   for (const value of values) {
-    if (value !== key) aliases.add(value)
+    if (value === key) continue
+    if (aliases.size >= 64 && !aliases.has(value)) {
+      const oldest = aliases.values().next().value
+      if (oldest !== undefined) aliases.delete(oldest)
+    }
+    aliases.add(value)
   }
 }
 

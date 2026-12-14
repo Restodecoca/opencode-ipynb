@@ -12,9 +12,13 @@ import {
   sanitizeNotebookText
 } from "./notebook-diagnostics.js"
 import { loadNotebookDocument } from "./load-document.js"
-import { permissionAliases } from "./services/PermissionService.js"
+import {
+  clearPermissionAliases,
+  permissionAliases
+} from "./services/PermissionService.js"
 import { capDiagnosticMetadata } from "./utils/metadata.js"
 import { PermissionDeniedError } from "./domain/errors.js"
+import { sanitizeErrorText } from "./utils/markdown-safe.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -210,7 +214,7 @@ const plugin: Plugin.Plugin = {
             error instanceof Error ? error.message : String(error)
           appendResultText(
             result,
-            `Notebook LSP sidecar was not refreshed: ${message}`
+            `Notebook LSP sidecar was not refreshed: ${sanitizeErrorText(message)}`
           )
         }
       }
@@ -394,9 +398,9 @@ const plugin: Plugin.Plugin = {
           if (result) {
             appendResultText(
               result,
-              `Notebook diagnostics failed: ${
+              `Notebook diagnostics failed: ${sanitizeErrorText(
                 error instanceof Error ? error.message : String(error)
-              }`
+              )}`
             )
           }
         }
@@ -433,6 +437,7 @@ const plugin: Plugin.Plugin = {
             )
         )
       } finally {
+        clearPermissionAliases()
         for (const warning of sink.drain()) {
           console.warn(
             `[opencode-ipynb] ${warning.source}: ${warning.message}` +

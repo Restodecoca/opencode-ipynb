@@ -30,6 +30,7 @@ export interface V2ToolRegistration {
 
 export interface V2ToolLifecycle {
   disposed: boolean
+  readonly active?: Set<Promise<unknown>>
 }
 
 export interface V2FileContent {
@@ -42,6 +43,8 @@ export interface V2FileContent {
 export type V2Content =
   | { readonly type: "text"; readonly text: string }
   | V2FileContent
+
+import { sanitizeErrorText } from "./utils/markdown-safe.js"
 
 export interface V2ToolResult {
   readonly content: string | ReadonlyArray<V2Content>
@@ -95,61 +98,56 @@ const jsonSchemaFor = (
     additionalProperties?: boolean
   }
   const alternatives = conditionalRequirements[name]
-  const structural =
-    alternatives === undefined
-      ? {}
-      : name === "ipynb_read"
-        ? {
-            anyOf: [
-              { required: ["cellIndex"] },
-              { required: ["start", "end"] }
-            ]
+  const structuralByTool: Record<string, unknown> = {
+    ipynb_read: {
+      anyOf: [{ required: ["cellIndex"] }, { required: ["start", "end"] }]
+    },
+    ipynb_outputs: {
+      anyOf: [
+        {
+          properties: {
+            operation: { enum: ["read", "read_error", "clear_cell"] }
+          },
+          required: ["operation", "cellIndex"]
+        },
+        {
+          properties: {
+            operation: { enum: ["list", "clear_all"] }
           }
-        : name === "ipynb_outputs"
-          ? {
-              anyOf: [
-                {
-                  properties: {
-                    operation: { enum: ["read", "read_error", "clear_cell"] }
-                  },
-                  required: ["operation", "cellIndex"]
-                },
-                {
-                  properties: {
-                    operation: { enum: ["list", "clear_all"] }
-                  }
-                }
-              ]
-            }
-          : name === "ipynb_run"
-            ? {
-                anyOf: [
-                  {
-                    properties: { mode: { enum: ["cell", "from"] } },
-                    required: ["mode", "cellIndex"]
-                  },
-                  {
-                    properties: { mode: { enum: ["range"] } },
-                    required: ["mode", "start", "end"]
-                  },
-                  {
-                    properties: { mode: { enum: ["all"] } },
-                    required: ["mode"]
-                  }
-                ]
-              }
-            : {
-                anyOf: [
-                  {
-                    properties: { action: { enum: ["restart", "shutdown"] } },
-                    required: ["action", "filePath"]
-                  },
-                  {
-                    properties: { action: { enum: ["list", "status"] } },
-                    required: ["action"]
-                  }
-                ]
-              }
+        }
+      ]
+    },
+    ipynb_run: {
+      anyOf: [
+        {
+          properties: { mode: { enum: ["cell", "from"] } },
+          required: ["mode", "cellIndex"]
+        },
+        {
+          properties: { mode: { enum: ["range"] } },
+          required: ["mode", "start", "end"]
+        },
+        {
+          properties: { mode: { enum: ["all"] } },
+          required: ["mode"]
+        }
+      ]
+    },
+    ipynb_kernel: {
+      anyOf: [
+        {
+          properties: { action: { enum: ["restart", "shutdown"] } },
+          required: ["action", "filePath"]
+        },
+        {
+          properties: { action: { enum: ["list", "status"] } },
+          required: ["action"]
+        }
+      ]
+    }
+  }
+  const structural =
+    alternatives === undefined ? {} : (structuralByTool[name] ?? {})
   return {
     ...generated,
     ...(strict.additionalProperties === false ? { additionalProperties: false } : {}),
@@ -275,8 +273,8 @@ const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
   const rendered = warnings
     .map(
       (warning) =>
-        `warning [${warning.source}]: ${warning.message}` +
-        (warning.detail === undefined ? "" : ` (${warning.detail})`)
+        `warning [${warning.source}]: ${sanitizeErrorText(warning.message)}` +
+        (warning.detail === undefined ? "" : ` (${sanitizeErrorText(warning.detail)})`)
     )
     .join("\n")
   if (typeof result === "string") return `${result}\n\n${rendered}`
@@ -316,6 +314,7 @@ export const toV2Tool = (
         : { permission: registration.permission })
     },
     async execute(rawInput, context) {
+      const run = (async (): Promise<V2ToolResult> => {
       if (isDisposed()) {
         const message = "the plugin registration was disposed; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
@@ -357,6 +356,13 @@ export const toV2Tool = (
       const warnings = sink.drain()
       if (warnings.length === 0) return toV2Result(result)
       return toV2Result(appendWarnings(result, warnings) as never)
+      })()
+      lifecycle?.active?.add(run)
+      try {
+        return await run
+      } finally {
+        lifecycle?.active?.delete(run)
+      }
     }
   }
 }
@@ -367,7 +373,7 @@ export const registerV2Tools = async (
   pluginOptions: unknown = context.options,
   onSessionLocation?: (location: SessionLocation) => void
 ) => {
-  const lifecycle: V2ToolLifecycle = { disposed: false }
+  const lifecycle: V2ToolLifecycle = { disposed: false, active: new Set() }
   const registration = await context.tool.transform((editor) => {
     for (const entry of registrations) {
       editor.add(
@@ -387,6 +393,7 @@ export const registerV2Tools = async (
     dispose: async (): Promise<void> => {
       if (disposal !== undefined) return disposal
       lifecycle.disposed = true
+      await Promise.allSettled([...(lifecycle.active ?? [])])
       disposal = registration.dispose()
       await disposal
     }
