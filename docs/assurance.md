@@ -131,6 +131,9 @@ an executable check, a CI job, or a documented disposition.
 - host permission prompts and OpenCode session lifecycle;
 - Windows junction/symlink races and macOS filesystem spelling;
 - real nbclient/Jupyter kernel behavior and process cleanup after `setsid`;
+  Linux enables child-subreaper mode for double-forked descendants and Windows
+  watches the parent handle, while already-reparented daemons remain outside the
+  portable process-tree model;
 - `ipynb_lsp` diagnostics when pyright is absent, times out, or returns output
   the wrapper cannot parse (reported as skipped, never as clean);
 - memory exhaustion at the 50 MiB notebook limit: the read path rejects an

@@ -6,9 +6,9 @@
 
 - Session-relative paths now use the session directory while worktree confinement
   still uses the project root.
-- Tool reads are bound to the approved canonical path; downstream edit, shell,
-  and LSP permission checks retain the absolute, relative, and `./` alias
-  spellings. The `execute.after` hook refreshes sidecars and diagnostics from the
+- Tool reads are bound to the approved canonical path and its approved
+  device/inode identity; downstream edit, shell, and LSP permission checks
+  retain the absolute, relative, and `./` alias spellings. The `execute.after` hook refreshes sidecars and diagnostics from the
   canonical result path instead of a re-resolved alias.
 - Warm-kernel aliases survive an implicit restart and a repointed alias shuts
   down the kernel recorded for that spelling rather than the new target.
@@ -73,14 +73,15 @@
   plugin unload.
 - Warm kernels are not started when every selected cell is empty or skipped;
   the Linux helper becomes a child subreaper so double-forked descendants are
-  cleaned up; aborted queued requests emit a cancel message; disposal rejects
-  new work; `ipynb_lsp` enforces the documented 6 000-character default and
+  cleaned up; the Windows helper waits on the parent process handle; aborted
+  queued requests emit a cancel message; disposal rejects new work; `ipynb_lsp` enforces the documented 6 000-character default and
   120 000-character hard cap and requests permission for the resolved pyright
   binary.
 - CommonMark handling also covers multiple leading BOMs, HTML5 numeric entity
   replacement rules, type 3/4/5/7 HTML blocks and `--!>` comments, unquoted
   `src` attributes, raw-text elements, long protected destinations, and
-  blockquote marker stripping only inside blockquotes. Export accepts base64url
+  blockquote marker stripping only inside blockquotes, and reference definitions
+  are rewritten once instead of duplicating each data URI per occurrence. Export accepts base64url
   and full base64 data URIs and escapes YAML control characters; MIME JSON
   detection matches nbformat's case-sensitive check; truncation lengths use
   code points; attachment filenames are bounded by UTF-8 bytes and trim trailing
