@@ -12,7 +12,7 @@ const MAX_INLINE_DELIMITERS = 4_000
 const MAX_CONTAINER_DEPTH = 64
 const MAX_CONTAINER_MARKERS = 512
 const MAX_LEADING_INDENT = 64
-const MAX_PROTECTED_SPAN = 4_096
+const MAX_PROTECTED_SPAN = 16_384
 const MAX_PROTECT_SCAN = 8_000_000
 
 const isPunctuation = (code: number): boolean =>
@@ -502,23 +502,50 @@ const decodeAttachmentName = (raw: string): string => {
   }
 }
 
-const decodeHtmlEntities = (value: string): string =>
-  value.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z][a-z0-9]*));/gi, (match, hex, decimal, name) => {
-    if (hex !== undefined) {
-      const code = Number.parseInt(hex, 16)
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : match
-    }
-    if (decimal !== undefined) {
-      const code = Number.parseInt(decimal, 10)
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : match
-    }
-    const decoded = decodeNamedCharacterReference(String(name))
-    return decoded === false ? match : decoded
+const C1_REPLACEMENTS: ReadonlyArray<number | undefined> = (() => {
+  const mapped: Array<number | undefined> = new Array(0x20).fill(undefined)
+  const values = [
+    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178
+  ]
+  values.forEach((value, index) => {
+    mapped[index] = value
   })
+  return mapped
+})()
+
+const decodeNumericReference = (code: number): string => {
+  if (
+    !Number.isFinite(code) ||
+    code === 0 ||
+    code > 0x10ffff ||
+    (code >= 0xd800 && code <= 0xdfff)
+  ) {
+    return "\uFFFD"
+  }
+  if (code >= 0x80 && code <= 0x9f) {
+    const mapped = C1_REPLACEMENTS[code - 0x80]
+    if (mapped !== undefined) return String.fromCodePoint(mapped)
+  }
+  return String.fromCodePoint(code)
+}
+
+const decodeHtmlEntities = (value: string): string =>
+  value.replace(
+    /&(?:#x([0-9a-f]+);?|#([0-9]+);?|([a-z][a-z0-9]*);)/gi,
+    (match, hex, decimal, name) => {
+      if (hex !== undefined) {
+        return decodeNumericReference(Number.parseInt(String(hex), 16))
+      }
+      if (decimal !== undefined) {
+        return decodeNumericReference(Number.parseInt(String(decimal), 10))
+      }
+      const decoded = decodeNamedCharacterReference(String(name))
+      return decoded === false ? match : decoded
+    }
+  )
 
 interface Replacement {
   readonly start: number
@@ -551,6 +578,7 @@ interface HtmlImageTag {
   readonly srcStart: number
   readonly srcEnd: number
   readonly value: string
+  readonly quoted: boolean
 }
 
 const omitted = (name: string, reason: string): string =>
@@ -676,7 +704,12 @@ const findTagEnd = (
 
 const parseSrcAttribute = (
   tag: string
-): { readonly start: number; readonly end: number; readonly value: string } | undefined => {
+): {
+  readonly start: number
+  readonly end: number
+  readonly value: string
+  readonly quoted: boolean
+} | undefined => {
   let index = 4
   while (index < tag.length) {
     while (index < tag.length && /\s/.test(tag[index]!)) index += 1
@@ -691,7 +724,8 @@ const parseSrcAttribute = (
     let start: number
     let end: number
     const quote = tag[index]
-    if (quote === '"' || quote === "'") {
+    const quoted = quote === '"' || quote === "'"
+    if (quoted) {
       start = index + 1
       end = tag.indexOf(quote, start)
       if (end < 0) return undefined
@@ -702,7 +736,12 @@ const parseSrcAttribute = (
       end = index
     }
     if (name === "src") {
-      return { start, end, value: decodeHtmlEntities(tag.slice(start, end)) }
+      return {
+        start,
+        end,
+        value: decodeHtmlEntities(tag.slice(start, end)),
+        quoted
+      }
     }
   }
   return undefined
@@ -710,18 +749,24 @@ const parseSrcAttribute = (
 
 const findHtmlImages = (raw: string): HtmlImageTag[] => {
   const images: HtmlImageTag[] = []
-  const lowerRaw = raw.toLowerCase()
+  const lowerRaw = raw.replace(/[A-Z]/g, (char) =>
+    String.fromCharCode(char.charCodeAt(0) + 32)
+  )
   let position = 0
   while (position < raw.length) {
     const open = raw.indexOf("<", position)
     if (open < 0) break
     if (raw.startsWith("<!--", open)) {
       const close = raw.indexOf("-->", open + 4)
-      position = close < 0 ? raw.length : close + 3
+      const closeBang = raw.indexOf("--!>", open + 4)
+      if (close < 0 && closeBang < 0) position = raw.length
+      else if (close < 0) position = closeBang + 4
+      else if (closeBang < 0 || close < closeBang) position = close + 3
+      else position = closeBang + 4
       continue
     }
-    const lower = lowerRaw.slice(open, open + 10)
-    const rawElement = /^<(script|style|textarea|title)\b/.exec(lower)
+    const lower = lowerRaw.slice(open, open + 12)
+    const rawElement = /^<(script|style|textarea|title|xmp|plaintext|template|iframe)\b/.exec(lower)
     if (rawElement !== null) {
       const close = lowerRaw.indexOf(`</${rawElement[1]}>`, open + rawElement[0].length)
       position = close < 0 ? raw.length : close + rawElement[1]!.length + 3
@@ -742,7 +787,8 @@ const findHtmlImages = (raw: string): HtmlImageTag[] => {
           end,
           srcStart: open + src.start,
           srcEnd: open + src.end,
-          value: src.value
+          value: src.value,
+          quoted: src.quoted
         })
       }
       position = end
@@ -809,15 +855,24 @@ const htmlImageReplacements = (
   const start = nodeStart + positionOffset
   const end = nodeEnd + positionOffset
   const raw = source.slice(start, end)
-  const stripped = stripBlockquoteMarkers(raw)
+  let stripped: StrippedHtml | undefined
+  if (/(?:^|\n)[ \t]{0,3}>/.test(raw)) {
+    const candidate = stripBlockquoteMarkers(raw)
+    const expected = (node.value ?? "").replace(/\r\n?/g, "\n")
+    if (candidate.text.replace(/\r\n?/g, "\n") === expected) {
+      stripped = candidate
+    }
+  }
+  const text = stripped?.text ?? raw
+  const mapOffset = (index: number): number =>
+    stripped === undefined ? index : mappedOffset(stripped.map, index)
   const replacements: Replacement[] = []
-  for (const image of findHtmlImages(stripped.text)) {
+  for (const image of findHtmlImages(text)) {
     const name = decodeAttachmentName(image.value.slice("attachment:".length))
     const resolved = resolve(name)
     if (resolved === undefined) continue
-    const imageStart = start + mappedOffset(stripped.map, image.start)
-    const imageEnd =
-      start + mappedOffset(stripped.map, image.end - 1) + 1
+    const imageStart = start + mapOffset(image.start)
+    const imageEnd = start + mapOffset(image.end - 1) + 1
     const omittedText = replacementText(name, resolved)
     if (omittedText !== undefined) {
       replacements.push({
@@ -827,10 +882,11 @@ const htmlImageReplacements = (
       })
       continue
     }
+    const escaped = escapeHtmlAttribute(resolved as string)
     replacements.push({
-      start: start + mappedOffset(stripped.map, image.srcStart),
-      end: start + mappedOffset(stripped.map, image.srcEnd - 1) + 1,
-      text: escapeHtmlAttribute(resolved as string)
+      start: start + mapOffset(image.srcStart),
+      end: start + mapOffset(image.srcEnd - 1) + 1,
+      text: image.quoted ? escaped : `"${escaped}"`
     })
   }
   return replacements
@@ -941,7 +997,7 @@ const codeRanges = (source: string): CodeRange[] => {
     }
     if (html !== undefined) {
       if (html === "comment") {
-        if (text.includes("-->")) html = undefined
+        if (text.includes("-->") || text.includes("--!>")) html = undefined
       } else if (html === "declaration") {
         if (text.includes(">")) html = undefined
       } else if (html === "cdata") {
@@ -958,7 +1014,9 @@ const codeRanges = (source: string): CodeRange[] => {
     }
     const htmlStart = stripped.trimStart()
     if (htmlStart.startsWith("<!--")) {
-      if (!htmlStart.includes("-->")) html = "comment"
+      if (!htmlStart.includes("-->") && !htmlStart.includes("--!>")) {
+        html = "comment"
+      }
       offset += line.length
       continue
     }
@@ -977,7 +1035,7 @@ const codeRanges = (source: string): CodeRange[] => {
       offset += line.length
       continue
     }
-    const raw = /^<(script|style|pre|textarea)\b/i.exec(htmlStart)
+    const raw = /^<(script|style|pre|textarea|xmp|plaintext|template|iframe)\b/i.exec(htmlStart)
     if (raw !== null) {
       html = { tag: raw[1]!.toLowerCase() }
       offset += line.length
@@ -1121,7 +1179,10 @@ const collectReplacements = (
       if (rawTextTag !== undefined) {
         if (lower.includes(`</${rawTextTag}`)) rawTextTag = undefined
       } else {
-        const open = /^<(script|style|textarea|title)\b/i.exec(value)
+        const open =
+          /^<(script|style|textarea|title|xmp|plaintext|template|iframe)\b/i.exec(
+            value
+          )
         if (open !== null) {
           const tag = open[1]!.toLowerCase()
           if (!lower.includes(`</${tag}`)) rawTextTag = tag
@@ -1161,7 +1222,7 @@ export const expandMarkdownAttachments = (
   const bounded = boundedSource(source)
   if (bounded === undefined) return source
   const positionOffset = source.startsWith("\uFEFF") ? 1 : 0
-  const parseInput = positionOffset === 0 ? bounded : bounded.slice(1)
+  const parseInput = bounded
   let root: MarkdownNode
   try {
     root = fromMarkdown(parseInput) as unknown as MarkdownNode

@@ -68,15 +68,25 @@ export interface NotebookExportServiceShape {
 const realTarget = async (target: string): Promise<string> =>
   resolveDeepReal(path.resolve(target))
 
-const yamlScalar = (s: string): string =>
-  '"' +
-  s
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\r/g, "\\r")
-    .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t") +
-  '"'
+const yamlScalar = (value: string): string => {
+  let out = '"'
+  for (const char of value) {
+    const code = char.codePointAt(0)!
+    if (char === "\\") out += "\\\\"
+    else if (char === '"') out += '\\"'
+    else if (char === "\r") out += "\\r"
+    else if (char === "\n") out += "\\n"
+    else if (char === "\t") out += "\\t"
+    else if (code < 0x20 || code === 0x7f) {
+      out += `\\x${code.toString(16).padStart(2, "0")}`
+    } else if (code === 0x85) out += "\\N"
+    else if (code === 0x2028) out += "\\L"
+    else if (code === 0x2029) out += "\\P"
+    else if (code === 0xfeff) out += "\\uFEFF"
+    else out += char
+  }
+  return `${out}"`
+}
 
 const buildFrontMatter = (params: {
   readonly displayPath: string
@@ -203,13 +213,22 @@ const makeExportImpl = (
         mime: string,
         value: string
       ): { uri: string; omitted: boolean; reason?: string } => {
-        const payload = value.replace(/[\t\n\r ]+/g, "")
-        if (
-          payload.length % 4 !== 0 ||
-          !/^[A-Za-z0-9+/]*={0,2}$/.test(payload)
-        ) {
+        let payload = value.trim()
+        const dataUri = /^data:[^,]*;base64,(.*)$/is.exec(payload)
+        if (dataUri !== null) payload = dataUri[1]!
+        payload = payload
+          .replace(/[\t\n\r ]+/g, "")
+          .replace(/-/g, "+")
+          .replace(/_/g, "/")
+          .replace(/=+$/, "")
+        if (!/^[A-Za-z0-9+/]*$/.test(payload)) {
           return { uri: "", omitted: true, reason: "invalid base64 payload" }
         }
+        const remainder = payload.length % 4
+        if (remainder === 1) {
+          return { uri: "", omitted: true, reason: "invalid base64 payload" }
+        }
+        if (remainder !== 0) payload += "=".repeat(4 - remainder)
         const prefix = `data:${mime};base64,`
         const projected = prefix.length + payload.length
         if (attachmentChars + projected > MAX_EXPORT_ATTACHMENT_CHARS) {
