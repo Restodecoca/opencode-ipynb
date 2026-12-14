@@ -213,6 +213,7 @@ const withTimeout = <T>(
 export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShape => {
   const states = new Map<string, KernelState>()
   const canonicalAliases = new Map<string, string>()
+  let disposed = false
 
   const forgetState = (filePath: string): void => {
     states.delete(filePath)
@@ -653,6 +654,12 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     if (existing && existing.alive) {
       await killKernelUnlocked(filePath)
     }
+    if (disposed) {
+      throw new PythonRunnerError({
+        message: "kernel manager was disposed",
+        detail: `filePath=${filePath}`
+      })
+    }
     if (existing && !existing.alive) {
       forgetState(filePath)
     }
@@ -804,6 +811,12 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       readonly aliasPath?: string
     }
   ) {
+      if (disposed) {
+        return yield* new PythonRunnerError({
+          message: "kernel manager was disposed",
+          detail: `filePath=${filePath}`
+        })
+      }
       if (options?.signal?.aborted) {
         return yield* new PythonRunnerError({
           message: "warm kernel request aborted",
@@ -907,6 +920,17 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
             }
             const onAbort = () => {
               if (requestClosed) return
+              const stdin = state.proc.stdin
+              if (stdin?.writable) {
+                try {
+                  stdin.write(JSON.stringify({ mode: "cancel", id }) + "\n")
+                } catch (error) {
+                  record(
+                    state,
+                    warningFrom("cleanup", error, `cancelling request ${id}`)
+                  )
+                }
+              }
               cleanupRequest()
               stopKernelIfIdle(kernelPath, state)
               reject(
@@ -1051,6 +1075,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
 
   const disposeAll = (): Effect.Effect<void, never> =>
     Effect.promise(async () => {
+      disposed = true
       const all = Array.from(states.keys())
       await Promise.all(all.map((k) => killKernel(k)))
       states.clear()

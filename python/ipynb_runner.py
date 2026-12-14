@@ -206,6 +206,18 @@ def _descendant_pids(root_pid: int) -> List[int]:
     return found
 
 
+def _become_subreaper() -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(36, 1, 0, 0, 0)
+    except Exception:
+        pass
+
+
 def _kill_kernel_process_group(
     client: Any, kernel_pid: Optional[int] = None
 ) -> None:
@@ -221,7 +233,15 @@ def _kill_kernel_process_group(
     if pid is None:
         return
     kill_signal = getattr(signal, "SIGKILL", signal.SIGTERM)
-    descendants = _descendant_pids(pid)
+    descendants = list(_descendant_pids(pid))
+    helper_pid = os.getpid()
+    if helper_pid != pid:
+        extra = [
+            child
+            for child in _descendant_pids(helper_pid)
+            if child != helper_pid and child != pid and child not in descendants
+        ]
+        descendants.extend(extra)
     for child in reversed(descendants):
         try:
             os.kill(child, kill_signal)
@@ -694,71 +714,71 @@ def _run_nbclient(
     kernel_name = _resolve_kernel_name(req, nb) or "python3"
     durations_ms: Dict[int, int] = {}
     client: Any = None
-    try:
-        client = NotebookClient(
-            nb,
-            timeout=timeout_s,
-            kernel_name=kernel_name,
-            resources={
-                "metadata": {"path": os.path.dirname(os.path.abspath(file_path)) or "."}
-            },
-        )
-        # nbclient 0.11's `execute(cells=...)` accidentally leaks the kwarg
-        # into the kernel subprocess Popen call. Execute the selected cells
-        # explicitly so mode=cell/range/from never runs cells outside the
-        # requested slice.
-        global _ACTIVE_CLIENT
-        _ACTIVE_CLIENT = client
-        kernel_pid: Optional[int] = None
-        with client.setup_kernel(env=_kernel_env(req)):
-            kernel_pid = _kernel_pid(client)
-            try:
-                for idx in executable_cells:
-                    if time.monotonic() > deadline:
-                        _kill_kernel_process_group(client, kernel_pid)
-                        return _error_response(
-                            req,
-                            started,
-                            "CellExecutionError",
-                            "CellTimeoutError",
-                            "the one-shot request exceeded its total deadline",
-                            idx,
-                        )
-                    cell_start = time.monotonic()
-                    client.execute_cell(nb.cells[idx], idx)
-                    durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
-                _kill_kernel_process_group(client, kernel_pid)
-            except Exception:
-                # Kill descendants while the kernel is still alive: after
-                # nbclient's cleanup they are reparented and the walk misses
-                # detached (setsid) children.
-                _kill_kernel_process_group(client, kernel_pid)
-                raise
-    except Exception as exc:
-        _kill_kernel_process_group(client)
-        failing_cell_index = getattr(exc, "cell_index", None)
-        if not isinstance(failing_cell_index, int) or failing_cell_index < 0:
-            msg = str(exc)
-            for idx in target_code_cells:
-                cell = nb.cells[idx]
-                src = cell.get("source", "")
-                if isinstance(src, list):
-                    src = "".join(src)
-                if src and src.strip() in msg:
-                    failing_cell_index = idx
-                    break
-            else:
-                failing_cell_index = target_code_cells[0] if target_code_cells else -1
-        return _error_response(
-            req,
-            started,
-            "CellExecutionError",
-            type(exc).__name__,
-            str(exc),
-            failing_cell_index,
-            traceback.format_exception(exc),
-        )
-
+    if executable_cells:
+        try:
+            client = NotebookClient(
+                nb,
+                timeout=timeout_s,
+                kernel_name=kernel_name,
+                resources={
+                    "metadata": {"path": os.path.dirname(os.path.abspath(file_path)) or "."}
+                },
+            )
+            # nbclient 0.11's `execute(cells=...)` accidentally leaks the kwarg
+            # into the kernel subprocess Popen call. Execute the selected cells
+            # explicitly so mode=cell/range/from never runs cells outside the
+            # requested slice.
+            global _ACTIVE_CLIENT
+            _ACTIVE_CLIENT = client
+            kernel_pid: Optional[int] = None
+            with client.setup_kernel(env=_kernel_env(req)):
+                kernel_pid = _kernel_pid(client)
+                try:
+                    for idx in executable_cells:
+                        if time.monotonic() > deadline:
+                            _kill_kernel_process_group(client, kernel_pid)
+                            return _error_response(
+                                req,
+                                started,
+                                "CellExecutionError",
+                                "CellTimeoutError",
+                                "the one-shot request exceeded its total deadline",
+                                idx,
+                            )
+                        cell_start = time.monotonic()
+                        client.execute_cell(nb.cells[idx], idx)
+                        durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
+                    _kill_kernel_process_group(client, kernel_pid)
+                except Exception:
+                    # Kill descendants while the kernel is still alive: after
+                    # nbclient's cleanup they are reparented and the walk misses
+                    # detached (setsid) children.
+                    _kill_kernel_process_group(client, kernel_pid)
+                    raise
+        except Exception as exc:
+            _kill_kernel_process_group(client)
+            failing_cell_index = getattr(exc, "cell_index", None)
+            if not isinstance(failing_cell_index, int) or failing_cell_index < 0:
+                msg = str(exc)
+                for idx in target_code_cells:
+                    cell = nb.cells[idx]
+                    src = cell.get("source", "")
+                    if isinstance(src, list):
+                        src = "".join(src)
+                    if src and src.strip() in msg:
+                        failing_cell_index = idx
+                        break
+                else:
+                    failing_cell_index = target_code_cells[0] if target_code_cells else -1
+            return _error_response(
+                req,
+                started,
+                "CellExecutionError",
+                type(exc).__name__,
+                str(exc),
+                failing_cell_index,
+                traceback.format_exception(exc),
+            )
     outputs: List[Dict[str, Any]] = []
     for i in cell_indexes:
         cell = nb.cells[i]
@@ -1047,6 +1067,7 @@ def _run_serve_request(
 def _start_request_reader(
     client: Any,
     preempt: threading.Event,
+    cancelled: "set[int]",
 ) -> "queue.Queue[Optional[Dict[str, Any]]]":
     """Read requests on one thread so a queued shutdown can preempt a cell.
 
@@ -1071,6 +1092,11 @@ def _start_request_reader(
                 req = json.loads(line)
             except Exception:
                 requests.put({"__invalid_json__": line})
+                continue
+            if isinstance(req, dict) and req.get("mode") == "cancel":
+                req_id = req.get("id")
+                if isinstance(req_id, int):
+                    cancelled.add(req_id)
                 continue
             if isinstance(req, dict) and req.get("mode") == "shutdown":
                 # Kill only if the loop is busy with a cell; the loop clears the
@@ -1230,7 +1256,8 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
     _write_response(ready_response)
 
     busy = threading.Event()
-    incoming = _start_request_reader(client, busy)
+    cancelled: "set[int]" = set()
+    incoming = _start_request_reader(client, busy, cancelled)
     requests_handled = 0
     try:
         while True:
@@ -1266,6 +1293,10 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
             mode = req.get("mode")
             if mode == "shutdown":
                 break
+            req_id_value = req.get("id")
+            if isinstance(req_id_value, int) and req_id_value in cancelled:
+                cancelled.discard(req_id_value)
+                continue
             request_nonce = req.get("nonce")
             if not isinstance(request_nonce, str):
                 request_nonce = None
@@ -1313,6 +1344,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
 
 
 def _run() -> int:
+    _become_subreaper()
     started = time.time()
     try:
         req = _read_first_request()

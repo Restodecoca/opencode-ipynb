@@ -156,7 +156,13 @@ export const ipynbRunTool = tool({
       )
       lines.push(`Saved: ${result.saved}`)
       if (usedWarmKernel) {
-        const k = services.kernel.list().find((it) => it.filePath === result.kernelPath)
+        const lexicalPath = path.resolve(context.directory, input.filePath)
+        const k = services.kernel
+          .list()
+          .find(
+            (it) =>
+              it.filePath === result.kernelPath || it.filePath === lexicalPath
+          )
         if (k) {
           lines.push(`Kernel: warm pid=${k.pid} requestsHandled=${k.requestsHandled}`)
         }
