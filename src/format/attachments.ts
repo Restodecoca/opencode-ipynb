@@ -682,12 +682,41 @@ const definitionUrlSpan = (
   }
   if (labelEnd < 0) return undefined
   index = labelEnd + 2
-  while (index < raw.length && /\s/.test(raw[index]!)) index += 1
+  let atLineStart = false
+  while (index < raw.length) {
+    const char = raw[index]
+    if (char === "\n" || char === "\r") {
+      atLineStart = true
+      index += 1
+      continue
+    }
+    if (char === " " || char === "\t") {
+      index += 1
+      continue
+    }
+    if (atLineStart && char === ">") {
+      index += 1
+      if (raw[index] === " " || raw[index] === "\t") index += 1
+      atLineStart = true
+      continue
+    }
+    break
+  }
   if (index >= raw.length) return undefined
   if (raw[index] === "<") {
-    const close = raw.indexOf(">", index + 1)
-    if (close < 0) return undefined
-    return { start: start + index, end: start + close + 1 }
+    let close = index + 1
+    while (close < raw.length) {
+      const char = raw[close]
+      if (char === "\\" && close + 1 < raw.length) {
+        close += 2
+        continue
+      }
+      if (char === ">") {
+        return { start: start + index, end: start + close + 1 }
+      }
+      close += 1
+    }
+    return undefined
   }
   const urlStart = index
   while (index < raw.length && !/\s/.test(raw[index]!)) index += 1

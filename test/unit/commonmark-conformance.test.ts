@@ -281,6 +281,38 @@ describe("CommonMark image conformance", () => {
     ).toBe('[r]: resolved:r.png "title"\n\n![x][r]')
   })
 
+  it("rewrites escaped angle destinations without leaving trailing bytes", () => {
+    const source = "[r]: <attachment:a\\>b.png>\n\n![x][r]"
+    const rendered = expandMarkdownAttachments(
+      source,
+      (name) => `https://example.test/${name}`
+    )
+    expect(rendered).toBe(
+      "[r]: <https://example.test/a%3Eb.png>\n\n![x][r]"
+    )
+    const root = fromMarkdown(rendered) as any
+    const definition = root.children.find(
+      (child: any) => child.type === "definition"
+    )
+    expect(definition?.url).toBe("https://example.test/a%3Eb.png")
+  })
+
+  it("rewrites multiline reference definitions inside blockquotes", () => {
+    const source = "> [r]:\n> attachment:x.png\n>\n> ![x][r]"
+    const rendered = expandMarkdownAttachments(
+      source,
+      (name) => `https://example.test/${name}`
+    )
+    expect(rendered).toBe(
+      "> [r]:\n> https://example.test/x.png\n>\n> ![x][r]"
+    )
+    const root = fromMarkdown(rendered) as any
+    const definition = root.children[0]?.children.find(
+      (child: any) => child.type === "definition"
+    )
+    expect(definition?.url).toBe("https://example.test/x.png")
+  })
+
   it("decodes HTML numeric references with HTML5 replacement rules", () => {
     const names: string[] = []
     expandMarkdownAttachments(
