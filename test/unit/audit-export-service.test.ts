@@ -299,7 +299,7 @@ describe("NotebookExportService > attachment budget", () => {
 describe("NotebookExportService > attachment scanning budget", () => {
   it("bounds work for unclosed image starts instead of rescanning the rest of the cell", async () => {
     const source = "![".repeat(80_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const { result, directory } = await exportCells(
       [
         {
@@ -312,7 +312,8 @@ describe("NotebookExportService > attachment scanning budget", () => {
       "markdown"
     )
     try {
-      const elapsed = performance.now() - started
+      const used = process.cpuUsage(started)
+      const elapsed = (used.user + used.system) / 1000
       expect(result.rendered).not.toContain("data:image/png;base64")
       expect(elapsed).toBeLessThan(5_000)
     } finally {

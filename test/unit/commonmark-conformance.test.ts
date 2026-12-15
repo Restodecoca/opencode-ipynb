@@ -2,6 +2,11 @@ import { describe, expect, it } from "bun:test"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { expandMarkdownAttachments } from "../../src/format/attachments.js"
 
+const cpuMsSince = (start: ReturnType<typeof process.cpuUsage>): number => {
+  const used = process.cpuUsage(start)
+  return (used.user + used.system) / 1000
+}
+
 const parser = `
 import json
 import sys
@@ -539,9 +544,9 @@ describe("CommonMark image conformance", () => {
       "<a".repeat(500_000)
     ]
     for (const source of cases) {
-      const started = performance.now()
+      const started = process.cpuUsage()
       expandMarkdownAttachments(source, (name) => `resolved:${name}`)
-      expect(performance.now() - started).toBeLessThan(5_000)
+      expect(cpuMsSince(started)).toBeLessThan(5_000)
     }
   })
 
@@ -576,18 +581,18 @@ describe("CommonMark image conformance", () => {
 
   it("skips deeply nested image brackets before micromark can go quadratic", () => {
     const nested = "![".repeat(4_000) + "x" + "](attachment:x.png)".repeat(4_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const out = expandMarkdownAttachments(nested, (name) => `resolved:${name}`)
     expect(out).toBe(nested)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("skips deeply nested list markers without superlinear parsing", () => {
     const source = "- ".repeat(4_000) + "![x](attachment:x.png)"
-    const started = performance.now()
+    const started = process.cpuUsage()
     const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
     expect(out).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("skips indentation-created deeply nested lists", () => {
@@ -597,10 +602,10 @@ describe("CommonMark image conformance", () => {
           { length: 500 },
           (_, index) => `${prefix}${"  ".repeat(index)}- item`
         ).join("\n") + "\n![x](attachment:a.png)\n"
-      const started = performance.now()
+      const started = process.cpuUsage()
       const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
       expect(out).toBe(source)
-      expect(performance.now() - started).toBeLessThan(2_000)
+      expect(cpuMsSince(started)).toBeLessThan(2_000)
     }
   })
 
@@ -629,37 +634,37 @@ describe("CommonMark image conformance", () => {
   it("skips repeated near-limit emphasis runs", () => {
     const source =
       ("*".repeat(4_095) + "a").repeat(30) + " ![x](attachment:x.png)"
-    const started = performance.now()
+    const started = process.cpuUsage()
     const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
     expect(out).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("skips oversized image-marker runs without parsing them", () => {
     const prefix = "*a".repeat(3_999)
     const source = `${prefix} ${"![".repeat(5_000)} ![x](attachment:x.png)`
     let calls = 0
-    const started = performance.now()
+    const started = process.cpuUsage()
     const out = expandMarkdownAttachments(source, (name) => {
       calls += 1
       return `resolved:${name}`
     })
     expect(out).toBe(source)
     expect(calls).toBe(0)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("skips pathologically nested blockquotes via the guard", () => {
     const source = `${">".repeat(40_000)} ![deep](attachment:deep.png)\n`
     let calls = 0
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(source, (name) => {
       calls += 1
       return `resolved:${name}`
     })
     expect(calls).toBe(0)
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds parser work for deeply indented lists", () => {
@@ -667,35 +672,35 @@ describe("CommonMark image conformance", () => {
       { length: 300 },
       (_, index) => `${"  ".repeat(index)}- item`
     ).join("\n")}\n![deep](attachment:deep.png)\n`
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toContain("resolved:deep.png")
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds parser work for unbalanced inline emphasis", () => {
     const source = `${"*".repeat(400_000)}x${"*".repeat(400_000)}`
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds parser work for very long flat lists", () => {
     const source = `1. item\n`.repeat(30_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds tab-separated deep containers", () => {
@@ -703,37 +708,37 @@ describe("CommonMark image conformance", () => {
       `${"-\\t".repeat(8_000)}x`,
       `${">\\t".repeat(100_000)}x`
     ]) {
-      const started = performance.now()
+      const started = process.cpuUsage()
       const rendered = expandMarkdownAttachments(
         source,
         (name) => `resolved:${name}`
       )
       expect(rendered).toBe(source)
-      expect(performance.now() - started).toBeLessThan(2_000)
+      expect(cpuMsSince(started)).toBeLessThan(2_000)
     }
   })
 
   it("bounds CR-only line endings", () => {
     const source = "\r".repeat(1_000_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("does not treat a tab-indented line as a fence opener", () => {
     const source =
       "\t```\n" + `${"*".repeat(400_000)}x${"*".repeat(400_000)}`
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("does not skip an image because of a large fenced code sample", () => {
@@ -791,20 +796,20 @@ describe("CommonMark image conformance", () => {
   it("expands repeated deep list lines within the container budget", () => {
     const line = `${"- ".repeat(65)}![x](attachment:x.png)\n`
     const source = line.repeat(200)
-    const started = performance.now()
+    const started = process.cpuUsage()
     let calls = 0
     expandMarkdownAttachments(source, (name) => {
       calls += 1
       return `resolved:${name}`
     })
     expect(calls).toBe(200)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds repeated deep list lines beyond the container budget", () => {
     const line = `${"- ".repeat(65)}![x](attachment:x.png)\n`
     const source = line.repeat(500)
-    const started = performance.now()
+    const started = process.cpuUsage()
     let calls = 0
     const rendered = expandMarkdownAttachments(source, (name) => {
       calls += 1
@@ -812,18 +817,18 @@ describe("CommonMark image conformance", () => {
     })
     expect(calls).toBe(0)
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds repeated deep list lines", () => {
     const source = `${"- ".repeat(64)}x\n`.repeat(2_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("ignores fence-like lines in tab code and html blocks", () => {
@@ -881,29 +886,29 @@ describe("CommonMark image conformance", () => {
     for (let index = 1; index <= 1_200; index += 1) {
       source += `${"`".repeat(index)}a`
     }
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds unclosed angle destinations", () => {
     const source = "![x](<".repeat(160_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     const rendered = expandMarkdownAttachments(
       source,
       (name) => `resolved:${name}`
     )
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("bounds repeated deep list lines with fence delimiters", () => {
     const source = `${"- ".repeat(64)}\`\`\`\n`.repeat(2_000)
-    const started = performance.now()
+    const started = process.cpuUsage()
     let calls = 0
     const rendered = expandMarkdownAttachments(source, (name) => {
       calls += 1
@@ -911,7 +916,7 @@ describe("CommonMark image conformance", () => {
     })
     expect(calls).toBe(0)
     expect(rendered).toBe(source)
-    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("does not expand an image inside a list-item fence", () => {

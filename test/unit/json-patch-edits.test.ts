@@ -154,9 +154,10 @@ describe("patchJsonTextDetailed > linear object insertion", () => {
         return text.charCodeAt(index)
       }
     })
-    const started = performance.now()
+    const started = process.cpuUsage()
     const result = patchJsonTextDetailed(boxed as unknown as string, next, { style })
-    const elapsed = performance.now() - started
+    const used = process.cpuUsage(started)
+    const elapsed = (used.user + used.system) / 1000
 
     expect(result.reason).toBeUndefined()
     expect(JSON.parse(result.text!)).toEqual(next)

@@ -666,14 +666,15 @@ describe("ipynb_export percent style", () => {
     expect(diagnosableTools.has("ipynb_import")).toBe(true)
   })
   it("handles long unmatched bracket runs and unicode titles in linear time", () => {
-    const started = performance.now()
+    const started = process.cpuUsage()
     expect(parsePercentNotebook("# %% " + "[".repeat(500_000))).toEqual([
       { cell_type: "code", source: "" }
     ])
     expect(parsePercentNotebook("# %% " + "{".repeat(500_000))).toEqual([
       { cell_type: "code", source: "" }
     ])
-    expect(performance.now() - started).toBeLessThan(2_000)
+    const used = process.cpuUsage(started)
+    expect((used.user + used.system) / 1000).toBeLessThan(2_000)
     expect(parsePercentNotebook("# %% 'Tis [raw] l'été\n# hi\n")).toEqual([
       { cell_type: "raw", source: "hi" }
     ])

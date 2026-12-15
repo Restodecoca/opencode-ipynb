@@ -95,14 +95,15 @@ describe("JSON patch preserves raw literals", () => {
     )
     const notebook = JSON.parse(text) as { cells: unknown[] }
     notebook.cells.push(notebook.cells.shift())
-    const started = performance.now()
+    const started = process.cpuUsage()
     const result = rewriteNotebookTextDetailed(
       text,
       notebook,
       DEFAULT_NOTEBOOK_FORMAT
     )
     expect(result.mode).toBe("patched")
-    expect(performance.now() - started).toBeLessThan(2_000)
+    const used = process.cpuUsage(started)
+    expect((used.user + used.system) / 1000).toBeLessThan(2_000)
   })
 
   it("changes only the target numeric span", () => {
