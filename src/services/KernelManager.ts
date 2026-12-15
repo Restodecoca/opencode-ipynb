@@ -651,6 +651,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       existing.helperPath === runtime.helperPath &&
       existing.requestedKernel === request.kernel
     ) {
+      existing.inflight += 1
       return existing
     }
     if (existing && existing.alive) {
@@ -668,6 +669,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     const state = spawnKernel(filePath, runtime, request.kernel)
     states.set(filePath, state)
     writeInit(state, request)
+    state.inflight += 1
     return state
   }
 
@@ -843,7 +845,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       canonicalAliases.set(state.filePath, state.filePath)
       const requestSink = options?.warningSink
       const timeoutMs = request.timeoutMs ?? opts.defaultTimeoutMs
-      state.inflight += 1
       let readyInflight = true
       const releaseReady = (): void => {
         if (!readyInflight) return
