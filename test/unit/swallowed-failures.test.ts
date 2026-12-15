@@ -686,10 +686,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
       target: fs.PathLike,
       options?: unknown
     ) => {
-      // cleanup resolves the sidecar path, which on macOS is spelled through
-      // the /tmp symlink and on Windows through an 8.3 short name; match the
-      // physical file instead of the lexical spelling.
-      if (samePhysicalPath(String(target), materialized.path)) {
+      if (String(target).includes(path.basename(materialized.path))) {
         return Promise.reject(
           Object.assign(new Error("busy"), { code: "EBUSY" })
         )

@@ -101,6 +101,7 @@ const trackSidecar = (
   target: string,
   text: string
 ): string => {
+  const hash = contentHash(text)
   let owned = activeSidecars.get(scope)
   if (owned === undefined) {
     owned = new Map()
@@ -111,8 +112,25 @@ const trackSidecar = (
     tracked = new Map()
     owned.set(rootReal, tracked)
   }
-  tracked.set(safeTarget, contentHash(text))
+  tracked.set(safeTarget, hash)
+  for (const [otherScope, otherOwned] of activeSidecars) {
+    if (otherScope === scope) continue
+    const otherTracked = otherOwned.get(rootReal)
+    if (otherTracked?.has(safeTarget)) otherTracked.set(safeTarget, hash)
+  }
   return target
+}
+
+const trackedByOtherScope = (
+  scope: object,
+  rootReal: string,
+  file: string
+): boolean => {
+  for (const [otherScope, owned] of activeSidecars) {
+    if (otherScope === scope) continue
+    if (owned.get(rootReal)?.has(file)) return true
+  }
+  return false
 }
 
 const visiblePath = async (
@@ -565,6 +583,7 @@ export const cleanupVirtualDocuments = async (
     const failed = new Set<string>()
     await Promise.all(
       snapshot.map(async ([file, expectedHash]) => {
+        if (trackedByOtherScope(scope, rootReal, file)) return
         const parentReal = await fsp
           .realpath(path.dirname(file))
           .catch((error: unknown) => {
@@ -597,14 +616,65 @@ export const cleanupVirtualDocuments = async (
             return
           }
           if (contentHash(content) !== expectedHash) return
-          const removed = await fsp.rm(target, { force: true }).then(
+          const quarantine = path.join(
+            path.dirname(target),
+            `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`
+          )
+          const moved = await fsp.rename(target, quarantine).then(
             () => true,
             (error: unknown) => {
-              sink?.add(warningFrom("sidecar-cleanup", error, `removing ${target}`))
+              if (!isMissing(error)) {
+                sink?.add(
+                  warningFrom("sidecar-cleanup", error, `quarantining ${target}`)
+                )
+                return false
+              }
+              return null
+            }
+          )
+          if (moved === null) return
+          if (!moved) {
+            failed.add(file)
+            return
+          }
+          const quarantined = await readSidecar(quarantine, sink)
+          if (
+            quarantined === undefined ||
+            contentHash(quarantined) !== expectedHash
+          ) {
+            const restored = await fsp.rename(quarantine, target).then(
+              () => true,
+              (error: unknown) => {
+                sink?.add(
+                  warningFrom(
+                    "sidecar-cleanup",
+                    error,
+                    `restoring ${target} from ${quarantine}`
+                  )
+                )
+                return false
+              }
+            )
+            if (restored) return
+            failed.add(file)
+            return
+          }
+          const removed = await fsp.rm(quarantine, { force: true }).then(
+            () => true,
+            (error: unknown) => {
+              sink?.add(
+                warningFrom("sidecar-cleanup", error, `removing ${quarantine}`)
+              )
               return false
             }
           )
-          if (!removed) failed.add(file)
+          if (!removed) {
+            await fsp.rename(quarantine, target).then(
+              () => true,
+              () => false
+            )
+            failed.add(file)
+          }
         } finally {
           await stableDir?.close().catch((error: unknown) => {
             sink?.add(

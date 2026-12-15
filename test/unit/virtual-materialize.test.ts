@@ -469,6 +469,93 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("keeps a shared sidecar until the last owning scope cleans up", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-shared-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const scopeA = {}
+    const scopeB = {}
+    try {
+      const first = await materializeVirtualDocument(document, dir, {
+        scope: scopeA
+      })
+      const second = await materializeVirtualDocument(document, dir, {
+        scope: scopeB
+      })
+      expect(second.path).toBe(first.path)
+      await cleanupVirtualDocuments(dir, { scope: scopeA })
+      expect(fs.existsSync(first.path)).toBe(true)
+      await cleanupVirtualDocuments(dir, { scope: scopeB })
+      expect(fs.existsSync(first.path)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("updates shared ownership hashes when another scope refreshes the sidecar", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-shared-refresh-"))
+    const file = path.join(dir, "nav.ipynb")
+    const scopeA = {}
+    const scopeB = {}
+    const firstDocument = buildNotebookVirtualDocument(notebook, {
+      filePath: file
+    })
+    const changed = {
+      ...notebook,
+      cells: [
+        { cell_type: "code", source: "def fresh(): pass" },
+        { cell_type: "code", source: "result = fresh()" }
+      ]
+    }
+    const nextDocument = buildNotebookVirtualDocument(changed, {
+      filePath: file
+    })
+    try {
+      const sidecar = await materializeVirtualDocument(firstDocument, dir, {
+        scope: scopeB
+      })
+      await expect(
+        refreshMaterializedDocument(nextDocument, dir, { scope: scopeA })
+      ).resolves.toBe(true)
+      await cleanupVirtualDocuments(dir, { scope: scopeA })
+      expect(fs.existsSync(sidecar.path)).toBe(true)
+      await cleanupVirtualDocuments(dir, { scope: scopeB })
+      expect(fs.existsSync(sidecar.path)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("preserves content replaced between hash verification and removal", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      const originalRm = fs.promises.rm
+      const spy = spyOn(fs.promises, "rm").mockImplementation((async (
+        target: fs.PathLike,
+        options?: unknown
+      ) => {
+        if (String(target) !== materialized.path) {
+          fs.writeFileSync(materialized.path, "user content")
+        }
+        return (originalRm as unknown as (...args: unknown[]) => Promise<void>)(
+          target,
+          options
+        )
+      }) as unknown as typeof fs.promises.rm)
+      try {
+        await cleanupVirtualDocuments(dir)
+      } finally {
+        spy.mockRestore()
+      }
+      expect(fs.readFileSync(materialized.path, "utf8")).toBe("user content")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("cleans sidecars per project instead of untracking other projects", async () => {
     const a = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-a-"))
     const b = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-b-"))
