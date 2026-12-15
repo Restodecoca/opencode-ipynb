@@ -4,7 +4,6 @@ import { createHash } from "node:crypto"
 import {
   NotebookNotImplementedError,
   NotebookValidationError,
-  PythonRunnerError,
   type NotebookError
 } from "../domain/errors.js"
 import type { NotebookFileServiceShape } from "./NotebookFileService.js"
@@ -19,25 +18,26 @@ import {
 } from "./PythonService.js"
 import type { CellRaw } from "../domain/cell.js"
 import type { EnvReport, RunRequest, RunResponse } from "../domain/execution.js"
-import { EnvReportSchema, RunRequestSchema } from "../domain/execution.js"
+import { RunRequestSchema } from "../domain/execution.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import {
   type Warning,
   type WarningSink,
-  makeWarningSink,
   warningFrom
 } from "../utils/warnings.js"
 import { runPython } from "./execution-one-shot.js"
 import { truncateRunResponse } from "./execution-truncate.js"
 import {
   captureValueShapes,
-  mergeExecutedOutputs,
   notebookTextShape,
   textShapeOfCell,
   type CellValueShapes,
   type TextShape
 } from "./execution-shapes.js"
 import { skippedWarmResponse } from "./execution-skip.js"
+import { makeExecutionResultTracker } from "./execution-result.js"
+import { persistExecutionOutputs } from "./execution-save.js"
+import { makeReportEnv } from "./execution-env-report.js"
 
 export type ExecutionMode = "cell" | "range" | "all" | "from"
 
@@ -111,20 +111,23 @@ const makeExecutionImpl = (
 
   const useWarmKernel = (mode: ExecutionMode): boolean =>
     warmKernel && kernelManager !== undefined && (mode === "all" || mode === "cell")
+  const reportEnv = makeReportEnv({
+    pathSvc,
+    fileSvc,
+    permSvc,
+    pythonSvc,
+    pythonPath: execOpts?.pythonPath,
+    defaultTimeoutMs,
+    defaultSink
+  })
 
   return {
     execute: (filePath, request, options) =>
       Effect.gen(function* () {
-        const sink = makeWarningSink()
-        const requestedSink = options?.warningSink ?? defaultSink
-        const record = (warning: Warning): void => {
-          sink.add(warning)
-          requestedSink?.add(warning)
-        }
-        const finish = (result: ExecutionResult): ExecutionResult => {
-          const warnings = sink.drain()
-          return warnings.length === 0 ? result : { ...result, warnings }
-        }
+        const { record, finish, requestedSink } = makeExecutionResultTracker(
+          defaultSink,
+          options?.warningSink
+        )
         const abs = yield* pathSvc.resolve(filePath)
         yield* pathSvc.ensureInsideWorktree(abs)
         yield* pathSvc.ensureExists(abs)
@@ -384,69 +387,16 @@ const makeExecutionImpl = (
         const durationMs = Date.now() - startTs
         const truncated = truncateRunResponse(response, request.maxOutputChars)
 
-        let wrote = false
-        let writeMode: WriteMode | undefined
-        let writeModeReason: PatchFailureReason | undefined
-        if (request.save) {
-          if (response.outputs.some((output) => output.rawOutputsOmitted === true)) {
-            return yield* new NotebookValidationError({
-              message:
-                "cell outputs exceed the raw-output save limit; outputs were not saved",
-              filePath: abs,
-              issues: [
-                "reduce the output size or run with save=false to keep raw outputs bounded"
-              ]
-            })
-          }
-          yield* fileSvc.withFileLock(
-            kernelPath,
-            Effect.gen(function* () {
-              const snapshot = yield* fileSvc.readWithText(kernelPath)
-              const notebook = snapshot.notebook
-              if (notebook.cells.length > 0) {
-                const notebookShape = notebookTextShape(notebook)
-                const cellsByIndex = yield* mergeExecutedOutputs(
-                  abs,
-                  notebook.cells as ReadonlyArray<CellRaw>,
-                  response.executedCells,
-                  response.outputs,
-                  {
-                    fallback: notebookShape,
-                    beforeShapes,
-                    beforeValueShapes
-                  }
-                )
-                if (cellsByIndex.size > 0) {
-                  if (
-                    beforeHash !== undefined &&
-                    createHash("sha256").update(snapshot.text).digest("hex") !==
-                      beforeHash
-                  ) {
-                      return yield* new NotebookValidationError({
-                        message:
-                          "notebook changed while executing; outputs were not saved",
-                        filePath: abs,
-                        issues: [
-                          "re-run ipynb_run on the current notebook revision"
-                        ]
-                      })
-                  }
-                  const newCells = notebook.cells.map((c, i) => cellsByIndex.get(i) ?? c)
-                  const newNotebook: NotebookRaw = { ...notebook, cells: newCells }
-                  const write = yield* fileSvc.writeAtomic(kernelPath, newNotebook, {
-                    noFollowFinal: true,
-                    format: snapshot.format,
-                    previousText: snapshot.text,
-trusted: true
-                  })
-                  wrote = true
-                  writeMode = write.mode
-                  writeModeReason = write.reason
-                }
-              }
-            })
-          )
-        }
+        const persisted = yield* persistExecutionOutputs({
+          fileSvc,
+          kernelPath,
+          abs,
+          request,
+          response,
+          beforeHash,
+          beforeShapes,
+          beforeValueShapes
+        })
 
         return finish({
           displayPath,
@@ -454,128 +404,13 @@ trusted: true
           kernelPath,
           executedCells: response.executedCells.slice(0, 10_000),
           durationMs,
-          saved: request.save && wrote,
+          saved: request.save && persisted.wrote,
           response: truncated,
-          writeMode,
-          writeModeReason
+          writeMode: persisted.writeMode,
+          writeModeReason: persisted.writeModeReason
         })
       }),
-    reportEnv: (filePath, options) =>
-      Effect.gen(function* () {
-        const abs = yield* pathSvc.resolve(filePath)
-        yield* pathSvc.ensureInsideWorktree(abs)
-        yield* pathSvc.ensureExists(abs)
-        yield* fileSvc.read(abs)
-
-        const helperPath = yield* pythonSvc.findHelper()
-        if (!helperPath) {
-          return yield* new NotebookNotImplementedError({
-            message:
-              "python/ipynb_runner.py was not found. The plugin ships the helper, but it could not be located at runtime. Run from the plugin checkout, reinstall via npm, or set the plugin `helperRelativePath` option.",
-            feature: "notebook env report"
-          })
-        }
-
-        const absAliases = yield* permSvc.aliases(abs)
-        const configuredPython = execOpts?.pythonPath
-        const shellPatterns = [
-          ...(configuredPython === undefined ? [] : [configuredPython]),
-          ...pythonInterpreterResources(configuredPython),
-          helperPath,
-          ...absAliases
-        ]
-        if (options?.skipShellPermission !== true) {
-          yield* permSvc.ask({
-            kind: "shell",
-            action: "ipynb_repro_env",
-            patterns: shellPatterns,
-            always: absAliases,
-            metadata: {
-              filePath: abs,
-              pythonPath: configuredPython
-            }
-          })
-        }
-
-        const reportEnvSink = options?.warningSink ?? defaultSink
-        const probe = yield* pythonSvc.probe({ warningSink: reportEnvSink })
-        if (probe.from === "none") {
-          return yield* new NotebookNotImplementedError({
-            message:
-              "No Python interpreter found. Set the plugin `pythonPath` option or OPENCODE_IPYNB_PYTHON, or install `python` on PATH. See ipynb_doctor for details.",
-            feature: "notebook env report"
-          })
-        }
-
-        if (
-          !pythonInterpreterResources(configuredPython).includes(
-            probe.pythonPath
-          )
-        ) {
-          yield* permSvc.ask({
-            kind: "shell",
-            action: "ipynb_repro_python",
-            patterns: [probe.pythonPath, ...absAliases],
-            always: absAliases,
-            metadata: { filePath: abs, pythonPath: probe.pythonPath }
-          })
-        }
-        const envTimeout = options?.timeoutMs ?? Math.max(30_000, defaultTimeoutMs)
-        const envParsed = RunRequestSchema.safeParse({
-          filePath: abs,
-          mode: "env",
-          timeoutMs: envTimeout
-        })
-        if (!envParsed.success) {
-          return yield* new NotebookValidationError({
-            message: "RunRequest failed schema validation (env report)",
-            filePath: abs,
-            issues: envParsed.error.issues.map(
-              (i) => `${i.path.join(".") || "<root>"}: ${i.message}`
-            )
-          })
-        }
-        const envRealPath = yield* Effect.promise(async () => {
-          try {
-            return await fsp.realpath(abs)
-          } catch (error) {
-            reportEnvSink?.add(
-              warningFrom("path-resolution", error, `env report path for ${abs}`)
-            )
-            return abs
-          }
-        })
-        yield* pathSvc.ensureInsideWorktree(envRealPath)
-        const payload: RunRequest = {
-          ...envParsed.data,
-          filePath: envRealPath
-        }
-        const response = yield* runPython(
-          probe.pythonPath,
-          helperPath,
-          payload,
-          undefined,
-          envTimeout,
-          options?.signal,
-          reportEnvSink
-        )
-        if (!response.env) {
-          return yield* new PythonRunnerError({
-            message: "python runner returned a response without an env report",
-            detail: `success=${response.success}, executedCells=${response.executedCells.length}`
-          })
-        }
-        const parsed = EnvReportSchema.safeParse(response.env)
-        if (!parsed.success) {
-          return yield* new PythonRunnerError({
-            message: "env report failed schema validation",
-            detail: parsed.error.issues
-              .map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`)
-              .join("; ")
-          })
-        }
-        return parsed.data
-      })
+    reportEnv
   }
 }
 
