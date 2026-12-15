@@ -4,7 +4,11 @@ import { promises as fsp, realpathSync } from "node:fs"
 import { Effect } from "effect"
 import { StringDecoder } from "node:string_decoder"
 import { randomUUID } from "node:crypto"
-import { PythonRunnerError, type NotebookError } from "../domain/errors.js"
+import {
+  NotebookExecutionError,
+  PythonRunnerError,
+  type NotebookError
+} from "../domain/errors.js"
 import {
   RunResponseSchema,
   type RunRequest,
@@ -469,12 +473,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         const e = m.error as { ename?: unknown; evalue?: unknown; traceback?: unknown }
         const ename = typeof e.ename === "string" ? e.ename : "Error"
         const evalue = typeof e.evalue === "string" ? e.evalue : ""
-        handler.reject(
-          new PythonRunnerError({
-            message: `${ename}: ${evalue}`,
-            detail: ""
-          })
-        )
         if (
           ename === "KernelRestartRequired" ||
           ename === "DeadKernelError" ||
@@ -482,7 +480,15 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         ) {
           state.alive = false
           if (states.get(state.filePath) === state) forgetState(state.filePath)
+          handler.reject(
+            new PythonRunnerError({
+              message: `${ename}: ${evalue}`,
+              detail: ""
+            })
+          )
+          return
         }
+        handler.resolve(m as unknown as RunResponse)
         return
       }
       handler.resolve(m as unknown as RunResponse)
@@ -508,16 +514,9 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
           )
         }
         state.pending.clear()
-        try {
-          proc.kill("SIGKILL")
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-            record(
-              state,
-              warningFrom("cleanup", error, "killing the kernel after its stdout overflowed")
-            )
-          }
-        }
+        killProcessTree(proc, "SIGKILL", state.kernelPid, killFailure(state))
+        state.alive = false
+        if (states.get(state.filePath) === state) forgetState(state.filePath)
         return
       }
       if (chunk.indexOf(0x0a) === -1) return
@@ -953,6 +952,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
               const stdin = state.proc.stdin
               if (!stdin || !stdin.writable) {
                 cleanupRequest()
+                stopKernelIfIdle(kernelPath, state)
                 reject(
                   new PythonRunnerError({
                     message: "kernel stdin is closed",
@@ -964,6 +964,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
               const onStdinError = (): void => {
                 if (requestClosed) return
                 cleanupRequest()
+                stopKernelIfIdle(kernelPath, state)
                 reject(
                   new PythonRunnerError({
                     message: "kernel stdin is closed",
@@ -977,6 +978,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
               stdin.write(payload)
             } catch (err) {
               cleanupRequest()
+              stopKernelIfIdle(kernelPath, state)
               reject(
                 new PythonRunnerError({
                   message: "failed to write to warm kernel stdin",
@@ -1010,13 +1012,10 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
           0,
           Math.max(0, cap - ename.length - 2)
         )
-        return yield* new PythonRunnerError({
+        return yield* new NotebookExecutionError({
           message: `${ename}: ${evalue}`,
-          detail: response.error.traceback
-            .slice(0, 5)
-            .map((line) => line.slice(0, cap))
-            .join("\n")
-            .slice(0, cap)
+          filePath: request.filePath,
+          cellIndex: response.error.cellIndex
         })
       }
       state.requestsHandled++
