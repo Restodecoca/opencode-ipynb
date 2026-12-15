@@ -96,7 +96,7 @@ modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}
 (`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
 storage/containment (`native/src/`, `utils/native-fs`, `utils/native-fs-addon`,
-`utils/process-containment` and per-OS helpers), plugin maintenance
+`utils/process-containment`, `utils/windows-job` and per-OS helpers), plugin maintenance
 (`plugin-maintenance.ts`), and the Python helper (`python/ipynb_helper/*`).
 Keep original module re-exports intact for callers and tests.
 
@@ -110,6 +110,14 @@ path-based race. Reads still resolve and verify real paths and identities. The
 write region is uninterruptible and locks are released only after rename
 settlement. Bare `python` and `pyright` names are resolved to absolute PATH
 entries before spawning; relative configured paths are rejected.
+
+Helper process trees are contained per OS: Linux uses probed
+`setpriv`/`unshare` user/PID namespaces with a parent-death signal; Windows
+host-spawned helpers are assigned to a parent-owned kill-on-close Job Object via
+the native addon (`windows-job`) with the helper's self-job fallback; macOS uses
+bounded libproc descendant discovery and kqueue parent-exit watching and remains
+best-effort. Containment failures are routed through warning callbacks, and the
+exact OS boundaries are recorded in `docs/assurance.md`.
 
 ## LSP
 
@@ -221,7 +229,13 @@ These are boundary conventions, not conflicting values; conversions happen in
   the session root); if that journal write itself fails, the cleanup aborts
   the quarantine with a warning instead of risking an unregistered `.tmp`.
 - Linux process containment requires `unshare` and `setpriv` to be present and
-  usable (probed; reported as `containment: none` otherwise); Windows uses a
-  helper Job Object (`windows-job`), and macOS descendant cleanup is
+  usable (probed; reported as `containment: none` otherwise). Windows
+  host-spawned helpers are assigned to a parent-owned kill-on-close Job Object
+  through the native addon (`windows-job`), terminated and closed on
+  kill/exit/error; the helper's self-assigned Job Object remains the fallback
+  for standalone use or host assignment failure, and unrelated WMI/provider
+  launch paths can remain outside the job boundary. macOS uses bounded libproc
+  descendant discovery and a kqueue (`EVFILT_PROC`/`NOTE_EXIT`) parent watch,
+  both with `ps`/polling fallbacks and warnings; it remains
   `macos-best-effort` because no unprivileged kernel containment primitive
   exists.

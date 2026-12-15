@@ -13,9 +13,17 @@
   links, and oversized files from the opened descriptor; removed the
   backup/restore, revalidation, and path-based fallback writers.
 - Added process containment for helper/kernel trees: Linux user/PID namespace
-  with parent-death signal, Windows kill-on-close Job Object, bounded cancel IDs,
-  and explicit containment mode in `ipynb_doctor`; macOS remains documented
-  best-effort.
+  with parent-death signal, Windows host and helper kill-on-close Job Objects,
+  bounded cancel IDs, and explicit containment mode in `ipynb_doctor`; macOS
+  remains documented best-effort.
+- Windows parent-side containment now assigns spawned helpers to a parent-owned
+  kill-on-close Job Object through the native N-API addon, terminating and
+  closing on kill/exit/error and reporting assignment/termination/close failures
+  through warning callbacks; the helper retains its own Job Object as a fallback.
+  macOS now enumerates descendants via libproc with a bounded `ps` fallback and
+  warnings, and watches the parent via kqueue `EVFILT_PROC`/`NOTE_EXIT` with a
+  short timeout and polling fallback; macOS cleanup remains best-effort because
+  no unprivileged kernel containment primitive exists.
 - Replaced heuristic Jupytext percent parsing with an explicit scanner and safe
   JSON/Python-literal metadata parser, preserving preambles, trailing newlines,
   marker-like code lines, and rejecting malformed/polluting metadata.
