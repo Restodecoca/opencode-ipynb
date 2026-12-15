@@ -253,7 +253,7 @@ const runPython = (
         (err): NotebookExecutionError | PythonRunnerError =>
           new PythonRunnerError({
             message: err instanceof Error ? err.message : String(err),
-            detail: "see logs for full output"
+            detail: "one-shot helper subprocess"
           })
       )
     )
