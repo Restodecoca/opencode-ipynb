@@ -458,6 +458,27 @@ sys.stdout.buffer.flush()
     }
   })
 
+  it("leaves a caller-owned temp file for the caller to clean up", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-caller-owned-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const ownedByCaller = path.join(dir, "caller.py")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        tempFilePath: ownedByCaller,
+        ownedTempFile: false,
+        pyrightPath: "definitely-not-a-pyright-binary"
+      })
+      expect(result.skipped).toBe("pyright-not-found")
+      expect(fs.existsSync(ownedByCaller)).toBe(true)
+      expect(fs.readFileSync(ownedByCaller, "utf8")).toBe(document.text)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("does not report a pyright config rejection as clean", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-config-"))
     const file = path.join(dir, "notebook.ipynb")

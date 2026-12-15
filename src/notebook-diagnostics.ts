@@ -901,11 +901,6 @@ export const diagnoseNotebook = async (
       if (typeof analyzed === "number" && analyzed === 0) {
         return { filePath, diagnostics: [], text: "", skipped: "not-analyzed" }
       }
-      if (process.env.OPENCODE_IPYNB_DIAG_DEBUG === "1") {
-        console.error("[opencode-ipynb] pyright output", outcome.stdout.slice(0, 4_000))
-        console.error("[opencode-ipynb] pyright stderr", outcome.stderr.slice(0, 4_000))
-        console.error("[opencode-ipynb] pyright temp file", tempFile)
-      }
       const diagnostics: NotebookDiagnostic[] = []
       for (const item of parsed.generalDiagnostics ?? []) {
         if (item.severity !== undefined && item.severity !== "error") continue
@@ -986,7 +981,7 @@ export const diagnoseNotebook = async (
         skipped: diagnosticsSkipReason(error)
       }
     } finally {
-      if (wroteTemp) {
+      if (wroteTemp && owned) {
         await fsp.rm(tempFile, { force: true }).catch((error: unknown) => {
           record(warningFrom("temp-unlink", error, `left ${tempFile}`))
         })
