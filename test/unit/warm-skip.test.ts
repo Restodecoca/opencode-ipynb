@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -180,6 +180,77 @@ describe("warm kernel empty selections", () => {
       expect(result.executedCells).toEqual([0])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("propagates a confinement failure on the fresh skip read", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-skip-swap-"))
+    const work = path.join(root, "work")
+    const outside = path.join(root, "outside")
+    fs.mkdirSync(work)
+    fs.mkdirSync(outside)
+    const file = path.join(work, "n.ipynb")
+    const outsideFile = path.join(outside, "evil.ipynb")
+    const empty = JSON.stringify(
+      notebook([
+        {
+          cell_type: "code",
+          execution_count: null,
+          metadata: {},
+          outputs: [],
+          source: ""
+        }
+      ])
+    )
+    fs.writeFileSync(file, empty)
+    fs.writeFileSync(
+      outsideFile,
+      JSON.stringify(
+        notebook([
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "print('OUTSIDE')"
+          }
+        ])
+      )
+    )
+    let swapped = false
+    const { execution, kernelCalls } = setup(file, () => {}, () =>
+      Effect.sync(() => {
+        if (swapped) return
+        swapped = true
+        fs.rmSync(file)
+        fs.symlinkSync(outsideFile, file)
+      })
+    )
+    try {
+      const exit = await Effect.runPromiseExit(
+        execution.execute(file, {
+          mode: "all",
+          cellIndex: undefined,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 30_000,
+          save: false,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const error = Cause.findErrorOption(exit.cause)
+        expect(error._tag).toBe("Some")
+        if (error._tag === "Some") {
+          expect(error.value._tag).toBe("PathOutsideWorktree")
+        }
+      }
+      expect(kernelCalls()).toBe(0)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 

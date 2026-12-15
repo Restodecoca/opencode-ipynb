@@ -1,4 +1,4 @@
-import { Effect, Exit } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import { promises as fsp } from "node:fs"
 import { spawn } from "node:child_process"
 import { killWindowsTree } from "../utils/windows.js"
@@ -945,15 +945,21 @@ const makeExecutionImpl = (
         }
 
         if (useWarm && kernelManager !== undefined) {
-          const refreshed =
-            beforeNotebook === undefined
-              ? yield* Effect.exit(fileSvc.read(kernelPath))
-              : undefined
-          const currentNotebook =
-            beforeNotebook ??
-            (refreshed !== undefined && Exit.isSuccess(refreshed)
-              ? refreshed.value
-              : undefined)
+          let currentNotebook = beforeNotebook
+          if (currentNotebook === undefined) {
+            const refreshed = yield* Effect.exit(fileSvc.read(kernelPath))
+            if (Exit.isSuccess(refreshed)) {
+              currentNotebook = refreshed.value
+            } else {
+              const failure = Cause.findErrorOption(refreshed.cause)
+              if (
+                failure._tag !== "Some" ||
+                failure.value._tag !== "NotebookNotFound"
+              ) {
+                return yield* Effect.failCause(refreshed.cause)
+              }
+            }
+          }
           const skipped =
             currentNotebook === undefined
               ? undefined
