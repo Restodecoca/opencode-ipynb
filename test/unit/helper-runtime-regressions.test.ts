@@ -291,18 +291,33 @@ import sys
 import types
 
 calls = []
+configured = []
+class Callable:
+    def __init__(self, fn):
+        self.fn = fn
+        self.argtypes = None
+        self.restype = None
+        configured.append(self)
+    def __call__(self, *args):
+        return self.fn(*args)
+
 class Kernel32:
-    def OpenProcess(self, access, inherit, pid):
+    def __init__(self):
+        self.OpenProcess = Callable(self._open)
+        self.WaitForSingleObject = Callable(self._wait)
+        self.CloseHandle = Callable(self._close)
+    def _open(self, access, inherit, pid):
         calls.append(("open", pid))
         return 0
-    def WaitForSingleObject(self, handle, timeout):
+    def _wait(self, handle, timeout):
         raise AssertionError("unexpected wait")
-    def CloseHandle(self, handle):
+    def _close(self, handle):
         raise AssertionError("unexpected close")
 
 fake = types.SimpleNamespace(
     WinDLL=lambda name, use_last_error=False: Kernel32(),
     get_last_error=lambda: 87,
+    wintypes=types.SimpleNamespace(DWORD=object, BOOL=object, HANDLE=object),
 )
 previous = sys.modules.get("ctypes")
 previous_platform = runner.sys.platform
@@ -318,6 +333,7 @@ finally:
     else:
         sys.modules["ctypes"] = previous
 assert calls == [("open", 1234)], calls
+assert all(entry.argtypes is not None and entry.restype is not None for entry in configured)
 `)
   })
 
@@ -332,12 +348,24 @@ closed = []
 sleeps = []
 errors = [5]
 
+class Callable:
+    def __init__(self, fn):
+        self.fn = fn
+        self.argtypes = None
+        self.restype = None
+    def __call__(self, *args):
+        return self.fn(*args)
+
 class Kernel32:
-    def OpenProcess(self, access, inherit, pid):
+    def __init__(self):
+        self.OpenProcess = Callable(self._open)
+        self.WaitForSingleObject = Callable(self._wait)
+        self.CloseHandle = Callable(self._close)
+    def _open(self, access, inherit, pid):
         return opens.pop(0)
-    def WaitForSingleObject(self, handle, timeout):
+    def _wait(self, handle, timeout):
         return waits.pop(0)
-    def CloseHandle(self, handle):
+    def _close(self, handle):
         closed.append(handle)
 
 def get_last_error():
@@ -346,6 +374,7 @@ def get_last_error():
 fake = types.SimpleNamespace(
     WinDLL=lambda name, use_last_error=False: Kernel32(),
     get_last_error=get_last_error,
+    wintypes=types.SimpleNamespace(DWORD=object, BOOL=object, HANDLE=object),
 )
 previous = sys.modules.get("ctypes")
 previous_platform = runner.sys.platform
