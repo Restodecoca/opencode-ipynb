@@ -42,7 +42,7 @@ import queue
 import threading
 import time
 import traceback
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, TypeGuard
 
 
 PROBE_DEPS = ("nbformat", "nbclient", "jupyter_client", "ipykernel")
@@ -56,24 +56,30 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
         pass
 
 
-def _read_request() -> Dict[str, Any]:
-    raw = sys.stdin.read()
-    if not raw.strip():
-        raise ValueError("empty stdin; expected JSON request")
-    return json.loads(raw)
+def _is_int(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _read_first_request() -> Dict[str, Any]:
     """Read the first line of stdin. Used by the main dispatcher to decide
     between one-shot and serve mode without consuming the rest of stdin.
+    A pretty-printed one-shot request is accepted by reading the remaining
+    lines after the first line fails to parse standalone.
     """
     line = sys.stdin.readline()
     if not line:
         raise ValueError("empty stdin; expected JSON request")
-    line = line.strip()
-    if not line:
+    stripped = line.strip()
+    if not stripped:
         raise ValueError("empty first line; expected JSON request")
-    return json.loads(line)
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        rest = sys.stdin.read()
+        combined = (line + rest).strip()
+        if not combined:
+            raise ValueError("empty stdin; expected JSON request")
+        return json.loads(combined)
 
 
 def _read_request_line() -> Dict[str, Any]:
@@ -218,9 +224,7 @@ def _become_subreaper() -> None:
         pass
 
 
-def _kill_kernel_process_group(
-    client: Any, kernel_pid: Optional[int] = None
-) -> None:
+def _kill_kernel_process_group(client: Any, kernel_pid: Optional[int] = None) -> None:
     """Kill the kernel and every process it started.
 
     Jupyter starts the kernel in its own session, so killing the helper's
@@ -399,10 +403,14 @@ def _require_positive_int(req: Dict[str, Any], field: str) -> None:
 
 
 def _validate_request(req: Dict[str, Any]) -> None:
+    if not isinstance(req, dict):
+        raise ValueError("request must be a JSON object")
     required = {"filePath", "mode"}
     missing = required - req.keys()
     if missing:
         raise ValueError(f"missing required fields: {sorted(missing)}")
+    if not isinstance(req["filePath"], str) or not req["filePath"]:
+        raise ValueError("filePath must be a non-empty string")
     if req["mode"] not in {"cell", "range", "all", "from", "env", "serve"}:
         raise ValueError(f"invalid mode: {req['mode']!r}")
     _require_positive_int(req, "timeoutMs")
@@ -420,7 +428,7 @@ def _select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
         return list(range(total))
     if mode == "cell":
         idx = req.get("cellIndex")
-        if not isinstance(idx, int):
+        if not _is_int(idx):
             raise ValueError("mode='cell' requires integer cellIndex")
         if idx < 0 or idx >= total:
             raise ValueError(
@@ -430,7 +438,7 @@ def _select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
     if mode == "range":
         start = req.get("start")
         end = req.get("end")
-        if not isinstance(start, int) or not isinstance(end, int):
+        if not _is_int(start) or not _is_int(end):
             raise ValueError("mode='range' requires integer start and end")
         if start < 0 or end < 0 or start > end:
             raise ValueError(f"invalid range start={start} end={end}")
@@ -441,7 +449,7 @@ def _select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
         return list(range(start, min(end, total - 1) + 1))
     if mode == "from":
         idx = req.get("cellIndex")
-        if not isinstance(idx, int):
+        if not _is_int(idx):
             raise ValueError("mode='from' requires integer cellIndex")
         if idx < 0 or idx >= total:
             raise ValueError(
@@ -527,6 +535,13 @@ def _merge_summaries(
                 target["errors"] = target["errors"][-MAX_SUMMARY_ERRORS:]
 
 
+def _json_size(value: Any) -> int:
+    try:
+        return len(json.dumps(value).encode("utf-8"))
+    except Exception:
+        return MAX_RAW_OUTPUT_TOTAL_BYTES + 1
+
+
 def _build_cell_summary(
     cell_index: int,
     cell: Dict[str, Any],
@@ -546,11 +561,7 @@ def _build_cell_summary(
         if ec is not None:
             summary["executionCount"] = int(ec)
     if raw_outputs and include_raw:
-        try:
-            encoded = json.dumps(raw_outputs)
-        except Exception:
-            encoded = ""
-        if len(encoded) <= MAX_RAW_OUTPUT_BYTES:
+        if _json_size(raw_outputs) <= MAX_RAW_OUTPUT_BYTES:
             summary["rawOutputs"] = raw_outputs
         else:
             summary["rawOutputsOmitted"] = True
@@ -601,7 +612,7 @@ def _error_response(
             ],
         },
     }
-    if request_id is not None:
+    if _is_int(request_id):
         response["id"] = request_id
     return response
 
@@ -625,10 +636,7 @@ def _cap_raw_outputs(outputs: List[Dict[str, Any]]) -> None:
         raw = summary.get("rawOutputs")
         if raw is None:
             continue
-        try:
-            size = len(json.dumps(raw))
-        except Exception:
-            size = MAX_RAW_OUTPUT_TOTAL_BYTES + 1
+        size = _json_size(raw)
         if size > remaining:
             summary.pop("rawOutputs", None)
             summary["rawOutputsOmitted"] = True
@@ -721,7 +729,9 @@ def _run_nbclient(
                 timeout=timeout_s,
                 kernel_name=kernel_name,
                 resources={
-                    "metadata": {"path": os.path.dirname(os.path.abspath(file_path)) or "."}
+                    "metadata": {
+                        "path": os.path.dirname(os.path.abspath(file_path)) or "."
+                    }
                 },
             )
             # nbclient 0.11's `execute(cells=...)` accidentally leaks the kwarg
@@ -769,7 +779,9 @@ def _run_nbclient(
                         failing_cell_index = idx
                         break
                 else:
-                    failing_cell_index = target_code_cells[0] if target_code_cells else -1
+                    failing_cell_index = (
+                        target_code_cells[0] if target_code_cells else -1
+                    )
             return _error_response(
                 req,
                 started,
@@ -822,14 +834,8 @@ def _run_serve_request(
     kernel. Errors are returned to the caller but the kernel is kept alive.
     """
     started = time.time()
-    req_id = req.get("id") if isinstance(req.get("id"), int) else None
-
-    # ``env`` does not need the kernel; handle it before touching nbclient.
-    if req.get("mode") == "env":
-        response = _build_env_report(req.get("filePath", file_path), started)
-        if req_id is not None:
-            response["id"] = req_id
-        return response
+    req_id_value = req.get("id")
+    req_id = req_id_value if _is_int(req_id_value) else None
 
     # Validate the request up front so the caller gets a structured error
     # (not a traceback) on malformed input. The serve loop already knows
@@ -866,6 +872,12 @@ def _run_serve_request(
             -1,
             request_id=req_id,
         )
+
+    if req.get("mode") == "env":
+        response = _build_env_report(req.get("filePath", file_path), started)
+        if req_id is not None:
+            response["id"] = req_id
+        return response
 
     # A warm kernel keeps Python state, but the notebook source must follow
     # edits on disk. Reload the cells before every request; the kernel client
@@ -1095,7 +1107,7 @@ def _start_request_reader(
                 continue
             if isinstance(req, dict) and req.get("mode") == "cancel":
                 req_id = req.get("id")
-                if isinstance(req_id, int):
+                if _is_int(req_id):
                     cancelled.add(req_id)
                 continue
             if isinstance(req, dict) and req.get("mode") == "shutdown":
@@ -1129,7 +1141,10 @@ def _start_parent_watchdog() -> None:
                 handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, parent)
                 if handle:
                     try:
-                        while ctypes.windll.kernel32.WaitForSingleObject(handle, 500) == 0x102:
+                        while (
+                            ctypes.windll.kernel32.WaitForSingleObject(handle, 500)
+                            == 0x102
+                        ):
                             pass
                     finally:
                         ctypes.windll.kernel32.CloseHandle(handle)
@@ -1265,7 +1280,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
         "kernelName": kernel_name,
         "durationMs": int((time.time() - started) * 1000),
     }
-    if isinstance(init_req.get("id"), int):
+    if _is_int(init_req.get("id")):
         ready_response["id"] = init_req["id"]
     _write_response(ready_response)
 
@@ -1308,7 +1323,7 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
             if mode == "shutdown":
                 break
             req_id_value = req.get("id")
-            if isinstance(req_id_value, int) and req_id_value in cancelled:
+            if _is_int(req_id_value) and req_id_value in cancelled:
                 cancelled.discard(req_id_value)
                 continue
             request_nonce = req.get("nonce")
@@ -1319,7 +1334,8 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
             try:
                 response = _run_serve_request(req, client, nb, file_path)
             except KernelBroken as exc:
-                req_id = req.get("id") if isinstance(req.get("id"), int) else None
+                req_id_raw = req.get("id")
+                req_id = req_id_raw if _is_int(req_id_raw) else None
                 _write_response(
                     _error_response(
                         req,
@@ -1334,7 +1350,8 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
                 )
                 break
             except Exception as exc:
-                req_id = req.get("id") if isinstance(req.get("id"), int) else None
+                req_id_raw = req.get("id")
+                req_id = req_id_raw if _is_int(req_id_raw) else None
                 response = _error_response(
                     req,
                     time.time(),

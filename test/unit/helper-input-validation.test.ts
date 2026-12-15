@@ -32,9 +32,9 @@ interface Run {
   readonly stderr: string
 }
 
-const runHelper = (payload: unknown): Run => {
+const runHelperRaw = (input: string): Run => {
   const result = Bun.spawnSync([python, helper], {
-    stdin: new TextEncoder().encode(JSON.stringify(payload)),
+    stdin: new TextEncoder().encode(input),
     stdout: "pipe",
     stderr: "pipe"
   })
@@ -44,6 +44,9 @@ const runHelper = (payload: unknown): Run => {
     stderr: result.stderr.toString()
   }
 }
+
+const runHelper = (payload: unknown): Run =>
+  runHelperRaw(JSON.stringify(payload))
 
 const parse = (stdout: string): Record<string, unknown> => {
   const line = stdout.trim().split("\n").filter(Boolean).at(-1) ?? ""
@@ -84,4 +87,32 @@ describeIf(realHelperEnabled() && process.platform !== "win32", "helper input va
       }
     })
   }
+
+  it("rejects boolean indexes and accepts a pretty-printed one-shot request", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-helper-validate-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, notebook())
+    try {
+      const boolRun = runHelper({
+        filePath: file,
+        mode: "cell",
+        cellIndex: true
+      })
+      expect(boolRun.code).toBe(0)
+      const boolResponse = parse(boolRun.stdout)
+      expect(boolResponse.success).toBe(false)
+      expect(
+        (boolResponse.error as { evalue?: string } | undefined)?.evalue
+      ).toContain("integer cellIndex")
+      const prettyRun = runHelperRaw(
+        JSON.stringify({ filePath: file, mode: "env" }, null, 2) + "\n"
+      )
+      expect(prettyRun.code).toBe(0)
+      expect(prettyRun.stderr).not.toContain("Traceback")
+      const prettyResponse = parse(prettyRun.stdout)
+      expect(prettyResponse.success).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

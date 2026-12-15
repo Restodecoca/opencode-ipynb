@@ -31,6 +31,35 @@ const expectPython = (source: string): void => {
 }
 
 describe("python runner runtime regressions", () => {
+  it("rejects malformed request fields and boolean cell indexes", () => {
+    expectPython(`
+for req in (
+    None,
+    {"mode": "env"},
+    {"filePath": 123, "mode": "env"},
+    {"filePath": "", "mode": "env"},
+):
+    try:
+        runner._validate_request(req)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"accepted {req!r}")
+for req in (
+    {"mode": "cell", "cellIndex": True},
+    {"mode": "range", "start": True, "end": 1},
+    {"mode": "range", "start": 0, "end": False},
+    {"mode": "from", "cellIndex": True},
+):
+    try:
+        runner._select_cell_indexes(req, 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"accepted {req!r}")
+`)
+  })
+
   it("bounds stream summaries while outputs are merged", () => {
     expectPython(`
 target = {}
