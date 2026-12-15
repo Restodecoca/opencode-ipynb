@@ -147,7 +147,7 @@ describe("Lean audit extraction", () => {
       fs.mkdirSync(proofDir, { recursive: true })
       fs.writeFileSync(
         path.join(proofDir, "Sample.lean"),
-        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\ntheorem Edit.leBool_eq_true : True := by trivial\ntheorem NoOverlap.perm : True := by trivial\n"
+        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\ntheorem Edit.leBool_eq_true : True := by trivial\ntheorem NoOverlap.perm : True := by trivial\nlocal theorem localName : True := by trivial\nscoped lemma scopedName : True := by trivial\n"
       )
       const result = spawnSync(
         python ?? "python3",
@@ -169,7 +169,9 @@ describe("Lean audit extraction", () => {
         "OpencodeIpynb.hidden",
         "OpencodeIpynb.visible",
         "OpencodeIpynb.Edit.leBool_eq_true",
-        "OpencodeIpynb.NoOverlap.perm"
+        "OpencodeIpynb.NoOverlap.perm",
+        "OpencodeIpynb.localName",
+        "OpencodeIpynb.scopedName"
       ])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
