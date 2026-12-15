@@ -124,15 +124,25 @@
 - Markdown attachment parsing keeps the shared container-marker budget on lines
   carrying protected attachment syntax instead of allowing repeated 4,000-depth
   containers, while retaining exact parsing for shallow nested-list cases.
+- Warm skip decisions re-read the notebook after permission prompts (falling
+  back only when the file is missing), request serialization failures preserve
+  a healthy warm kernel, in-flight kernel warnings reach one sink, and abort
+  listeners are removed when session lookup fails. CommonMark reference
+  definitions preserve escaped angle destinations and blockquote continuation
+  prefixes; Python sanitization tracks triple/single/double-quoted continuations
+  and f-strings; sidecar ownership is shared across scopes and nested roots,
+  verified removals are quarantined before deletion, and base64 estimates ignore
+  leading whitespace.
 - `includeFullTraceback` remains bounded by per-stream and per-display
   `maxOutputChars` limits, and `ipynb_clean` keeps normalizing widget metadata
   only when `stripWidgetState` is requested. The Lean audit accepts theorem
-  modifiers/attributes and requires one axiom result per theorem; the publish
-  workflow installs Node and Python before checking the tag/gates and runs the
-  ast-grep rules, while CI pins the TLA+ jar SHA-256 and installs Python before
-  verification scripts. `THIRD_PARTY_NOTICES.md` now lists every bundled
-  dependency and the tarball smoke test fails if `tsc` is unavailable instead of
-  silently skipping the consumer typecheck.
+  modifiers/attributes and qualified names and requires one matching axiom
+  result per theorem; the publish workflow installs Node and Python before
+  checking the tag/gates and runs the ast-grep rules, while CI pins the TLA+ jar
+  SHA-256 and installs Python before verification scripts.
+  `THIRD_PARTY_NOTICES.md` now lists every bundled dependency and the tarball
+  smoke test fails if `tsc` is unavailable instead of silently skipping the
+  consumer typecheck.
 - Release gates require the tagged commit to be on the default-branch history
   (`identical`/`behind`) and branch protection pins the GitHub Actions app id;
   coverage enumerates `src/` from the repository root; the tarball ships

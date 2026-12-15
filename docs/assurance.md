@@ -102,6 +102,11 @@ the TypeScript and Python implementations.
 
 - Hard-link reads and writes: targets with `nlink > 1` are refused; tests cover
   the reader, the export writer, and the notebook writer.
+- Sidecar cleanup tracks ownership per plugin scope across shared paths and
+  nested roots, propagates refresh hashes to other owners, and verifies content
+  again after quarantining the file with a same-directory rename before
+  deletion; a failed restore is warned and the quarantine remains tracked for a
+  retry.
 - JSON patch comparisons use JavaScript-parsed values: integers beyond
   `2^53`, `-0`, and non-finite numbers collapse before comparison. Untouched
   literals (including `1e400`, `1.0`, and `\uXXXX` escapes) are preserved by
