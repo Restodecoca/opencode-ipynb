@@ -88,6 +88,50 @@
   dots/spaces; Markdown export normalizes lone CR; reproducibility line counts
   use the shared source splitter; full tracebacks stay well-formed and CRLF is
   normalized.
+- Reference-definition labels with escapes are preserved when rewriting
+  attachment destinations; sidecar cleanup only removes a deterministic path
+  whose content still matches what the plugin materialized, and notebook-level
+  `jupyter.widgets` metadata is stripped by `ipynb_clean` alongside
+  `metadata.widgets` and cell widget state.
+- Missing `execution_count` stays absent across clean, edit, clear, outputs,
+  diagnostics, and export; Python text sanitization recognizes triple-quoted
+  strings only in Python cells; warm execution skips starting a kernel when every
+  selected cell is empty or tagged `skip-execution`; reading a missing notebook
+  no longer warns about permission-alias resolution.
+- JSON patch insertion orders integer-like object keys numerically; limited
+  notebook reads reject a file that shrinks while being read; pyright timeouts
+  and aborts settle exactly once and Windows `taskkill` failures are reported;
+  `ipynb_lsp` truncation is code-point-safe and `read_error` respects
+  `defaultMaxOutputChars`; base64/SVG size estimates and `boundJsonValue`
+  handle `Date`, `Map`, and `Set`.
+- Permission aliases and read-identity state are scoped per plugin instance;
+  invalid `OPENCODE_IPYNB_OPTIONS` is returned per build instead of stored in a
+  module global; shared Python services are capped at 32 entries; shared kernel
+  managers are retired when options for the same directory change.
+- Python helper validation rejects booleans for integer fields, directory helper
+  paths, and pretty-printed one-shot requests; environment mismatches are
+  validated; JSON output budgets are measured in UTF-8 bytes; probe and kernel
+  kills use process-tree cleanup and report failures to the active warning sink.
+- Warm-kernel cell failures carry structured cell context, failed stdin writes
+  reset request state, stdout overflow kills the process tree, and cancelled
+  requests no longer accumulate ids in the helper's cancel set. The helper
+  treats stdin EOF as shutdown for a busy cell, and the Windows parent watchdog
+  exits or retries instead of spinning forever when `OpenProcess` fails.
+- The V2 adapter cancels session lookups on abort, warning buffers are bounded,
+  dispose logs sanitize error text, and caller-owned diagnostic temp files are
+  preserved while hidden debug logging is removed.
+- Markdown attachment parsing keeps the shared container-marker budget on lines
+  carrying protected attachment syntax instead of allowing repeated 4,000-depth
+  containers, while retaining exact parsing for shallow nested-list cases.
+- `includeFullTraceback` remains bounded by per-stream and per-display
+  `maxOutputChars` limits, and `ipynb_clean` keeps normalizing widget metadata
+  only when `stripWidgetState` is requested. The Lean audit accepts theorem
+  modifiers/attributes and requires one axiom result per theorem; the publish
+  workflow installs Node and Python before checking the tag/gates and runs the
+  ast-grep rules, while CI pins the TLA+ jar SHA-256 and installs Python before
+  verification scripts. `THIRD_PARTY_NOTICES.md` now lists every bundled
+  dependency and the tarball smoke test fails if `tsc` is unavailable instead of
+  silently skipping the consumer typecheck.
 - Release gates require the tagged commit to be on the default-branch history
   (`identical`/`behind`) and branch protection pins the GitHub Actions app id;
   coverage enumerates `src/` from the repository root; the tarball ships

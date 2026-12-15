@@ -214,7 +214,10 @@ an executable check, a CI job, or a documented disposition.
   64 container markers per line (512 total), or 64 leading whitespace columns
   (tabs scored as four) are replaced with inert characters
   in a same-length parse copy, preserving source offsets while bounding parser
-  work. When more than 131,072 characters of the sanitized copy differ from
+  work. Lines containing protected attachment syntax may exceed the per-line
+  container cap only while the shared 512-marker budget remains; once that
+  budget is exhausted, further markers are normalized as on ordinary lines.
+  When more than 131,072 characters of the sanitized copy differ from
   the source, expansion is skipped and the source is returned unchanged rather
   than parsing a heavily rewritten copy. Attachment and reference-image syntax (multiline alt delimiters,
   shortcut references, definitions inside blockquotes/lists, code spans inside
