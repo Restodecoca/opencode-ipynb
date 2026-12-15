@@ -143,7 +143,10 @@ export const ipynbRunTool = tool({
           maxOutputChars
         }, {
           signal: context.abort,
-          aliasPath: path.resolve(context.directory, input.filePath)
+          aliasPath: path.resolve(context.directory, input.filePath),
+          ...(context.warningSink === undefined
+            ? {}
+            : { warningSink: context.warningSink })
         })
       )
       const lines: string[] = []

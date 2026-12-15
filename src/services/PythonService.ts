@@ -65,7 +65,9 @@ export interface ProbeOptions {
 
 export interface PythonServiceShape {
   readonly probe: (options?: ProbeOptions) => Effect.Effect<PythonProbeResult, never>
-  readonly candidates: () => Effect.Effect<ReadonlyArray<PythonProbeResult>, never>
+  readonly candidates: (
+    options?: ProbeOptions
+  ) => Effect.Effect<ReadonlyArray<PythonProbeResult>, never>
   readonly checkDependencies: (
     pythonPath: string,
     options?: ProbeOptions
@@ -633,11 +635,15 @@ const makePythonImpl = (
     ]
   }
 
-  const probeAll = async (): Promise<PythonProbeResult[]> => {
+  const probeAll = async (
+    warningSink?: WarningSink
+  ): Promise<PythonProbeResult[]> => {
     const specs = selectedSpecs()
     const list = (
       await Promise.all(
-        specs.map((spec) => probeWithFrom(spec.executable, spec.from))
+        specs.map((spec) =>
+          probeWithFrom(spec.executable, spec.from, undefined, warningSink)
+        )
       )
     ).filter((item): item is PythonProbeResult => item !== null)
     const seen = new Set<string>()
@@ -725,11 +731,15 @@ const makePythonImpl = (
       if (sink !== undefined) warnConfiguredProbeFailure(sink)
       return selectedProbe
     })
-  const allCandidates = (): Effect.Effect<ReadonlyArray<PythonProbeResult>, never> =>
+  const allCandidates = (
+    options?: ProbeOptions
+  ): Effect.Effect<ReadonlyArray<PythonProbeResult>, never> =>
     Effect.gen(function* () {
       if (!probed || Date.now() - candidatesCheckedAt >= PROBE_TTL_MS) {
         candidates.length = 0
-        const fresh = yield* Effect.promise(() => probeAll())
+        const fresh = yield* Effect.promise(() =>
+          probeAll(options?.warningSink)
+        )
         candidates.push(...fresh)
         candidatesCheckedAt = Date.now()
         probed = true
@@ -781,7 +791,7 @@ const makePythonImpl = (
     options?: ProbeOptions
   ): Effect.Effect<PythonDoctor, PermissionDeniedError> =>
     Effect.gen(function* () {
-      const cands = yield* allCandidates()
+      const cands = yield* allCandidates(options)
       const selected = cands[0]
       if (selected !== undefined && beforeDependencies !== undefined) {
         yield* beforeDependencies(selected)

@@ -261,7 +261,8 @@ export const buildServices = (
     kernelManager: kernelMgr,
     warmKernel: resolved.warmKernel,
     defaultTimeoutMs: resolved.defaultTimeoutMs,
-    ...(pythonPath === undefined ? {} : { pythonPath })
+    ...(pythonPath === undefined ? {} : { pythonPath }),
+    ...(warningSink === undefined ? {} : { warningSink })
   })
   return {
     path: pathSvc,
