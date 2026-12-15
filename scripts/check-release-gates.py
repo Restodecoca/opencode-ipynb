@@ -29,20 +29,58 @@ def required_contexts(policy: dict) -> list[str]:
     return [str(context) for context in contexts] if isinstance(contexts, list) else []
 
 
+def required_app_ids(policy: dict) -> dict[str, int]:
+    required = policy.get("required_status_checks") or {}
+    checks = required.get("checks")
+    result: dict[str, int] = {}
+    if not isinstance(checks, list):
+        return result
+    for check in checks:
+        if not isinstance(check, dict):
+            continue
+        context = check.get("context")
+        app_id = check.get("app_id")
+        if (
+            isinstance(context, str)
+            and isinstance(app_id, int)
+            and not isinstance(app_id, bool)
+        ):
+            result[context] = app_id
+    return result
+
+
 def commit_status_is_on_default(status: str) -> bool:
     return status in {"identical", "behind"}
 
 
 def evaluate_gates(
-    check_runs: list[dict], contexts: list[str], allowed_app_ids: list[int]
+    check_runs: list[dict],
+    contexts: list[str],
+    allowed_app_ids: list[int],
+    check_app_ids: dict[str, int] | None = None,
 ) -> list[str]:
     if not contexts:
         return ["required_status_checks.contexts is empty"]
+    allowed = set(allowed_app_ids)
+    specific_app_ids = check_app_ids or {}
+    failures: list[str] = []
+    for context in contexts:
+        required_app = specific_app_ids.get(context)
+        if required_app is not None and required_app not in allowed:
+            failures.append(
+                f"{context}: policy app_id {required_app} is not in allowed_check_app_ids"
+            )
     latest: dict[str, dict] = {}
     for check in check_runs:
         name = check.get("name")
         app_id = (check.get("app") or {}).get("id")
-        if name not in contexts or app_id not in allowed_app_ids:
+        if name not in contexts:
+            continue
+        required_app = specific_app_ids.get(name)
+        if required_app is not None:
+            if app_id != required_app:
+                continue
+        elif app_id not in allowed:
             continue
         previous = latest.get(name)
         if previous is None or (check.get("id", 0), check.get("started_at") or "") > (
@@ -50,7 +88,6 @@ def evaluate_gates(
             previous.get("started_at") or "",
         ):
             latest[name] = check
-    failures: list[str] = []
     for context in contexts:
         check = latest.get(context)
         if check is None:
@@ -132,7 +169,17 @@ def main() -> int:
         return 2
     policy = json.loads(args.policy.read_text())
     contexts = required_contexts(policy)
-    allowed_app_ids = policy.get("allowed_check_app_ids", [GITHUB_ACTIONS_APP_ID])
+    check_app_ids = required_app_ids(policy)
+    raw_allowed = policy.get("allowed_check_app_ids", [GITHUB_ACTIONS_APP_ID])
+    allowed_app_ids = (
+        [
+            entry
+            for entry in raw_allowed
+            if isinstance(entry, int) and not isinstance(entry, bool)
+        ]
+        if isinstance(raw_allowed, list)
+        else []
+    )
     try:
         checks = fetch_check_runs(args.repo, args.sha, token)
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as error:
@@ -141,7 +188,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    failures = evaluate_gates(checks, contexts, allowed_app_ids)
+    failures = evaluate_gates(checks, contexts, allowed_app_ids, check_app_ids)
     if not failures:
         try:
             if not commit_is_on_default(args.repo, args.sha, token):

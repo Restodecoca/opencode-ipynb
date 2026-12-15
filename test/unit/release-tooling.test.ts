@@ -354,6 +354,32 @@ describe("CI release gates", () => {
     expect(result.stdout).toContain("contexts is empty")
   })
 
+  it("enforces each required check's policy app id", () => {
+    const result = spawnSync(
+      python ?? "python3",
+      [
+        "-c",
+        [
+          "import importlib.util",
+          "spec = importlib.util.spec_from_file_location('g', 'scripts/check-release-gates.py')",
+          "m = importlib.util.module_from_spec(spec)",
+          "spec.loader.exec_module(m)",
+          "checks = [{'name': 'Gate', 'status': 'completed', 'conclusion': 'success', 'id': 1, 'started_at': '2026-01-01', 'app': {'id': 42}}]",
+          "checks_wrong = [{'name': 'Gate', 'status': 'completed', 'conclusion': 'success', 'id': 1, 'started_at': '2026-01-01', 'app': {'id': 15368}}]",
+          "print(m.evaluate_gates(checks, ['Gate'], [42, 15368], {'Gate': 42}))",
+          "print(m.evaluate_gates(checks_wrong, ['Gate'], [42, 15368], {'Gate': 42}))",
+          "print(m.evaluate_gates(checks, ['Gate'], [15368], {'Gate': 42}))"
+        ].join("\n")
+      ],
+      { cwd: root, encoding: "utf8" }
+    )
+    expect(result.status).toBe(0)
+    const lines = result.stdout.trim().split("\n")
+    expect(lines[0]).toBe("[]")
+    expect(lines[1]).toContain("no trusted check run")
+    expect(lines[2]).toContain("not in allowed_check_app_ids")
+  })
+
   it("accepts only commits on the default branch history", () => {
     const result = spawnSync(
       python ?? "python3",
