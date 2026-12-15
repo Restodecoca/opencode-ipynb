@@ -860,6 +860,59 @@ sys.stdout.buffer.flush()
     expect(lines[5]?.trim()).toBe("pass")
   })
 
+  it("preserves triple-quoted strings whose opening line ends in a question mark", () => {
+    const source = [
+      '"""What is this?',
+      "%not_a_magic",
+      '"""',
+      "df.head?",
+      "x = 1"
+    ].join("\n")
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/triple-help.ipynb" }
+    )
+    const lines = sanitizeNotebookText(document).split("\n")
+    expect(lines.slice(0, 3)).toEqual([
+      '"""What is this?',
+      "%not_a_magic",
+      '"""'
+    ])
+    expect(lines[3]?.trim()).toBe("pass")
+    expect(lines[4]).toBe("x = 1")
+  })
+
+  it("preserves single and double quoted strings continued with a backslash", () => {
+    const source = [
+      's = "hello\\',
+      '%not_a_magic"',
+      "%real_magic",
+      "t = 'hello\\",
+      "!not_a_shell'",
+      "x = 1"
+    ].join("\n")
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/string-continuation.ipynb" }
+    )
+    const lines = sanitizeNotebookText(document).split("\n")
+    expect(lines[0]).toBe('s = "hello\\')
+    expect(lines[1]).toBe('%not_a_magic"')
+    expect(lines[2]?.trim()).toBe("pass")
+    expect(lines[3]).toBe("t = 'hello\\")
+    expect(lines[4]).toBe("!not_a_shell'")
+    expect(lines[5]).toBe("x = 1")
+  })
+
+  it("does not rewrite a string literal that ends with a question mark", () => {
+    const source = 'x = "why?"\ny = \'why??\''
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/string-question.ipynb" }
+    )
+    expect(sanitizeNotebookText(document)).toBe(source)
+  })
+
   it("does not sanitize non-Python notebook text", () => {
     const source = "%not_a_magic\nx <- 1"
     const document = buildNotebookVirtualDocument(

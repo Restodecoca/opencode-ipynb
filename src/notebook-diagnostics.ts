@@ -134,52 +134,82 @@ const PYTHON_CELL_MAGICS = new Set([
   "py"
 ])
 
-type TripleQuote = '"""' | "'''" | undefined
+type PythonStringState =
+  | { readonly kind: "triple"; readonly quote: string }
+  | { readonly kind: "continued"; readonly quote: '"' | "'" }
 
-const advanceTripleState = (line: string, state: TripleQuote): TripleQuote => {
-  let triple = state
+interface PythonLineScan {
+  readonly next: PythonStringState | undefined
+  readonly outside: string
+}
+
+const scanPythonLine = (
+  line: string,
+  initial: PythonStringState | undefined
+): PythonLineScan => {
+  let state = initial
+  let outside = ""
   let index = 0
+  let continued = false
   while (index < line.length) {
     const char = line[index]!
-    if (triple !== undefined) {
-      if (char === "\\" && index + 1 < line.length) {
-        index += 2
+    if (state?.kind === "triple") {
+      if (char === "\\") {
+        const step = index + 1 < line.length ? 2 : 1
+        outside += " ".repeat(step)
+        index += step
         continue
       }
-      if (line.startsWith(triple, index)) {
-        triple = undefined
+      if (line.startsWith(state.quote, index)) {
+        outside += "   "
         index += 3
+        state = undefined
         continue
       }
+      outside += " "
       index += 1
       continue
     }
-    if (char === "#") break
-    if (char === '"' || char === "'") {
-      const candidate = char.repeat(3)
-      if (line.startsWith(candidate, index)) {
-        triple = candidate as '"""' | "'''"
-        index += 3
-        continue
-      }
-      index += 1
-      while (index < line.length) {
-        const inner = line[index]!
-        if (inner === "\\") {
+    if (state?.kind === "continued") {
+      if (char === "\\") {
+        if (index + 1 < line.length) {
+          outside += "  "
           index += 2
           continue
         }
-        if (inner === char) {
-          index += 1
-          break
-        }
+        outside += " "
         index += 1
+        continued = true
+        continue
       }
+      outside += " "
+      if (char === state.quote) state = undefined
+      index += 1
       continue
     }
+    if (char === "#") {
+      outside += " ".repeat(line.length - index)
+      index = line.length
+      continue
+    }
+    if (char === '"' || char === "'") {
+      const triple = char.repeat(3)
+      if (line.startsWith(triple, index)) {
+        outside += "   "
+        index += 3
+        state = { kind: "triple", quote: triple }
+        continue
+      }
+      outside += " "
+      index += 1
+      state = { kind: "continued", quote: char }
+      continue
+    }
+    outside += char
     index += 1
   }
-  return triple
+  if (state?.kind === "continued" && !continued) state = undefined
+  return { next: state, outside }
 }
 
 export const sanitizeNotebookText = (document: NotebookVirtualDocument): string => {
@@ -194,7 +224,7 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
       const indent = /^\s*/.exec(current)?.[0] ?? ""
       return (indent + "pass").padEnd(current.length, " ")
     }
-    let triple: TripleQuote
+    let state: PythonStringState | undefined
     for (let line = cell.startLine; line < cell.endLine; line++) {
       const current = lines[line]
       if (current === undefined) continue
@@ -202,22 +232,24 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
         lines[line] = "pass".padEnd(current.length, " ")
         continue
       }
-      if (triple !== undefined) {
-        triple = advanceTripleState(current, triple)
+      const startedInString = state !== undefined
+      const scan = scanPythonLine(current, state)
+      if (startedInString) {
+        state = scan.next
         continue
       }
       if (/^\s*[%!]/.test(current) || /^\s*[^=#]+=\s*[%!]/.test(current)) {
         lines[line] = replaceWithPass(current)
-        triple = advanceTripleState(lines[line]!, triple)
+        state = undefined
         continue
       }
-      const code = stripPythonComment(current)
+      const code = scan.outside
       if (/^(\s*)\?{1,2}/.test(code) || /\?{1,2}\s*$/.test(code.trimEnd())) {
         lines[line] = replaceWithPass(current)
-        triple = advanceTripleState(lines[line]!, triple)
+        state = undefined
         continue
       }
-      triple = advanceTripleState(current, triple)
+      state = scan.next
     }
   }
   return lines.join("\n")
