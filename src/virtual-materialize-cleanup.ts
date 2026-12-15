@@ -11,6 +11,11 @@ import {
 import { pathInside } from "./utils/paths.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import {
+  MAX_WRITE_TEMP_SCAN_DEPTH,
+  MAX_WRITE_TEMP_SCAN_ENTRIES,
+  WRITE_TEMP_SKIP_DIRECTORIES
+} from "./write-temp-recovery.js"
+import {
   activeSidecars,
   contentHash,
   defaultSidecarScope,
@@ -260,6 +265,138 @@ const readPinnedSidecar = async (
   }
 }
 
+const findMovedQuarantinePath = async (
+  rootReal: string,
+  base: string,
+  sink: WarningSink | undefined
+): Promise<string | undefined> => {
+  const notify = (context: string, error: unknown): void => {
+    sink?.add(warningFrom("sidecar-cleanup", error, context))
+  }
+  let root: NativePinnedDirectory
+  try {
+    root = await openPinnedDirectoryNative(rootReal, rootReal, { notify })
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      notify(`opening ${rootReal} to find a moved quarantine`, error)
+    }
+    return undefined
+  }
+  let entriesSeen = 0
+  let depthWarned = false
+  let entriesWarned = false
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined
+  const scan = async (
+    dir: NativePinnedDirectory,
+    depth: number
+  ): Promise<string | undefined> => {
+    let dirPath: string
+    try {
+      dirPath = dir.dirPath()
+    } catch (error) {
+      notify(`resolving a directory while finding ${base}`, error)
+      return undefined
+    }
+    let names: ReadonlyArray<string>
+    try {
+      names = await dir.list()
+    } catch (error) {
+      notify(`listing ${dirPath} while finding ${base}`, error)
+      return undefined
+    }
+    for (const name of names) {
+      if (entriesSeen >= MAX_WRITE_TEMP_SCAN_ENTRIES) {
+        if (!entriesWarned) {
+          entriesWarned = true
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error(`quarantine search entry limit (${MAX_WRITE_TEMP_SCAN_ENTRIES}) reached`),
+              dirPath
+            )
+          )
+        }
+        return undefined
+      }
+      entriesSeen += 1
+      const entryPath = path.join(dirPath, name)
+      if (name === base) {
+        let stat: NativeStat
+        try {
+          stat = await dir.stat(name)
+        } catch (error) {
+          if (!isMissingPathError(error)) {
+            notify(`inspecting moved quarantine ${entryPath}`, error)
+          }
+          continue
+        }
+        if (
+          !stat.isSymbolicLink &&
+          stat.isFile &&
+          stat.nlink === 1 &&
+          (uid === undefined || stat.uid === uid)
+        ) {
+          return entryPath
+        }
+        continue
+      }
+      if (WRITE_TEMP_SKIP_DIRECTORIES.has(name.toLowerCase())) continue
+      let stat: NativeStat
+      try {
+        stat = await dir.stat(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          notify(`inspecting ${entryPath} while finding ${base}`, error)
+        }
+        continue
+      }
+      if (stat.isSymbolicLink || !stat.isDirectory) continue
+      if (depth >= MAX_WRITE_TEMP_SCAN_DEPTH) {
+        if (!depthWarned) {
+          depthWarned = true
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error(`quarantine search depth limit (${MAX_WRITE_TEMP_SCAN_DEPTH}) reached`),
+              entryPath
+            )
+          )
+        }
+        continue
+      }
+      let child: NativePinnedDirectory
+      try {
+        child = dir.openDir(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          notify(`opening ${entryPath} while finding ${base}`, error)
+        }
+        continue
+      }
+      try {
+        const found = await scan(child, depth + 1)
+        if (found !== undefined) return found
+      } finally {
+        try {
+          child.close()
+        } catch (error) {
+          notify(`closing ${entryPath} while finding ${base}`, error)
+        }
+      }
+    }
+    return undefined
+  }
+  try {
+    return await scan(root, 0)
+  } finally {
+    try {
+      root.close()
+    } catch (error) {
+      notify(`closing ${rootReal} while finding ${base}`, error)
+    }
+  }
+}
+
 const removeSidecarTarget = async (params: {
   readonly rootReal: string
   readonly file: string
@@ -268,6 +405,7 @@ const removeSidecarTarget = async (params: {
   readonly tracked: Map<string, string>
   readonly identity: OwnerIdentity
   readonly markOwnLeaseDirty: () => void
+  readonly relocated?: boolean | undefined
 }): Promise<SidecarRemoval> => {
   const {
     rootReal,
@@ -279,13 +417,37 @@ const removeSidecarTarget = async (params: {
     markOwnLeaseDirty
   } = params
   const parent = path.dirname(file)
+  const base = path.basename(file)
+  const targetIsQuarantine = QUARANTINE_FILE.test(base)
+  let targetRelative = targetIsQuarantine
+    ? relativeSidecarPath(rootReal, path.resolve(file))
+    : undefined
+  const releaseTargetPending = (): void => {
+    if (targetRelative === undefined) return
+    releasePendingQuarantine(rootReal, identity, targetRelative)
+  }
+  const relocate = async (): Promise<SidecarRemoval | undefined> => {
+    if (!targetIsQuarantine || params.relocated === true) return undefined
+    const moved = await findMovedQuarantinePath(rootReal, base, sink)
+    if (moved === undefined || path.resolve(moved) === path.resolve(file)) {
+      return undefined
+    }
+    return await removeSidecarTarget({
+      ...params,
+      file: moved,
+      relocated: true
+    })
+  }
   const parentReal = await fsp.realpath(parent).catch((error: unknown) => {
     if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${parent}`))
     }
     return undefined
   })
-  if (parentReal === undefined || !pathInside(rootReal, parentReal)) return "skipped"
+  if (parentReal === undefined || !pathInside(rootReal, parentReal)) {
+    releaseTargetPending()
+    return (await relocate()) ?? "skipped"
+  }
   let dir: NativePinnedDirectory
   try {
     dir = await openPinnedDirectoryNative(rootReal, parentReal, {
@@ -294,22 +456,19 @@ const removeSidecarTarget = async (params: {
       }
     })
   } catch (error) {
-    if (isMissingPathError(error)) return "skipped"
+    if (isMissingPathError(error)) {
+      releaseTargetPending()
+      return (await relocate()) ?? "skipped"
+    }
     sink?.add(
       warningFrom("sidecar-cleanup", error, `opening pinned directory ${parentReal}`)
     )
     return "failed"
   }
-  const base = path.basename(file)
   const target = path.join(parentReal, base)
-  const targetIsQuarantine = QUARANTINE_FILE.test(base)
-  const targetRelative = targetIsQuarantine
+  targetRelative = targetIsQuarantine
     ? relativeSidecarPath(rootReal, target)
     : undefined
-  const releaseTargetPending = (): void => {
-    if (targetRelative === undefined) return
-    releasePendingQuarantine(rootReal, identity, targetRelative)
-  }
   try {
     let stat: NativeStat
     try {
@@ -319,6 +478,8 @@ const removeSidecarTarget = async (params: {
         sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
       } else {
         releaseTargetPending()
+        const relocated = await relocate()
+        if (relocated !== undefined) return relocated
       }
       return "skipped"
     }
@@ -377,11 +538,18 @@ const removeSidecarTarget = async (params: {
       }
       return registered
     }
+    let effectivePlannedRelative = plannedRelative
     const restoreQuarantine = async (): Promise<boolean> => {
       try {
         await dir.rename(quarantineName, base, false)
         if (plannedRelative !== undefined) {
           releasePendingQuarantine(rootReal, identity, plannedRelative)
+        }
+        if (
+          effectivePlannedRelative !== undefined &&
+          effectivePlannedRelative !== plannedRelative
+        ) {
+          releasePendingQuarantine(rootReal, identity, effectivePlannedRelative)
         }
         return true
       } catch (error) {
@@ -418,18 +586,31 @@ const removeSidecarTarget = async (params: {
             )
           )
         } else {
-          const removedPaths = [plannedRelative, targetRelative].filter(
+          const removedPaths = [
+            plannedRelative,
+            effectivePlannedRelative,
+            targetRelative
+          ].filter(
             (value): value is string =>
               value !== undefined && value !== durableRelative
           )
           markOwnLeaseDirty()
-          await updatePendingQuarantines(
+          const updated = await updatePendingQuarantines(
             rootReal,
             identity,
             removedPaths,
             [{ path: durableRelative, hash: expectedHash }],
             sink
           )
+          if (!updated) {
+            sink?.add(
+              warningFrom(
+                "sidecar-cleanup",
+                new Error("failed to update durable quarantine journal after restore failure"),
+                durableQuarantine
+              )
+            )
+          }
         }
         tracked.set(durableQuarantine, expectedHash)
         return false
@@ -449,6 +630,43 @@ const removeSidecarTarget = async (params: {
       sink?.add(warningFrom("sidecar-cleanup", error, `quarantining ${target}`))
       return "failed"
     }
+    try {
+      const actualRelative = relativeSidecarPath(
+        rootReal,
+        path.join(dir.dirPath(), quarantineName)
+      )
+      if (
+        actualRelative !== undefined &&
+        actualRelative !== plannedRelative
+      ) {
+        markOwnLeaseDirty()
+        const movedJournal = await updatePendingQuarantines(
+          rootReal,
+          identity,
+          plannedRelative === undefined ? [] : [plannedRelative],
+          [{ path: actualRelative, hash: expectedHash }],
+          sink
+        )
+        if (!movedJournal) {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error("failed to update durable quarantine journal after directory move"),
+              path.join(dir.dirPath(), quarantineName)
+            )
+          )
+        }
+        effectivePlannedRelative = actualRelative
+      }
+    } catch (pathError) {
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          pathError,
+          `resolving quarantine path for ${target}`
+        )
+      )
+    }
     const quarantined = await readPinnedSidecar(dir, quarantineName, quarantine, sink)
     if (
       quarantined.kind !== "text" ||
@@ -466,6 +684,12 @@ const removeSidecarTarget = async (params: {
     }
     if (plannedRelative !== undefined) {
       releasePendingQuarantine(rootReal, identity, plannedRelative)
+    }
+    if (
+      effectivePlannedRelative !== undefined &&
+      effectivePlannedRelative !== plannedRelative
+    ) {
+      releasePendingQuarantine(rootReal, identity, effectivePlannedRelative)
     }
     releaseTargetPending()
     return "removed"

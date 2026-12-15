@@ -4,6 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { runStartupMaintenance } from "../../src/plugin-maintenance.js"
+import { samePhysicalPath } from "../helpers.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import {
   MAX_WRITE_TEMP_SCAN_DEPTH,
@@ -187,7 +188,7 @@ describe("stale write temp recovery", () => {
       fs.mkdirSync(nested)
       setPinnedDirHooks({
         list: async (pinned) => {
-          if (pinned.dirPath() === nested) {
+          if (samePhysicalPath(pinned.dirPath(), nested)) {
             throw Object.assign(new Error("denied"), { code: "EACCES" })
           }
           return pinned.list()
@@ -203,8 +204,53 @@ describe("stale write temp recovery", () => {
       const warnings = sink.drain()
       expect(warnings).toHaveLength(1)
       expect(warnings[0]?.source).toBe("temp-unlink")
-      expect(warnings[0]?.detail).toContain(nested)
+      expect(warnings[0]?.message).toContain("denied")
+      expect(warnings[0]?.detail).toContain(path.basename(nested))
     })
+  })
+
+  it("does not escape when the session root is swapped for a symlink", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-temp-root-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-temp-root-out-"))
+    const parked = `${dir}-parked`
+    try {
+      fs.mkdirSync(path.join(dir, "child"))
+      fs.mkdirSync(path.join(outside, "child"))
+      const outsideTemp = path.join(
+        outside,
+        "child",
+        tempName("outside.ipynb", 12, "1212121212121212")
+      )
+      fs.writeFileSync(outsideTemp, "outside")
+      ageFile(outsideTemp, WRITE_TEMP_MAX_AGE_MS + 60_000)
+      let swapped = false
+      setPinnedDirHooks({
+        list: async (pinned) => {
+          const names = await pinned.list()
+          if (!swapped && samePhysicalPath(pinned.dirPath(), dir)) {
+            swapped = true
+            fs.renameSync(dir, parked)
+            fs.symlinkSync(outside, dir)
+          }
+          return names
+        }
+      })
+      const sink = makeWarningSink()
+      try {
+        await scavengeStaleWriteTemps(dir, { warningSink: sink })
+      } finally {
+        setPinnedDirHooks(undefined)
+      }
+      expect(swapped).toBe(true)
+      expect(fs.existsSync(outsideTemp)).toBe(true)
+    } finally {
+      try {
+        if (fs.lstatSync(dir).isSymbolicLink()) fs.unlinkSync(dir)
+      } catch {}
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(parked, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
   })
 
   it("runs from startup maintenance", async () => {

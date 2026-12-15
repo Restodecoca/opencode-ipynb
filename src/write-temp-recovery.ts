@@ -62,22 +62,20 @@ export const scavengeStaleWriteTemps = async (
       sink?.add(warningFrom("temp-unlink", error, `closing ${label}`))
     }
   }
-  let rootPath: string
-  try {
-    rootPath = root.dirPath()
-  } catch (error) {
-    sink?.add(warningFrom("temp-unlink", error, `resolving ${directory}`))
-    closeDir(root, directory)
-    return
-  }
   let entriesSeen = 0
   let entriesLimitWarned = false
   let depthLimitWarned = false
   const scan = async (
     dir: NativePinnedDirectory,
-    dirPath: string,
     depth: number
   ): Promise<void> => {
+    let dirPath: string
+    try {
+      dirPath = dir.dirPath()
+    } catch (error) {
+      sink?.add(warningFrom("temp-unlink", error, `resolving ${directory}`))
+      return
+    }
     let names: ReadonlyArray<string>
     try {
       names = await dir.list()
@@ -102,7 +100,7 @@ export const scavengeStaleWriteTemps = async (
         return
       }
       entriesSeen += 1
-      if (WRITE_TEMP_SKIP_DIRECTORIES.has(name)) continue
+      if (WRITE_TEMP_SKIP_DIRECTORIES.has(name.toLowerCase())) continue
       const entryPath = path.join(dirPath, name)
       if (WRITE_TEMP_FILE.test(name)) {
         let stat: NativeStat
@@ -159,7 +157,7 @@ export const scavengeStaleWriteTemps = async (
       }
       let child: NativePinnedDirectory
       try {
-        child = await openPinnedDirectoryNative(rootPath, entryPath, { notify })
+        child = dir.openDir(name)
       } catch (error) {
         if (!isMissingPathError(error)) {
           sink?.add(
@@ -173,7 +171,7 @@ export const scavengeStaleWriteTemps = async (
         continue
       }
       try {
-        await scan(child, child.dirPath(), depth + 1)
+        await scan(child, depth + 1)
       } catch (error) {
         sink?.add(
           warningFrom("temp-unlink", error, `scanning ${entryPath} for stale write temp files`)
@@ -184,8 +182,8 @@ export const scavengeStaleWriteTemps = async (
     }
   }
   try {
-    await scan(root, rootPath, 0)
+    await scan(root, 0)
   } finally {
-    closeDir(root, rootPath)
+    closeDir(root, directory)
   }
 }

@@ -27,10 +27,10 @@ const syncPinnedSpy = (): void => {
   const original = nativeFs.openPinnedDirectoryNative
   activeSpy = spyOn(nativeFs, "openPinnedDirectoryNative").mockImplementation(
     async (rootPath, directoryPath, options) => {
-      const dir = await original(rootPath, directoryPath, options)
-      return {
+      const wrap = (dir: NativePinnedDirectory): NativePinnedDirectory => ({
         dirPath: () => dir.dirPath(),
         close: () => dir.close(),
+        openDir: (name: string) => wrap(dir.openDir(name)),
         stat: (name: string) =>
           hooks.stat === undefined
             ? dir.stat(name)
@@ -64,7 +64,8 @@ const syncPinnedSpy = (): void => {
           hooks.list === undefined
             ? dir.list()
             : (hooks.list(dir) as ReturnType<NativePinnedDirectory["list"]>)
-      }
+      })
+      return wrap(await original(rootPath, directoryPath, options))
     }
   )
 }

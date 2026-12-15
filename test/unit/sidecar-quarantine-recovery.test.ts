@@ -154,6 +154,48 @@ ${crashHook(`await cleanupVirtualDocuments(${JSON.stringify(dir)})`)}
     })
   })
 
+  it.skipIf(process.platform === "win32")("recovers a quarantine when the parent directory is renamed during removal", async () => {
+    await withTemp(async (root) => {
+      const sub = path.join(root, "sub")
+      const parked = path.join(root, "sub-parked")
+      fs.mkdirSync(sub)
+      const file = path.join(sub, "nav.ipynb")
+      fs.writeFileSync(file, "{}")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const lspModule = path.join(repoRoot, "src", "lsp.ts")
+      const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
+      const script = `
+import * as fs from "node:fs"
+import { materializeVirtualDocument, cleanupVirtualDocuments } from ${JSON.stringify(virtualModule)}
+import { buildNotebookVirtualDocument } from ${JSON.stringify(lspModule)}
+import { setPinnedDirHooks } from ${JSON.stringify(hooksModule)}
+const notebook = { metadata: { language_info: { name: "python", file_extension: ".py" } }, cells: [{ cell_type: "code", source: "x = 1" }] }
+const document = buildNotebookVirtualDocument(notebook, { filePath: ${JSON.stringify(file)} })
+await materializeVirtualDocument(document, ${JSON.stringify(root)})
+const sidecarPattern = /^opencode-ipynb-lsp-[0-9a-f]{16}\\.py$/
+const quarantinePattern = /^\\.opencode-ipynb-lsp-[0-9a-f]{16}\\.py\\.[0-9a-f]{12}\\.tmp$/
+setPinnedDirHooks({
+  rename: async (pinned, from, to, replace) => {
+    if (sidecarPattern.test(from) && quarantinePattern.test(to)) {
+      fs.renameSync(${JSON.stringify(sub)}, ${JSON.stringify(parked)})
+      pinned.rename(from, to, replace)
+      process.exit(0)
+    }
+    pinned.rename(from, to, replace)
+  }
+})
+await cleanupVirtualDocuments(${JSON.stringify(root)})
+`
+      await runCrashScript(script)
+      expect(fs.readdirSync(parked).filter((name) => name.endsWith(".tmp"))).toHaveLength(1)
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { scope: {}, warningSink: sink })
+      expect(fs.readdirSync(parked).filter((name) => name.endsWith(".tmp"))).toEqual([])
+      expect(leaseFiles(root)).toEqual([])
+      expect(sink.drain()).toEqual([])
+    })
+  })
+
   it.skipIf(process.platform === "win32")("recovers a lease-registered quarantine after a crash following a failed restore", async () => {
     await withTemp(async (dir) => {
       const file = path.join(dir, "nav.ipynb")

@@ -477,6 +477,19 @@ export const releasePendingQuarantine = (
   if (pending.size === 0) pendingQuarantines.delete(key)
 }
 
+const restorePendingMap = (
+  rootReal: string,
+  token: string,
+  previous: ReadonlyMap<string, string>
+): void => {
+  const key = pendingLeaseKey(rootReal, token)
+  if (previous.size === 0) {
+    pendingQuarantines.delete(key)
+    return
+  }
+  pendingQuarantines.set(key, new Map(previous))
+}
+
 export const registerPendingQuarantines = (
   rootReal: string,
   identity: OwnerIdentity,
@@ -484,11 +497,14 @@ export const registerPendingQuarantines = (
   sink: WarningSink | undefined
 ): Promise<boolean> =>
   withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), async () => {
-    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
-    for (const entry of entries) pending.set(entry.path, entry.hash)
     const current = await readLeaseEntriesForToken(rootReal, identity.token, sink)
     if (current === undefined) return false
-    return writeOwnedLeaseUnlocked(rootReal, identity, current, sink)
+    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
+    const previous = new Map(pending)
+    for (const entry of entries) pending.set(entry.path, entry.hash)
+    const wrote = await writeOwnedLeaseUnlocked(rootReal, identity, current, sink)
+    if (!wrote) restorePendingMap(rootReal, identity.token, previous)
+    return wrote
   })
 
 export const updatePendingQuarantines = (
@@ -499,15 +515,18 @@ export const updatePendingQuarantines = (
   sink: WarningSink | undefined
 ): Promise<boolean> =>
   withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), async () => {
-    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
-    for (const removed of removedPaths) pending.delete(removed)
-    for (const entry of entries) pending.set(entry.path, entry.hash)
     const current = await readLeaseEntriesForToken(rootReal, identity.token, sink)
     if (current === undefined) return false
+    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
+    const previous = new Map(pending)
+    for (const removed of removedPaths) pending.delete(removed)
+    for (const entry of entries) pending.set(entry.path, entry.hash)
     const retained = current.filter(
       (entry) => !removedPaths.includes(entry.path)
     )
-    return writeOwnedLeaseUnlocked(rootReal, identity, retained, sink)
+    const wrote = await writeOwnedLeaseUnlocked(rootReal, identity, retained, sink)
+    if (!wrote) restorePendingMap(rootReal, identity.token, previous)
+    return wrote
   })
 
 export const readOwnerLeases = async (

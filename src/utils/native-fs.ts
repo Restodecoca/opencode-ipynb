@@ -339,6 +339,7 @@ export interface NativePinnedDirectory {
   readonly unlink: (name: string) => void
   readonly removeDir: (name: string) => void
   readonly list: () => ReadonlyArray<string>
+  readonly openDir: (name: string) => NativePinnedDirectory
   readonly close: () => void
 }
 
@@ -357,7 +358,6 @@ export const openPinnedDirectoryNative = async (
   const relativeDir =
     relativeWithinRootMaybe(lexicalRoot, directoryPath, true) ??
     relativeWithinRoot(rootReal, directoryPath, true)
-  const rootHandle = nativeApi.openDir(rootReal)
   const attemptClose = (handle: bigint, notify: (error: unknown) => void): void => {
     try {
       nativeApi.closeHandle(handle)
@@ -365,6 +365,96 @@ export const openPinnedDirectoryNative = async (
       notify(error)
     }
   }
+  const makePinned = (
+    dirHandle: bigint,
+    rootHandleToClose: bigint | undefined
+  ): NativePinnedDirectory => {
+    const checkPinned = (): string => {
+      const pinned = nativeApi.dirPath(dirHandle)
+      relativeWithinRoot(rootReal, pinned, true)
+      return pinned
+    }
+    let closed = false
+    const pinned: NativePinnedDirectory = {
+      dirPath: () => checkPinned(),
+      stat: (name) => {
+        checkPinned()
+        return nativeApi.statAt(dirHandle, name)
+      },
+      read: (name, maxBytes) => {
+        checkPinned()
+        const fileHandle = nativeApi.openExistingAt(dirHandle, name)
+        try {
+          return nativeApi.readAll(fileHandle, maxBytes ?? MAX_NOTEBOOK_BYTES)
+        } finally {
+          nativeApi.closeHandle(fileHandle)
+        }
+      },
+      rename: (oldName, newName, replace) => {
+        checkPinned()
+        nativeApi.renameAt(dirHandle, oldName, newName, replace)
+      },
+      unlink: (name) => {
+        checkPinned()
+        nativeApi.unlinkAt(dirHandle, name)
+      },
+      removeDir: (name) => {
+        checkPinned()
+        nativeApi.removeDirAt(dirHandle, name)
+      },
+      list: () => {
+        checkPinned()
+        return nativeApi.listDir(dirHandle)
+      },
+      openDir: (name) => {
+        checkPinned()
+        if (
+          name.length === 0 ||
+          name === "." ||
+          name === ".." ||
+          name.includes("/") ||
+          name.includes("\\")
+        ) {
+          throw Object.assign(new Error("invalid child directory name"), {
+            code: "EINVAL"
+          })
+        }
+        const childHandle = nativeApi.openDirAt(dirHandle, name, false)
+        const child = makePinned(childHandle, undefined)
+        try {
+          checkPinnedFor(childHandle)
+          return child
+        } catch (error) {
+          attemptClose(childHandle, (closeError) =>
+            options?.notify?.("closing the child directory handle", closeError)
+          )
+          throw error
+        }
+      },
+      close: () => {
+        if (closed) return
+        closed = true
+        let closeFailure: unknown
+        attemptClose(dirHandle, (error) => {
+          closeFailure = error
+        })
+        if (rootHandleToClose !== undefined) {
+          attemptClose(rootHandleToClose, (error) => {
+            if (closeFailure === undefined) closeFailure = error
+            else options?.notify?.("closing the root after directory close failed", error)
+          })
+        }
+        if (closeFailure !== undefined) throw closeFailure
+      }
+    }
+    return pinned
+  }
+  const checkPinnedFor = (handle: bigint): string => {
+    const pinned = nativeApi.dirPath(handle)
+    relativeWithinRoot(rootReal, pinned, true)
+    return pinned
+  }
+  const rootHandle = nativeApi.openDir(rootReal)
   let dirHandle: bigint
   try {
     dirHandle = nativeApi.openDirAt(
@@ -379,13 +469,8 @@ export const openPinnedDirectoryNative = async (
     )
     throw error
   }
-  const checkPinned = (): string => {
-    const pinned = nativeApi.dirPath(dirHandle)
-    relativeWithinRoot(rootReal, pinned, true)
-    return pinned
-  }
   try {
-    checkPinned()
+    checkPinnedFor(dirHandle)
   } catch (error) {
     attemptClose(dirHandle, (closeError) =>
       options?.notify?.("closing the target directory handle", closeError)
@@ -395,52 +480,7 @@ export const openPinnedDirectoryNative = async (
     )
     throw error
   }
-  let closed = false
-  return {
-    dirPath: () => checkPinned(),
-    stat: (name) => {
-      checkPinned()
-      return nativeApi.statAt(dirHandle, name)
-    },
-    read: (name, maxBytes) => {
-      checkPinned()
-      const fileHandle = nativeApi.openExistingAt(dirHandle, name)
-      try {
-        return nativeApi.readAll(fileHandle, maxBytes ?? MAX_NOTEBOOK_BYTES)
-      } finally {
-        nativeApi.closeHandle(fileHandle)
-      }
-    },
-    rename: (oldName, newName, replace) => {
-      checkPinned()
-      nativeApi.renameAt(dirHandle, oldName, newName, replace)
-    },
-    unlink: (name) => {
-      checkPinned()
-      nativeApi.unlinkAt(dirHandle, name)
-    },
-    removeDir: (name) => {
-      checkPinned()
-      nativeApi.removeDirAt(dirHandle, name)
-    },
-    list: () => {
-      checkPinned()
-      return nativeApi.listDir(dirHandle)
-    },
-    close: () => {
-      if (closed) return
-      closed = true
-      let closeFailure: unknown
-      attemptClose(dirHandle, (error) => {
-        closeFailure = error
-      })
-      attemptClose(rootHandle, (error) => {
-        if (closeFailure === undefined) closeFailure = error
-        else options?.notify?.("closing the root after directory close failed", error)
-      })
-      if (closeFailure !== undefined) throw closeFailure
-    }
-  }
+  return makePinned(dirHandle, rootHandle)
 }
 
 export const nativeErrorCode = errorCode
