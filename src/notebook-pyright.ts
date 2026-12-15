@@ -3,7 +3,7 @@ import { constants as fsConstants } from "node:fs"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { StringDecoder } from "node:string_decoder"
-import { killWindowsTree } from "./utils/windows.js"
+import { killProcessTree } from "./utils/process-tree.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
 export class ShellCommandError extends Error {}
@@ -135,16 +135,9 @@ export const runPyright = (
       graceTimer.unref?.()
     }
     const killTree = () => {
-      if (child.pid === undefined) return
-      if (process.platform === "win32") {
-        killWindowsTree(child.pid, warningSink)
-      } else {
-        try {
-          process.kill(-child.pid, "SIGKILL")
-        } catch {
-          child.kill("SIGKILL")
-        }
-      }
+      killProcessTree(child, "SIGKILL", undefined, (error) => {
+        warningSink?.add(warningFrom("cleanup", error, "killing pyright"))
+      })
     }
     timer = setTimeout(() => {
       timedOut = true

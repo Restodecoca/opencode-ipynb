@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
 import { PermissionDeniedError } from "../domain/errors.js"
-import { killWindowsTree } from "../utils/windows.js"
+import { killProcessTree } from "../utils/process-tree.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 
 const HELPER_ENV_KEYS = [
@@ -112,23 +112,9 @@ const killProbeTree = (
   warningSink?: WarningSink,
   context = "killing the Python probe"
 ): void => {
-  if (child.pid === undefined) return
-  if (process.platform === "win32") {
-    killWindowsTree(child.pid, warningSink)
-    return
-  }
-  try {
-    process.kill(-child.pid, "SIGKILL")
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return
-    try {
-      child.kill("SIGKILL")
-    } catch (directError) {
-      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-        warningSink?.add(warningFrom("cleanup", directError, context))
-      }
-    }
-  }
+  killProcessTree(child, "SIGKILL", undefined, (error) => {
+    warningSink?.add(warningFrom("cleanup", error, context))
+  })
 }
 
 const probeOnce = (

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { Effect } from "effect"
-import { killWindowsTree } from "../utils/windows.js"
+import { killProcessTree } from "../utils/process-tree.js"
 import {
   NotebookExecutionError,
   PythonRunnerError
@@ -46,23 +46,11 @@ export const runPython = (
         let stdoutBytes = 0
         let stderrBytes = 0
         let forceTimer: NodeJS.Timeout | undefined
-        const signalTree = (signal: NodeJS.Signals, notify?: (error: unknown) => void) => {
-          if (child.pid === undefined) return
-          if (process.platform === "win32") {
-            killWindowsTree(child.pid, notify)
-          } else {
-            try {
-              process.kill(-child.pid, signal)
-            } catch {
-              try {
-                child.kill(signal)
-              } catch (directError) {
-                if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-                  notify?.(directError)
-                }
-              }
-            }
-          }
+        const signalTree = (
+          signal: NodeJS.Signals,
+          notify?: (error: unknown) => void
+        ): void => {
+          killProcessTree(child, signal, undefined, notify)
         }
         const notifyKill = (error: unknown): void => {
           warningSink?.add(

@@ -1,5 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process"
-import { killWindowsTree } from "../utils/windows.js"
+import { spawn } from "node:child_process"
 import { promises as fsp, realpathSync } from "node:fs"
 import { Effect } from "effect"
 import { StringDecoder } from "node:string_decoder"
@@ -17,205 +16,36 @@ import {
 import { helperSpawnEnv } from "./PythonService.js"
 import {
   MAX_HELPER_STDOUT_BYTES,
-  requestBudgetMs,
-  timerDelayMs
+  requestBudgetMs
 } from "../utils/limits.js"
 import {
   type Warning,
   type WarningSink,
   warningFrom
 } from "../utils/warnings.js"
+import { killProcessTree } from "../utils/process-tree.js"
+import {
+  EMPTY_SHUTDOWN_RESPONSE,
+  KERNEL_WARNINGS_MAX,
+  STDERR_TAIL_MAX,
+  createDeferred,
+  withTimeout,
+  type KernelInfo,
+  type KernelManagerOptions,
+  type KernelManagerStats,
+  type KernelRuntimeOptions,
+  type KernelState,
+  type PendingRequest
+} from "./kernel-types.js"
 
+export { killPidTree } from "../utils/process-tree.js"
+export type {
+  KernelInfo,
+  KernelManagerOptions,
+  KernelManagerStats,
+  KernelRuntimeOptions
+} from "./kernel-types.js"
 
-export interface KernelManagerOptions {
-  readonly pythonPath: string
-  readonly helperPath: string
-  readonly workingDirectory: string | undefined
-  readonly defaultTimeoutMs: number
-  readonly warningSink?: WarningSink
-  readonly sinkTarget?: { sink?: WarningSink | undefined }
-}
-
-export interface KernelRuntimeOptions {
-  readonly pythonPath: string
-  readonly helperPath: string
-}
-
-export interface KernelInfo {
-  readonly filePath: string
-  readonly pid: number
-  readonly lastUsedAt: number
-  readonly requestsHandled: number
-  readonly stderrTail: string
-  readonly warnings?: ReadonlyArray<Warning>
-}
-
-export interface KernelManagerStats {
-  readonly liveKernels: number
-  readonly totalRequests: number
-}
-
-interface PendingRequest {
-  resolve: (response: RunResponse) => void
-  reject: (err: PythonRunnerError) => void
-  timer: NodeJS.Timeout | undefined
-  cleanup?: () => void
-  sink?: WarningSink | undefined
-  nonce: string
-}
-
-interface KernelState {
-  proc: ChildProcess
-  filePath: string
-  reportedPath: string
-  pythonPath: string
-  helperPath: string
-  requestedKernel: string | undefined
-  pid: number
-  kernelPid: number | undefined
-  nextId: number
-  inflight: number
-  nonceRequired: boolean
-  pending: Map<number, PendingRequest>
-  readyPromise: Promise<void>
-  resolveReady: () => void
-  rejectReady: (err: PythonRunnerError) => void
-  readyResolved: boolean
-  lastUsed: number
-  requestsHandled: number
-  stderrTail: string[]
-  warnings: Warning[]
-  alive: boolean
-  startedAt: number
-  shutdownRequestId: number | undefined
-}
-
-const STDERR_TAIL_MAX = 20
-const KERNEL_WARNINGS_MAX = 20
-
-interface Deferred<A, E> {
-  readonly promise: Promise<A>
-  readonly resolve: (a: A) => void
-  readonly reject: (e: E) => void
-}
-
-const createDeferred = <A, E>(): Deferred<A, E> => {
-  let resolve!: (a: A) => void
-  let reject!: (e: E) => void
-  const promise = new Promise<A>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
-
-const EMPTY_SHUTDOWN_RESPONSE = {
-  success: true,
-  executedCells: [] as ReadonlyArray<number>,
-  durationMs: 0,
-  outputs: [] as ReadonlyArray<unknown>
-} as unknown as RunResponse
-
-export const killPidTree = (
-  pid: number | undefined,
-  signal: NodeJS.Signals = "SIGTERM",
-  notify?: (error: unknown) => void
-): void => {
-  if (pid === undefined || pid <= 1) return
-  if (process.platform === "win32") {
-    killWindowsTree(pid, notify)
-    return
-  }
-  try {
-    process.kill(-pid, signal)
-  } catch {
-    try {
-      process.kill(pid, signal)
-    } catch (directError) {
-      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-        notify?.(directError)
-      }
-    }
-  }
-}
-
-const killProcessTree = (
-  proc: ChildProcess,
-  signal: NodeJS.Signals = "SIGTERM",
-  kernelPid?: number,
-  notify?: (error: unknown) => void
-): void => {
-  if (process.platform === "win32") {
-    const pids = new Set<number>()
-    if (kernelPid !== undefined && kernelPid > 1) pids.add(kernelPid)
-    if (proc.pid !== undefined && proc.pid > 1) pids.add(proc.pid)
-    for (const pid of pids) killWindowsTree(pid, notify)
-    return
-  }
-  killPidTree(kernelPid, signal, notify)
-  if (proc.pid === undefined) return
-  try {
-    process.kill(-proc.pid, signal)
-  } catch {
-    try {
-      proc.kill(signal)
-    } catch (directError) {
-      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-        notify?.(directError)
-      }
-    }
-  }
-}
-
-const withTimeout = <T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  message: string,
-  signal?: AbortSignal,
-  onAbort?: () => void
-): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    let settled = false
-    const finish = (fn: () => void) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", abort)
-      fn()
-    }
-    const abort = () =>
-      finish(() => {
-        onAbort?.()
-        reject(
-          new PythonRunnerError({
-            message: "warm kernel request aborted",
-            detail: `timeoutMs=${timeoutMs}`
-          })
-        )
-      })
-    const timer = setTimeout(
-      () =>
-        finish(() => {
-          onAbort?.()
-          reject(
-            new PythonRunnerError({
-              message,
-              detail: `timeoutMs=${timeoutMs}`
-            })
-          )
-        }),
-      timerDelayMs(timeoutMs)
-    )
-    if (signal?.aborted) {
-      abort()
-      return
-    }
-    signal?.addEventListener("abort", abort, { once: true })
-    promise.then(
-      (value) => finish(() => resolve(value)),
-      (error) => finish(() => reject(error))
-    )
-  })
 
 export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShape => {
   const states = new Map<string, KernelState>()
