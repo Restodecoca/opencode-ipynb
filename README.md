@@ -46,7 +46,8 @@ Or run directly from this repo:
 git clone https://github.com/Restodecoca/opencode-ipynb
 cd opencode-ipynb
 bun install
-bun run build   # requires Bun and Node (Node clears dist/)
+bun run build:native   # requires a C compiler; builds the native filesystem addon
+bun run build          # requires Bun and Node (Node clears dist/)
 ```
 
 Then add the **absolute path** to this checkout to the `plugins` array in your `opencode.json` (package-name resolution only works after the V2 package is published).
@@ -148,7 +149,7 @@ ipynb_import({
 
 `ipynb_edit` returns a concise confirmation (cell, file, type, and whether outputs were cleared) instead of echoing the old/new source or a diff. The model already has the source it sent, so the extra text only spends tokens.
 
-**Byte-stable writes.** A write splices only the changed values into the stored JSON, so untouched bytes survive: key order, `source` shape (a line array stays a line array, a string stays a string), indentation (including widths wider than `JSON.stringify`'s 10-space cap), inline vs expanded arrays, line endings (LF/CRLF), `\uXXXX` escapes, number literals, and the trailing newline. If a splice cannot be trusted, the writer falls back to re-serializing the whole notebook, which preserves key order and the file's line endings but normalizes whitespace. A file that `nbformat` itself would reject — a UTF-8 BOM prefix or bytes that are not valid UTF-8 — fails at read time with a parse error (matching `nbformat`'s `NotJSONError`/`UnicodeDecodeError`) and is never silently rewritten. `ipynb_run save=true` also re-splits the `stream.text`/text-mime strings that `nbformat.read` rejoins (when the notebook stores `source` as line arrays), so saving outputs does not reflow those outputs. `ipynb_clean` is the exception by design: `normalizeSource` (default `true`) intentionally rewrites `source` arrays to strings, so pass `normalizeSource: false` when you want a minimal diff.
+**Byte-stable writes.** A write splices only the changed values into the stored JSON, so untouched bytes survive: key order, `source` shape (a line array stays a line array, a string stays a string), indentation (including widths wider than `JSON.stringify`'s 10-space cap), inline vs expanded arrays, line endings (LF/CRLF), `\uXXXX` escapes, number literals, and the trailing newline. If an existing notebook cannot be patched losslessly, the write fails explicitly instead of falling back to re-serialization; new notebooks use canonical serialization. The tool metadata still reports `writeMode` (`patched` or `fallback` for a newly created file) and any failure reason. A file that `nbformat` itself would reject — a UTF-8 BOM prefix or bytes that are not valid UTF-8 — fails at read time with a parse error (matching `nbformat`'s `NotJSONError`/`UnicodeDecodeError`) and is never silently rewritten. `ipynb_run save=true` also re-splits the `stream.text`/text-mime strings that `nbformat.read` rejoins (when the notebook stores `source` as line arrays), so saving outputs does not reflow those outputs. `ipynb_clean` is the exception by design: `normalizeSource` (default `true`) intentionally rewrites `source` arrays to strings, so pass `normalizeSource: false` when you want a minimal diff.
 
 Note that `clearOutputs: "auto"` (the `ipynb_edit` default) sets `execution_count` to `null` on a code cell whose source changed, even when the notebook committed a specific count. Use `clearOutputs: "never"` when editing a notebook exported from a workspace that stores execution counts and you want to preserve them.
 
@@ -351,7 +352,7 @@ It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missin
 
 ## Known limitations
 
-- The package ships prebuilt native N-API filesystem addons for Linux x64/arm64, macOS (universal x64/arm64), and Windows x64 (built per platform in the publish workflow); if the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
+- The package ships prebuilt native N-API filesystem addons for Linux x64/arm64 (manylinux-compatible), macOS (universal x64/arm64), and Windows x64 (built per platform in the publish workflow); if the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
 - Python execution depends on the user's local Python/Jupyter environment. The plugin diagnoses missing packages but never installs them.
 - Attachment expansion skips cells over 300,000 characters/10,000 lines or with extreme delimiter/link markers and returns them unchanged rather than risking unbounded parser work.
 - Warm kernels are intentionally limited to `ipynb_run mode=all` and `mode=cell`; `range`, `from`, and `env` use one-shot helper processes.
@@ -375,7 +376,7 @@ expected output.
 
 ## Release
 
-The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the native addon binaries under `native/build/` (`linux-x64`, `linux-arm64`, `darwin` universal, `win32-x64`), `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
 
 Verification is executable: unit/integration tests, Python pytest, ast-grep, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite.
 
@@ -385,7 +386,7 @@ Cut a release by tagging the commit and pushing the tag, then publish it on GitH
 git tag vX.Y.Z && git push --tags
 ```
 
-Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. After that it runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `bun run build` before `npm publish --provenance --access public`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
+Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64, macOS (universal), and Windows x64 and uploads each artifact. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all platform addons under `native/build/`, runs `bun run prepack` (which builds the host addon and verifies the packed tarball), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `bun run build` before `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
 
 Before publishing, run a local package check:
 
@@ -396,7 +397,7 @@ bun run lint:ast-grep
 bun run test:ast-grep
 bun test
 bun run test:coverage
-bun run build
+bun run prepack
 npm pack --dry-run
 ```
 

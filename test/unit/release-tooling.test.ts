@@ -25,11 +25,16 @@ describe("release dependency policy", () => {
   })
 
   it("rebuilds before checking the package and smoke-tests the packed tarball", () => {
-    const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string> }
+    const pkg = JSON.parse(read("package.json")) as {
+      scripts: Record<string, string>
+      devDependencies: Record<string, string>
+    }
     expect(pkg.scripts.prepack).toContain("bun run build")
     expect(pkg.scripts.prepack).toContain("scripts/prepack-check.ts")
+    expect(pkg.devDependencies["node-gyp"]).toBe("12.4.0")
     expect(read("scripts/prepack-check.ts")).toContain("tarball-smoke.mjs")
     expect(read("scripts/prepack-check.ts")).not.toContain("staleMarkers")
+    expect(read("scripts/build-native.mjs")).not.toMatch(/npm_config_nodedir\s*:/)
   })
 
   it("derives the shipped helper file list from python/ipynb_helper/*.py", () => {
@@ -247,7 +252,7 @@ describe("CI release gates", () => {
       { cwd: root, encoding: "utf8" }
     )
     expect(result.status).toBe(0)
-    const lines = result.stdout.trim().split("\n")
+    const lines = result.stdout.trim().replace(/\r\n/g, "\n").split("\n")
     expect(lines[0]).toBe("[]")
     expect(lines[1]).toContain("no trusted check run")
     expect(lines[2]).toContain("not in allowed_check_app_ids")
@@ -269,7 +274,7 @@ describe("CI release gates", () => {
       { cwd: root, encoding: "utf8" }
     )
     expect(result.status).toBe(0)
-    expect(result.stdout.trim()).toBe("[True, True, False, False]")
+    expect(result.stdout.trim().replace(/\r\n/g, "\n")).toBe("[True, True, False, False]")
   })
 
   it("keeps branch protection in the boolean shape the API accepts", () => {
@@ -355,7 +360,7 @@ describe("CI release gates", () => {
     const publish = yaml(".github/workflows/publish.yml")
     const nativeJob = publish.jobs["build-native"] as {
       strategy?: { matrix?: { include?: Array<{ tag?: string }> } }
-      steps?: Array<{ run?: string }>
+      steps?: Array<{ run?: string; uses?: string }>
     }
     expect(nativeJob).toBeDefined()
     expect(
@@ -366,6 +371,12 @@ describe("CI release gates", () => {
     expect(
       nativeJob.steps?.some((step) => step.run?.includes("build-native.mjs --stage"))
     ).toBe(true)
+    expect(
+      nativeJob.steps?.some((step) =>
+        step.run?.includes("build-native-linux-container.sh")
+      )
+    ).toBe(true)
+    expect(read("scripts/build-native-linux-container.sh")).toContain("manylinux_2_28")
     const publishJob = publish.jobs.publish as {
       needs?: string | string[]
       env?: Record<string, string>
@@ -373,6 +384,8 @@ describe("CI release gates", () => {
     }
     expect(publishJob.needs).toBe("build-native")
     expect(publishJob.env?.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE).toBe("1")
+    expect(nativeJob.steps?.some((step) => step.uses?.startsWith("actions/setup-python@")))
+      .toBe(true)
     expect(
       publishJob.steps?.some((step) => step.uses?.startsWith("actions/download-artifact@"))
     ).toBe(true)
@@ -423,9 +436,13 @@ describe("formal verification removal", () => {
 
   it("ships an executable evidence runner without formal tooling", () => {
     const scriptPath = path.join(root, "scripts-verify.sh")
-    expect(fs.statSync(scriptPath).mode & 0o111).not.toBe(0)
-    const syntax = spawnSync("bash", ["-n", scriptPath], { cwd: root, encoding: "utf8" })
-    expect(syntax.status).toBe(0)
+    if (process.platform !== "win32") {
+      expect(fs.statSync(scriptPath).mode & 0o111).not.toBe(0)
+    }
+    if (process.platform !== "win32") {
+      const syntax = spawnSync("bash", ["-n", scriptPath], { cwd: root, encoding: "utf8" })
+      expect(syntax.status).toBe(0)
+    }
     const script = read("scripts-verify.sh")
     expect(script).not.toMatch(/\bTLA\b|\bLean\b|\blake\b|\btlc\b|\bjava\b|TLA_JAR|specs\/|proofs\//i)
     for (const phase of [

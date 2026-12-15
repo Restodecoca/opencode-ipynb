@@ -266,8 +266,11 @@ sink on both one-shot and warm-kernel paths.
 
 The cases below announce themselves explicitly rather than staying silent:
 
-- A failed patch falling back to a full rewrite records a `json-patch`
-  warning and the tool reports `writeMode`/`writeModeReason` metadata.
+- An existing notebook that cannot be patched losslessly fails with a
+  `NotebookValidationError` instead of falling back to a full rewrite; new
+  notebooks serialize canonically and report `writeMode: "fallback"`.
+- The tool still reports `writeMode`/`writeModeReason` metadata so callers can
+  observe whether a write used the lossless patch path or created a new file.
 - Kill-path failures are recorded through the `cleanup` warning source; a
   kill of an already-dead process (ESRCH) is success, not a failure.
 - An invalid `OPENCODE_IPYNB_OPTIONS` is surfaced through the services'

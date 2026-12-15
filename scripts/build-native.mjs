@@ -25,10 +25,12 @@ const includeDir = process.env.NODE_INCLUDE_DIR ?? join(nodeRoot, "include", "no
 if (process.platform === "win32") {
   const require = createRequire(import.meta.url)
   const nodeGyp = require.resolve("node-gyp/bin/node-gyp.js")
+  const env = { ...process.env }
+  delete env.npm_config_nodedir
   const result = spawnSync(process.execPath, [nodeGyp, "rebuild", "--directory", join(root, "native")], {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, npm_config_nodedir: nodeRoot }
+    env
   })
   if (result.status !== 0) process.exit(result.status ?? 1)
   const built = join(root, "native", "build", "Release", "opencode_ipynb_native.node")

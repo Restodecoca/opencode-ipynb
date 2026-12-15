@@ -13,7 +13,7 @@ of truth; the tests and gates below are the evidence.
 | --- | --- | --- |
 | Write serialization | In-process writers serialize by resolved real path, so symlink aliases share a lock | `test/unit/lock-concurrency.test.ts`, `test/unit/lock-errors.test.ts`, `test/unit/notebook-write-order.test.ts` |
 | Save and recheck | Save re-reads the revision through the pinned target directory immediately before rename, preserves no-op checked saves, and reports concurrent replacement instead of a lost write; abort or permission denial writes nothing | `test/unit/run-save-race.test.ts`, `test/unit/run-save-merge.test.ts`, `test/unit/revision-conflict.test.ts`, `test/unit/concurrent-replacement.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/cancel-during-prompt.test.ts`, `test/unit/write-idempotency.test.ts` |
-| Atomic replacement | Writes use the native N-API addon with pinned directory handles/fds: Linux `openat`/`renameat2(RENAME_NOREPLACE)`, macOS `openat`/`renameatx_np(RENAME_EXCL)`, Windows directory handles with `SetFileInformationByHandle(FileRenameInfo)`; temp files are exclusive, verified by inode/content, and cleanup failures warn | `test/unit/native-fs.test.ts`, `test/unit/notebook-file-atomic.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/zero-identity.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/file-service-symlink.test.ts` |
+| Atomic replacement | Writes use the native N-API addon with pinned directory handles/fds: Linux `openat`/`renameat2(RENAME_NOREPLACE)`, macOS `openat`/`renameatx_np(RENAME_EXCL)`, Windows relative `NtCreateFile`/`NtSetInformationFile(FileRenameInformation)` on directory handles; temp files are exclusive, verified by inode/content, and cleanup failures warn | `test/unit/native-fs.test.ts`, `test/unit/notebook-file-atomic.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/zero-identity.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/file-service-symlink.test.ts` |
 | Read safety | Reads refuse paths with multiple hard links, invalid UTF-8, and BOM prefixes; the 50 MiB guard rejects oversized files from `stat` and rejects growth during the bounded read | `test/unit/notebook.test.ts`, `test/unit/path-service.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/run-save-race.test.ts` |
 | Byte-stable writes | Lossless JSON parsing/patching preserves raw number/string tokens, key order, layout, escapes, and line endings for existing notebooks; unsafe or malformed existing JSON fails explicitly instead of falling back to re-serialization | `test/unit/notebook-layout.test.ts`, `test/unit/notebook-write-order.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts`, `test/unit/json-patch-raw-literals.test.ts`, `test/unit/notebook-splice-visibility.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/notebook-file-serialize.test.ts` |
 | Kernel protocol | Request nonce identity deters forged responses, aborts and timeouts stay isolated, kernel death recovers on the next request, queued shutdown preempts a running cell, and warning reporting stays bounded | `test/unit/kernel-request-isolation.test.ts`, `test/unit/kernel-forgery.test.ts`, `test/unit/kernel-death-recovery.test.ts`, `test/unit/helper-shutdown-preempt.test.ts`, `test/unit/warning-reporting.test.ts`, `test/unit/warnings.test.ts`, `test/integration/warm-kernel.test.ts` |
@@ -31,8 +31,8 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
 ## Write path boundaries
 
 - Existing-notebook writes go through the native addon, which opens the pinned target directory relative to the worktree root, creates/writes/fsyncs a uniquely named temp file with the exact mode, calls the pre-rename hooks and revision re-check against the pinned directory handle, atomically replaces or atomically refuses (`RENAME_NOREPLACE`/`RENAME_EXCL`) the target, re-opens and reads back the target to verify inode/content, checks that the pinned directory still belongs to the worktree, and fsyncs the directory.
-- Linux/macOS/Windows differ in the OS primitive: Linux uses `renameat2`, macOS `renameatx_np`, Windows uses directory handles plus `SetFileInformationByHandle(FileRenameInfo)` with `RootDirectory`, normalized handle paths without the `\\?\` prefix, reparse-point rejection, and Win32 error-code mapping; network/redirector filesystems that do not support rooted rename or a required flag fail explicitly rather than falling back to a path-based rename. FAT/old filesystems without `RENAME_NOREPLACE`/`RENAME_EXCL` likewise fail explicitly.
-- The `beforeRename` revision check reads existing bytes through the pinned directory handle (not the mutable path) and runs immediately before rename; abort is rechecked before rename and there is no post-rename cancellation failure. Sidecar quarantine/remove also operates on a native pinned directory handle and trims the failed-temp cleanup path to files this call created.
+- Linux/macOS/Windows differ in the OS primitive: Linux uses `renameat2`, macOS `renameatx_np`, Windows opens every child relative to the pinned directory handle with `NtCreateFile`, renames with `NtSetInformationFile(FileRenameInformation)` and `RootDirectory`, normalizes handle paths without the `\\?\` prefix, rejects reparse points/escaping handle paths, and maps NTSTATUS/Win32 errors to POSIX-style codes; network/redirector filesystems that do not support rooted operations or a required flag fail explicitly rather than falling back to a path-based rename. FAT/old filesystems without `RENAME_NOREPLACE`/`RENAME_EXCL` likewise fail explicitly.
+- The `beforeRename` revision check reads existing bytes through the pinned directory handle (not the mutable path) and runs immediately before rename; abort is rechecked before rename and there is no post-rename cancellation failure. Sidecar quarantine/remove and legacy cleanup also operate on native pinned directory handles, and temp cleanup trims only names this call created.
 - A process crash after rename but before directory `fsync` is outside the executable guarantees; the implementation records a warning when `fsync` fails and does not claim durability after a crash.
 - Reads and writes refuse a target with `nlink > 1`, so a hard link placed inside the worktree cannot alias an outside inode. Creating a link after the check remains outside the kernel rename operation's scope.
 - `allowOutsideWorktree` explicitly opens the target’s existing ancestor as the write root; with it disabled the target directory must remain under the resolved worktree root. Bare `python`/`pyright` names are resolved to absolute PATH entries before spawning.
@@ -42,7 +42,7 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
 - ZMQ sockets, nbclient internals, output memory growth, and real timing are outside deterministic unit-test control; tests cover the observable protocol and use the real helper/Jupyter where available.
 - On Linux, helper process trees run inside an unprivileged user/PID namespace (`unshare --user --pid --fork --kill-child=SIGKILL`, with `setpriv --pdeathsig KILL` for parent-death cleanup). The namespace init exits when the helper exits, so the kernel and all descendants are destroyed by the kernel; double-fork/setsid cannot escape the namespace. Tool availability is probed by actually running a contained no-op, so `ipynb_doctor` reports `linux-pidns` only when the namespace works and `none` otherwise. Host-side cleanup kills the namespace supervisor/process group instead of treating the namespace-local kernel PID as a host PID; the helper maps namespace PIDs to host PIDs for reporting, maps host `/proc` descendants back into namespace PIDs for internal cleanup, and the parent watchdog watches the host parent when the helper is PID 1.
 - On Windows, the Python helper creates a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, disallows breakaway, and assigns itself before serving; closing the last job handle kills descendants. Processes created by unrelated WMI/provider launch paths remain outside the job boundary.
-- On macOS, no unprivileged kernel containment primitive exists; the helper uses process-group/descendant-tree cleanup and the parent watchdog on a best-effort basis. This is an OS boundary, not a claim of kernel-enforced cleanup.
+- On macOS, no unprivileged kernel containment primitive exists; the helper uses process-group/descendant-tree cleanup and the parent watchdog on a best-effort basis. `launchd` only kills the job process group when a job exits (a `setsid` child can leave it), and EndpointSecurity/SystemExtension requires privileged entitlements, so this remains an OS boundary rather than a claim of kernel-enforced cleanup.
 - Kernel request settlement, abort isolation, death recovery, forged-response refusal, queued shutdown preemption, cancel-id bounds, and warning-ring bounds are pinned by the tests named in the matrix.
 
 ## Pure property boundaries
@@ -72,7 +72,7 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
 - `includeFullTraceback` bypasses the traceback cap and the outer Markdown
   truncation, but per-stream and per-display `maxOutputChars` limits still
   apply; it is not a general disable for output limits.
-- Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files with PID/start identity and startup scavenging, and quarantine removal uses native pinned-directory rename/unlink; stale diagnostic temp files are removed only after age/owner/mode checks.
+- Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files serialized per lease file with PID/start identity and startup scavenging; quarantine removal and legacy `.opencode/ipynb-lsp` cleanup use native pinned-directory handles for listing/stat/rename/unlink/rmdir. Diagnostics temp creation validates existing owner/mode/link-count under the pinned directory before atomic replacement, cleanup unlinks through the pinned directory handle, and stale temp scavenging uses pinned list/stat/unlink.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
@@ -88,8 +88,9 @@ explicitly outside the product contract; each has an executable check, a CI
 job, or a documented disposition.
 
 - Host permission prompts and OpenCode session lifecycle.
-- Windows junction/symlink races during the path reconstruction for child
-  opens and macOS filesystem spelling.
+- Windows network/redirector filesystems that do not support rooted NT
+  operations fail closed; macOS filesystem spelling remains
+  case-insensitive.
 - Real nbclient/Jupyter kernel behavior and process cleanup after `setsid`;
   Linux PID-namespace containment and Windows Job Object cleanup cover
   descendants, while macOS uses best-effort process-group/descendant tracking
@@ -105,8 +106,9 @@ job, or a documented disposition.
   presence, runtime imports through the `server.js` export map, and a TypeScript
   consumer compile with `tsc --noEmit`.
 - Cross-platform native release binaries are built on each platform in the
-  publish workflow and verified by magic bytes before packing; the local Linux
-  prepack path builds and exercises the host addon.
+  publish workflow (Linux in `manylinux_2_28`, macOS universal, Windows x64)
+  and verified by magic bytes before packing; the local Linux prepack path
+  builds and exercises the host addon.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the
@@ -132,13 +134,12 @@ job, or a documented disposition.
 - Write confinement uses the native N-API pinned-directory addon on Linux,
   macOS, and Windows; unsupported filesystems/remote redirectors fail closed
   rather than falling back to path revalidation. Linux/macOS child operations
-  are directory-fd relative; Windows renames use `RootDirectory` on a pinned
-  directory handle and reject reparse points/escaping handle paths, while child
-  open paths are reconstructed from the resolved directory handle, so the
-  documented Windows junction/symlink race boundary still applies. Permission
-  pattern glob semantics remain host-defined; the plugin sends lexical and real
-  aliases without escaping glob metacharacters in file names.
-- Attachment expansion parses CommonMark with `mdast`/`micromark`; inline code, fences, indented code, HTML blocks, lists, blockquotes, and reference images are classified by the parser. Inputs over 300,000 characters, over 10,000 lines, over 32,768 inline delimiters, over 4,096 repeated delimiter characters, over 16,384 container markers, over 1,024 inline `](` link/image closers, or over 2,048 `![` image markers are skipped and returned unchanged (read-only guard; no source rewriting). HTML `<img>` tags are rewritten in raw HTML blocks, with comments and script/style/textarea/title contents skipped; HTML entities use the complete named-character-reference table plus HTML5 numeric rules, and unquoted `src` attributes are quoted on rewrite. Attachment names decode percent escapes with a structured result; malformed/invalid-UTF-8 escapes leave the attachment URL untouched and are tested.
+  are directory-fd relative; Windows child operations use `NtCreateFile` relative
+  to the pinned directory handle, reject reparse points/escaping handle paths,
+  and rename with `RootDirectory`. Permission pattern glob semantics remain
+  host-defined; the plugin sends lexical and real aliases without escaping glob
+  metacharacters in file names.
+- Attachment expansion parses CommonMark with `mdast`/`micromark`; inline code, fences, indented code, HTML blocks, lists, blockquotes, and reference images are classified by the parser. Inputs over 300,000 characters, over 10,000 lines, over 16,384 inline delimiter characters, over 1,024 repeated delimiter characters, over 16,384 container markers, over 512 container markers on one line, over 1,024 inline `](` link/image closers, or over 2,048 `![` image markers are skipped and returned unchanged (read-only guard; no source rewriting). HTML `<img>` tags are rewritten in raw HTML blocks, with comments and script/style/textarea/title contents skipped; HTML entities use the complete named-character-reference table plus HTML5 numeric rules, and unquoted `src` attributes are quoted on rewrite. Attachment names decode percent escapes with a structured result; malformed/invalid-UTF-8 escapes leave the attachment URL untouched and are tested.
 - Filesystems that report `dev`/`ino` as zero cannot be bound by inode identity.
   On Linux, reads resolve `/proc/self/fd/<fd>` for the opened handle and require
   it to stay inside the worktree. On macOS such reads are refused. On Windows

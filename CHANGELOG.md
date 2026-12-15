@@ -5,9 +5,10 @@
 ### Correctness and safety
 
 - Added a native N-API filesystem addon and migrated notebook, export, sidecar,
-  and diagnostic writes to pinned directory handles with atomic
-  `renameat2`/`renameatx_np`/`SetFileInformationByHandle` replacement and no-replace
-  creation; removed the backup/restore and revalidation fallback writers.
+  lease, diagnostics-temp, and legacy-cleanup writes to pinned directory handles
+  with atomic `renameat2`/`renameatx_np`/Windows relative
+  `NtCreateFile`+`NtSetInformationFile` replacement and no-replace creation;
+  removed the backup/restore, revalidation, and path-based fallback writers.
 - Added process containment for helper/kernel trees: Linux user/PID namespace
   with parent-death signal, Windows kill-on-close Job Object, bounded cancel IDs,
   and explicit containment mode in `ipynb_doctor`; macOS remains documented
@@ -27,12 +28,23 @@
 - Process containment now probes whether `unshare` actually works, reports
   `windows-job`/`macos-best-effort` modes, maps host `/proc` descendants and
   reported kernel PIDs across the Linux PID namespace, watches the host parent
-  when PID 1, and never signals a namespace-local kernel PID as a host PID.
-- Windows native addon support now builds with MSVC, strips `\\?\` from
-  directory paths, maps Win32 errors/stat attributes, rejects reparse points and
-  escaping handle paths, and supports nested directory creation. Publish builds
-  native addons on Linux x64/arm64, macOS universal, and Windows x64 before
-  packing.
+  when PID 1, and never signals a namespace-local kernel PID as a host PID;
+  Windows process-tree enumeration uses Toolhelp32 snapshots instead of `ps`.
+- Serialized sidecar lease updates per lease file, made sidecar cleanup skip and
+  warn on unsafe/non-regular entries instead of retaining stale leases forever,
+  mapped raw JSON array tokens by occurrence when lengths change, bounded deep
+  list nesting/repeated delimiter runs in attachment expansion, and removed
+  quadratic percent-marker bracket scanning plus Python octal/Unicode parsing
+  gaps.
+- Removed test-only hooks and runner-level monkeypatch facades from production
+  code; tests patch modules or use dependency injection explicitly.
+- Windows native addon support now builds with MSVC, uses relative
+  `NtCreateFile`/`NtQueryDirectoryFile`/`NtSetInformationFile` operations on
+  pinned directory handles, strips `\\?\` from directory paths, maps
+  NTSTATUS/Win32 errors and stat attributes, rejects reparse points and escaping
+  handle paths, and supports nested directory creation and directory listing.
+  Publish builds native addons on Linux x64/arm64 in `manylinux_2_28` (glibc
+  2.28 compatibility), macOS universal, and Windows x64 before packing.
 
 ### Tooling and assurance
 

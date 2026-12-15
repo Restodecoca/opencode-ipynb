@@ -28,8 +28,14 @@ cleanup() {
 trap cleanup EXIT
 
 if [ "$python_bin" != "python" ]; then
+  python_path="$(command -v "$python_bin")"
+  case "$python_path" in
+    /*) ;;
+    *) python_path="$(cd "$(dirname "$python_path")" && pwd)/$(basename "$python_path")" ;;
+  esac
   mkdir -p "$work/bin"
-  ln -sf "$(command -v "$python_bin")" "$work/bin/python"
+  printf '#!/bin/sh\nexec %s "$@"\n' "$(printf '%q' "$python_path")" > "$work/bin/python"
+  chmod +x "$work/bin/python"
   export PATH="$work/bin:$PATH"
 fi
 

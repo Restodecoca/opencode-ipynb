@@ -51,10 +51,20 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Build Linux native addon
+        if: startsWith(matrix.tag, 'linux-')
+        run: bash scripts/build-native-linux-container.sh native-dist
+
       - name: Build native addon
+        if: ${{ !startsWith(matrix.tag, 'linux-') }}
         env:
           OPENCODE_IPYNB_MACOS_UNIVERSAL: ${{ matrix.universal }}
         run: node scripts/build-native.mjs --stage native-dist
