@@ -69,10 +69,10 @@ per-call instances but shares module-level state where required:
 - `PythonService` instances are shared by option identity; kernel managers are
   scoped per plugin instance/context.
 
-Every write returns a `WriteOutcome` from `writeAtomic` (`mode`, plus a `reason`
-when the JSON splice could not be trusted). All writers surface it as
-`writeMode`/`writeModeReason` metadata, and a fallback rewrite also records a
-`json-patch` warning, so a degradation that reformats the file is never silent.
+Every write returns a `WriteOutcome` from `writeAtomic` (`patched` for existing
+notebooks, `fallback` for new notebooks requiring canonical serialization). All
+writers surface `writeMode`/`writeModeReason` metadata; existing notebooks use
+lossless span parsing and fail explicitly rather than silently rewriting.
 Cross-cutting failures flow through `src/utils/warnings.ts` (`WarningSink`) into
 tool output text and `metadata.warnings`; kill-path and shell-refusal failures
 are recorded the same way (`cleanup`, `shell-command`), and `ipynb_doctor`
@@ -81,39 +81,32 @@ reports an invalid `OPENCODE_IPYNB_OPTIONS` through the services'
 `test/unit/silence-allowlist.test.ts` enforces it across `src/`.
 
 Large services keep their public entry modules while delegating to focused
-modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize,placement}`),
+modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}`),
 `NotebookEditService` (`notebook-edit-{build,edit,insert,delete,move,impl}`),
 `NotebookOutputService` (`notebook-output-{list,read,clear}`),
 `NotebookExecutionService` (`execution-{one-shot,truncate,shapes,skip,result,save,env-report}`),
 `PathService` (`path-{resolution,confinement,write}`), `KernelManager`
 (`kernel-{process,execution,types}` and `utils/process-tree`), `PythonService`
 (`python-{probe,runtime}`), `virtual-materialize`
-(`virtual-materialize-{sidecar,write,cleanup}`), `json-patch`
+(`virtual-materialize-{sidecar,write,cleanup,lease}`), `json-patch`
 (`json-patch-{model,parse,equal,format}`), notebook formatting
-(`notebook-{markdown,percent}`), attachment parsing
-(`attachments-{bound,limits,protect,scan,code,entities,html,markdown,types}`),
-diagnostics (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`),
-and the Python helper (`python/ipynb_helper/*`). Keep original module re-exports
-intact for callers and tests.
+(`notebook-{markdown,percent,percent-meta}`), attachment parsing
+(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
+(`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
+storage/containment (`native/src/`, `utils/native-fs`, `utils/process-containment`
+and per-OS helpers), and the Python helper (`python/ipynb_helper/*`). Keep
+original module re-exports intact for callers and tests.
 
-Path checks happen before work, and the file service resolves and verifies the
-real path at use time (reads use the resolved path; writes target the resolved
-file/parent). This removes the practical symlink-swap window for notebook I/O
-without requiring a directory-fd API from Node. A parent-directory swap between
-the check and the rename remains possible for a local actor that can rename
-directories inside the worktree; that residual race is documented as a
-limitation rather than claimed impossible. The write region is uninterruptible,
-so the file lock is released only after the rename settles, and after the
-rename the write compares the target inode with the temp file's and, when the
-inode is unchanged, re-reads the target: a writer that replaced or rewrote the
-notebook at that path is reported as a concurrent-replacement error instead of
-a lost write reported as success. Those checks are path based, so they catch a
-competitor that writes at the same path; if the parent directory is moved after
-the final containment recheck and the temp is carried across the boundary, the
-call still succeeds, which is the documented parent-swap limitation above. Bare `python` and
-`pyright` names are resolved to absolute PATH entries before spawning; if
-pyright is not found, the plugin fails closed instead of letting `cmd.exe`
-search the project cwd. Relative `pythonPath`/`pyrightPath` values are rejected.
+Path checks happen before work, and existing-notebook/export/sidecar writes
+use the native N-API addon to pin the target directory (dirfd on POSIX, directory
+handle on Windows), create exclusive temp files, fsync, verify inode/content,
+and atomically rename/replace or refuse (`RENAME_NOREPLACE`/`RENAME_EXCL`).
+The pinned handle is rechecked against the worktree before and after placement;
+unsupported filesystems/platforms fail closed rather than falling back to a
+path-based race. Reads still resolve and verify real paths and identities. The
+write region is uninterruptible and locks are released only after rename
+settlement. Bare `python` and `pyright` names are resolved to absolute PATH
+entries before spawning; relative configured paths are rejected.
 
 ## LSP
 
@@ -155,10 +148,13 @@ state.
 ## Tests and packaging
 
 - Unit tests cover services, path/symlink behavior, locks, diagnostics
-  mapping, materialization safety, hooks, and the V2 adapter.
+  mapping, materialization safety, hooks, and the V2 adapter. The evidence
+  matrix and accepted boundaries are in `docs/assurance.md`.
 - `bun run build` removes `dist/` first, builds `index`, `lsp`, and `rpc`, and
   emits declarations. `server.js`, `dist/lsp.js`, and `dist/rpc.js` are part of
-  the package contract.
+  the package contract. `scripts/prepack-check.ts` and
+  `scripts/tarball-smoke.mjs` derive the shipped helper manifest from
+  `python/ipynb_helper/*.py` and smoke-test the installed tarball.
 
 ## Known technical debt
 
@@ -172,11 +168,13 @@ state.
 - Explanatory comments are not used in `src/`; behaviour is pinned by tests,
   public types, and `docs/`. The intent behind a non-obvious branch belongs in a
   test name.
-- Formal verification lives outside the build: `specs/` models the write lock,
-  save/recheck, atomic replace, kernel request lifecycle, warning ring, and their
-  dishonest twins; `proofs/` covers source splitting, defaults, UTF-16
-  comparator ordering, edits, and Markdown truncation bounds. `scripts-verify.sh`
-  runs TLC and Lean and rejects unproved constructs; CI executes it separately.
+- Verification is executable. `test/unit/` and `test/integration/` pin write
+  locking, save/recheck, atomic replacement, kernel request lifecycle, warning
+  reporting, UTF-16/truncation, edit sorting, and CommonMark conformance.
+  `docs/assurance.md` maps each guarantee to its tests or tooling and states
+  the boundaries; `scripts-verify.sh` runs the local evidence suite (typecheck,
+  ast-grep, coverage-gated tests, Python pytest, benchmarks, and mutation),
+  and CI runs the same gates plus platform and package checks.
 - Custom tool names cannot use OpenCode's native edit renderer; the plugin
   keeps edit results concise instead of shipping a renderer patch.
 - Materialization is file-based, not LSP 3.17 notebook synchronization.
@@ -197,13 +195,16 @@ These are boundary conventions, not conflicting values; conversions happen in
 
 ## Known limitations
 
-- Sidecar cleanup is scoped by the session directory. If two live plugin instances
-  share one root, unloading one removes sidecars used by the other; re-run
-  `ipynb_lsp operation=materialize` in that session.
-- A crash can leave `opencode-ipynb-lsp-*.py` or `opencode-ipynb-diag-*.py`
-  next to notebooks. They are gitignored and overwritten/reused on the next run.
-- Materialization is limited to the session directory (the root used by the
-  external `lsp` tool), not the whole worktree.
-- A combined symlinked session root plus a notebook-file symlink that points
-  into another subdirectory can produce a sidecar path outside the external
-  LSP lexical root. Use a real session directory for that layout.
+- Sidecar ownership now uses per-scope lease files (PID/start identity + token),
+  live-owner retention, stale-lease scavenging, and startup cleanup; materialization
+  is still limited to the session directory (the root used by the external `lsp`
+  tool).
+- A crash during an active write can still leave a hidden temp file until the
+  next startup/diagnostic cleanup or manual removal; diagnostics temp files under
+  nested notebook directories are scavenged on the next diagnostic run rather
+  than only by the top-level startup scan.
+- Linux process containment requires `unshare` and `setpriv` to be present and
+  usable (probed; reported as `containment: none` otherwise); Windows uses a
+  helper Job Object (`windows-job`), and macOS descendant cleanup is
+  `macos-best-effort` because no unprivileged kernel containment primitive
+  exists.

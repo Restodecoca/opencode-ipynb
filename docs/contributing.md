@@ -6,7 +6,7 @@ and the non-obvious file-safety/LSP rules.
 
 ## Setup
 
-`bun run build` also needs Node (it clears `dist/` with `node -e`); CI installs it with `actions/setup-node`.
+`bun run build` also needs Node (it clears `dist/` with `node -e`); CI installs it with `actions/setup-node`. Building the native addon needs a C compiler (`cc`/clang; MSVC via `node-gyp` on Windows) and is run automatically by `bun test`'s preload, `bun run build:native`, and `prepack`.
 
 ```bash
 bun install
@@ -30,11 +30,17 @@ bun run typecheck:tests
 PATH="$PWD/.venv/bin:$PATH" bun test
 bun run build
 npm pack --dry-run
+./scripts-verify.sh
 ```
 
-- `bun run build` deletes `dist/` first; do not commit stale declaration files.
+- `bun run build:native` builds `native/build/opencode_ipynb_native.node`; `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately).
 - `bun test` runs all unit/integration suites. Some execution tests are
   skipped when the venv is missing.
+- `./scripts-verify.sh` is the local evidence runner: typecheck, ast-grep lint
+  and rule tests, `bun test --coverage` with the coverage gate, Python pytest,
+  benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a
+  faster pass without mutation. `docs/assurance.md` maps each guarantee to its
+  executable evidence and states the remaining boundaries.
 - `python -m pytest python/tests -q` runs the Python helper mutation-test
   suite; `python -m pip install -r python/requirements-mutation.txt` installs
   `mutmut` and `pytest`.
@@ -130,18 +136,20 @@ read `process.env` for options inside tools/services.
   reported as a pass on Windows or root and hide the gap.
 - The CI coverage gate enforces 90 % aggregate functions/lines and a 70 % line
   floor for every `src/` file.
-- `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`;
-  `scripts-verify.sh` rejects `sorry`, `admit`, `native_decide`, `unsafe`, and
-  new axioms in Lean proofs.
+- `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`,
+  checks the release/CI/branch-protection policy, enforces the evidence-runner
+  shape, and asserts that removed specification/proof artifacts stay absent.
 
 ## Release checklist
 
 - `bun run typecheck && bun run typecheck:tests && bun test && bun run build`
 - `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
-  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, and
-  `CHANGELOG.md`.
+  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the native
+  addon, and `CHANGELOG.md`; the release workflow verifies all supported
+  platform addons before publishing.
 - Remove stale `dist/` artifacts before packing; the build script does this.
-- Update README/docs for any option, permission, or tool change.
+- Update README/docs for any option, permission, or tool change; keep
+  `docs/assurance.md` guarantees and boundaries current.
 - Keep the package V1-free: no `@opencode-ai/plugin` imports and no V1
   `server()` export.
 
@@ -194,21 +202,16 @@ Every review, human or agent, must produce evidence rather than confidence.
    `goToDefinition` and `hover` for anything not local, and `findReferences`
    before changing a function, type, or shared contract. Report which symbols
    and references were inspected; claim no navigation that did not happen.
-3. **Model the state machines.** `specs/` holds TLA+ models; `tlc` must agree.
-   Concurrency, locking, and revision checks belong there, not in prose.
-   Each good spec is paired with a dishonest twin that must violate its
-   declared `.expect` line, and every checked invariant is probed for
-   vacuity by `scripts-vacuity.sh` (run from `scripts-verify.sh`): it builds a
-   temporary inverse invariant per checked state and requires TLC to violate
-   it, proving the pinned path is reachable. Two assumptions are stated in the modules
-   themselves: the save spec collapses the under-lock recheck and the
-   rename into one step (the in-process file lock serializes plugin
-   writers; a non-cooperating external writer keeps a residual window no
-   in-process protocol can close), and the lock spec keeps
-   `ExternalWrite` enabled while a writer holds the lock, because
-   external writers never take our semaphore.
-4. **Prove the pure properties.** `proofs/` holds the Lean 4 development;
-   `lake build` must succeed. Shape and round-trip invariants belong there.
+3. **Pin state machines with executable tests.** Concurrency, locking,
+   revision checks, and kernel lifecycle behavior belong in deterministic
+   unit/integration tests, including hostile cases: external writers, abort and
+   timeout races, kernel death, queued shutdown, forged responses, and warning
+   bounds. State what the tests cannot cover in `docs/assurance.md`.
+4. **Test pure properties directly.** Source splitting, default insertion,
+   UTF-16 and lone-surrogate handling, Markdown fence closure, and sorted-edit
+   overlap rejection need executable tests, randomized cases, or differential
+   checks against the shipped runtime. Add the evidence to
+   `docs/assurance.md` instead of prose claims.
 5. **Test both ways.** Run the suite, and run the opposite mutation: if a fix
    cannot be reverted to make a test fail, the test proves nothing.
 6. **Never accept silence.** A swallowed failure is a defect. Record it through
@@ -220,9 +223,12 @@ Every review, human or agent, must produce evidence rather than confidence.
 8. **Report the config.** State the Bun/Node/Python versions and the exact
    commands used, so the result can be reproduced.
 
-`./scripts-verify.sh` runs the Lean build and every TLA+ model. `bun run
-scripts/bench-writes.ts` asserts that write cost stays linear in the notebook
-size; a superlinear result fails the build. CI runs both.
+`./scripts-verify.sh` runs typecheck, coverage-gated tests, Python pytest,
+ast-grep, benchmarks, and both mutation suites; set `VERIFY_SKIP_MUTATION=1`
+for a faster pass without mutation. `bun run scripts/bench-writes.ts` asserts
+that write cost stays linear in the notebook size; a superlinear result fails
+the build. CI runs the same test, lint, benchmark, and mutation gates, and
+`docs/assurance.md` records the evidence matrix and boundaries.
 
 ### Host smoke test
 

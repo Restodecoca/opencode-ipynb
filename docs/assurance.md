@@ -1,156 +1,112 @@
-# Assurance and formal models
+# Assurance and executable evidence
 
-This document records what the TLA+ models and Lean proofs cover, and what they
-do **not** prove. They are abstractions, not a mechanical equivalence proof for
-the TypeScript and Python implementations.
+This document records what the repository's executable checks establish and
+where the guarantees stop. Verification is executable: unit and integration
+tests, Python pytest, ast-grep rules, coverage gates, benchmarks, mutation
+tests, differential conformance checks, and package/release smoke tests. No
+separate specification or model artifacts are maintained as a parallel source
+of truth; the tests and gates below are the evidence.
 
-## Write path
+## Guarantees matrix
 
-- `NotebookWriteLock` models in-process serialization and an external writer.
-- `NotebookExecutionSave` models save, abort, external writes, no-op saves, and
-  the recheck before rename.
-- `NotebookAtomicReplace` models the win32 replace branch (backup, restore,
-  absent target, leftover temp/backup); it is not a model of the POSIX rename.
-- Reads and writes refuse a target with `nlink > 1`, so a hard link placed
-  inside the worktree cannot alias an outside inode.
-- The models assume that the final recheck, write, and rename form one atomic
-  step. The production code performs several filesystem operations around that
-  step, so the model is stronger than the implementation in this respect.
-- A process crash after rename but before directory `fsync` is outside the
-  models. The implementation records a warning when that `fsync` fails; the
-  model does not claim durability after crash.
+| Area | Guarantee | Evidence |
+| --- | --- | --- |
+| Write serialization | In-process writers serialize by resolved real path, so symlink aliases share a lock | `test/unit/lock-concurrency.test.ts`, `test/unit/lock-errors.test.ts`, `test/unit/notebook-write-order.test.ts` |
+| Save and recheck | Save re-reads the revision through the pinned target directory immediately before rename, preserves no-op checked saves, and reports concurrent replacement instead of a lost write; abort or permission denial writes nothing | `test/unit/run-save-race.test.ts`, `test/unit/run-save-merge.test.ts`, `test/unit/revision-conflict.test.ts`, `test/unit/concurrent-replacement.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/cancel-during-prompt.test.ts`, `test/unit/write-idempotency.test.ts` |
+| Atomic replacement | Writes use the native N-API addon with pinned directory handles/fds: Linux `openat`/`renameat2(RENAME_NOREPLACE)`, macOS `openat`/`renameatx_np(RENAME_EXCL)`, Windows directory handles with `SetFileInformationByHandle(FileRenameInfo)`; temp files are exclusive, verified by inode/content, and cleanup failures warn | `test/unit/native-fs.test.ts`, `test/unit/notebook-file-atomic.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/zero-identity.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/file-service-symlink.test.ts` |
+| Read safety | Reads refuse paths with multiple hard links, invalid UTF-8, and BOM prefixes; the 50 MiB guard rejects oversized files from `stat` and rejects growth during the bounded read | `test/unit/notebook.test.ts`, `test/unit/path-service.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/run-save-race.test.ts` |
+| Byte-stable writes | Lossless JSON parsing/patching preserves raw number/string tokens, key order, layout, escapes, and line endings for existing notebooks; unsafe or malformed existing JSON fails explicitly instead of falling back to re-serialization | `test/unit/notebook-layout.test.ts`, `test/unit/notebook-write-order.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts`, `test/unit/json-patch-raw-literals.test.ts`, `test/unit/notebook-splice-visibility.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/notebook-file-serialize.test.ts` |
+| Kernel protocol | Request nonce identity deters forged responses, aborts and timeouts stay isolated, kernel death recovers on the next request, queued shutdown preempts a running cell, and warning reporting stays bounded | `test/unit/kernel-request-isolation.test.ts`, `test/unit/kernel-forgery.test.ts`, `test/unit/kernel-death-recovery.test.ts`, `test/unit/helper-shutdown-preempt.test.ts`, `test/unit/warning-reporting.test.ts`, `test/unit/warnings.test.ts`, `test/integration/warm-kernel.test.ts` |
+| Pure properties | Defaults are pure and keep untouched identity; source splitting, lone-surrogate handling, Markdown truncation/fence closure, and sorted edit overlap rejection match their contracts | `test/unit/notebook-defaults-purity.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/markdown-safe.test.ts`, `test/unit/truncate.test.ts`, `test/unit/audit-output-format.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts` |
+| Engine and parser conformance | UTF-16, `Object.keys`, and Temporal behavior are compared with Node/V8 and Bun; attachment handling is checked against `markdown-it-py` and the CommonMark 0.31.2 corpus | `test/unit/engine-conformance.test.ts`, `test/unit/commonmark-conformance.test.ts`, `test/unit/commonmark-spec-corpus.test.ts`, `test/unit/attachments.test.ts` |
+| Failure and lint hygiene | No silent catches in `src/`; no explanatory comments; ast-grep rules reject synchronous child processes, console logging, shell escape hazards, and unsafe casts | `test/unit/silence-allowlist.test.ts`, `test/unit/swallowed-failures.test.ts`, `test/unit/release-tooling.test.ts`, `rules/`, `bun run lint:ast-grep`, `bun run test:ast-grep` |
+| Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files, excludes internal directories, imports the addon and export map, and typechecks a consumer; publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `.github/workflows/publish.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
+| Performance and mutation | Write scaling, hot-path, and allocation budgets are asserted by budgeted scripts; Stryker and mutmut enforce mutation thresholds | `scripts/bench-writes.ts`, `scripts/bench-hotpaths.ts`, `scripts/bench-alloc.ts`, `scripts/check-mutation.py`, `stryker.config.json`, `pyproject.toml` |
 
-## Kernel protocol
+`./scripts-verify.sh` runs the local evidence suite: typecheck, typecheck for
+tests, ast-grep lint and rule tests, `bun test --coverage` plus the coverage
+threshold check, Python pytest, benchmarks, and both mutation suites. Set
+`VERIFY_SKIP_MUTATION=1` to skip the mutation suites for a faster run.
 
-- `KernelProtocol` models request identity, abort isolation, kernel death
-  recovery, queued shutdown, request settlement, and that shutdown aborts (never
-  delivers) the in-flight request.
-- `KernelWarningRing` models warning deduplication per epoch and the bounded
-  ring.
-- `KernelProtocolShutdownDelivers` is the dishonest twin that reports a
-  shutdown request as delivered; it must violate `ShutdownAborts`.
-- ZMQ sockets, subprocess groups, nbclient internals, output memory growth, and
-  real timing are model boundaries.
-- The model does not prove that every process descendant is killed, nor that
-  the Python helper always cancels every timer.
+## Write path boundaries
 
-## Pure properties
+- Existing-notebook writes go through the native addon, which opens the pinned target directory relative to the worktree root, creates/writes/fsyncs a uniquely named temp file with the exact mode, calls the pre-rename hooks and revision re-check against the pinned directory handle, atomically replaces or atomically refuses (`RENAME_NOREPLACE`/`RENAME_EXCL`) the target, re-opens and reads back the target to verify inode/content, checks that the pinned directory still belongs to the worktree, and fsyncs the directory.
+- Linux/macOS/Windows differ in the OS primitive: Linux uses `renameat2`, macOS `renameatx_np`, Windows uses directory handles plus `SetFileInformationByHandle(FileRenameInfo)` with `RootDirectory`, normalized handle paths without the `\\?\` prefix, reparse-point rejection, and Win32 error-code mapping; network/redirector filesystems that do not support rooted rename or a required flag fail explicitly rather than falling back to a path-based rename. FAT/old filesystems without `RENAME_NOREPLACE`/`RENAME_EXCL` likewise fail explicitly.
+- The `beforeRename` revision check reads existing bytes through the pinned directory handle (not the mutable path) and runs immediately before rename; abort is rechecked before rename and there is no post-rename cancellation failure. Sidecar quarantine/remove also operates on a native pinned directory handle and trims the failed-temp cleanup path to files this call created.
+- A process crash after rename but before directory `fsync` is outside the executable guarantees; the implementation records a warning when `fsync` fails and does not claim durability after a crash.
+- Reads and writes refuse a target with `nlink > 1`, so a hard link placed inside the worktree cannot alias an outside inode. Creating a link after the check remains outside the kernel rename operation's scope.
+- `allowOutsideWorktree` explicitly opens the target’s existing ancestor as the write root; with it disabled the target directory must remain under the resolved worktree root. Bare `python`/`pyright` names are resolved to absolute PATH entries before spawning.
 
-- `SourceLines` and `FormatSource` prove source splitting round-trips.
-- `NotebookDefaults` proves default insertion behavior and idempotence.
-- `InsertSorted` models UTF-16 unit ordering and defines the JavaScript
-  comparator; `JsObjectKeys` adds the non-index `Object.keys` model bridge.
-- `ApplyEdits` proves ordering, permutation, and totality for sorted edits
-  without overlap, and `applyEdits_sortEdits_accepts_iff` proves that lists
-  with valid ranges (`start ≤ stop`) are accepted exactly when they have no
-  overlap.
-- `MarkdownSafe` proves the truncation length bound, hint survival conditions,
-  and a fence-closure length bound; `Utf16` and `Fence` add the raw-unit
-  trimming and scanner-closure proofs. CommonMark parsing is covered by parser
-  conformance, not by this Lean model.
+## Kernel protocol boundaries
 
-## Formal models and closures (F49-F51)
+- ZMQ sockets, nbclient internals, output memory growth, and real timing are outside deterministic unit-test control; tests cover the observable protocol and use the real helper/Jupyter where available.
+- On Linux, helper process trees run inside an unprivileged user/PID namespace (`unshare --user --pid --fork --kill-child=SIGKILL`, with `setpriv --pdeathsig KILL` for parent-death cleanup). The namespace init exits when the helper exits, so the kernel and all descendants are destroyed by the kernel; double-fork/setsid cannot escape the namespace. Tool availability is probed by actually running a contained no-op, so `ipynb_doctor` reports `linux-pidns` only when the namespace works and `none` otherwise. Host-side cleanup kills the namespace supervisor/process group instead of treating the namespace-local kernel PID as a host PID; the helper maps namespace PIDs to host PIDs for reporting, maps host `/proc` descendants back into namespace PIDs for internal cleanup, and the parent watchdog watches the host parent when the helper is PID 1.
+- On Windows, the Python helper creates a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, disallows breakaway, and assigns itself before serving; closing the last job handle kills descendants. Processes created by unrelated WMI/provider launch paths remain outside the job boundary.
+- On macOS, no unprivileged kernel containment primitive exists; the helper uses process-group/descendant-tree cleanup and the parent watchdog on a best-effort basis. This is an OS boundary, not a claim of kernel-enforced cleanup.
+- Kernel request settlement, abort isolation, death recovery, forged-response refusal, queued shutdown preemption, cancel-id bounds, and warning-ring bounds are pinned by the tests named in the matrix.
 
-- **F49 — UTF-16 and fence models.** `Utf16` models raw 16-bit code units and
-  proves `trimTrailingHigh_last_not_high`, the length bound
-  `trimTrailingHigh_length_le`, `toWellFormed_wellFormed` (lone-surrogate
-  replacement with U+FFFD yields a well-formed sequence), and
-  `toWellFormed_length` (the replacement preserves length). `Fence` models
-  indented backtick/tilde openers with info strings, a 32-unit cap, and closers
-  with trailing spaces; `openFence_backtick_info`/`openFence_indented` show the
-  model recognizes real fences, `openFence_length_le`/`scanFence_length_le`
-  bound every scanner result by the 32-unit cap, and `scanFence_append_closing`
-  proves appending the closing line makes the scanner return no open fence.
-  These are model-level theorems: `trimTrailingHigh` removes all trailing high
-  units while the TypeScript removes the single unit a prefix cut can produce,
-  and `Fence` is not a refinement of `src/utils/markdown-safe.ts`. `Utf16`
-  uses unbounded `Nat` rather than a restricted 16-bit domain; values above
-  `0xFFFF` are outside the model's intended input space, and `toWellFormed`
-  treats them as ordinary units. The V8 binary is covered by differential
-  conformance rather than the Lean model; tests cover the engine's
-  `toWellFormed`, lone surrogates, and the real truncator.
-- **F50 — Object.keys spec model.** `JsObjectKeys` models ordinary own key
-  order: integer-like keys are filtered first and sorted by `indexValue`, then
-  non-index string keys follow in creation order (`objectKeys_spec`), with
-  `objectKeys_indices_sorted` proving the index block is ordered. For the
-  non-index block, `objectKeys_insertSorted_sorted` proves that inserting a key
-  with the UTF-16 comparator yields a key list sorted by UTF-16 units, and
-  `objectKeys_eq_creationOrder_of_no_index` is the spec bridge. The
-  classification and numeric value of a key are parameters of the model; V8's
-  binary and the TypeScript `insertSorted` function are not connected by a
-  refinement proof. Executable tests pin integer-like and astral key behavior,
-  including the engine differential and `writeAtomic` round-trips for both
-  integer-like and astral keys.
-- **F51 — overlapping edits with valid ranges.** `ApplyEdits` proves
-  `applyEdits_sortEdits_accepts_iff`: for edits with `start ≤ stop`, the sorted
-  application returns `some` **iff** the original list has no overlap. The
-  proof covers arbitrary order and overlap through
-  `chainedFrom_false_of_not_noOverlap` and
-  `applyEditsFrom_none_of_not_chained`. `applyEditsChecked_invalid` and
-  `applyEditsChecked_sortEdits_accepts_iff` add the production guard for
-  `start > stop`; the randomized JS test remains as an executable cross-check.
-  The model uses `List Char` for text while production offsets are UTF-16 code
-  units, so the accept/reject theorem is independent of text slicing; the
-  production guard is the inline check in `json-patch.ts` mirrored by the
-  `applyEditsChecked` wrapper. `NotebookDefaults` uses Lean `String` ordering
-  (UTF-8 code points) while production `insertSorted` compares UTF-16 code
-  units; the default metadata keys are ASCII, so the ordering agrees there,
-  but the generic insertion-order theorem is not a refinement for non-ASCII
-  keys.
+## Pure property boundaries
+
+- UTF-16 and fence behavior is pinned by executable tests over the shipped
+  helpers: lone-surrogate replacement uses the engine's `toWellFormed`,
+  truncation bounds and closing-fence behavior are checked directly, and
+  differential tests compare `Object.keys` and Temporal operations against the
+  installed Node/V8 and Bun engines. This is conformance testing of the actual
+  implementations, not a refinement claim.
+- Sorted edit acceptance (`start <= stop`, non-overlapping lists) is checked by
+  deterministic cases plus randomized fuzz tests; invalid ranges are rejected
+  by the production guard.
+- CommonMark parsing is checked by parser conformance and the full 652-example
+  CommonMark 0.31.2 corpus, not by a separate parser implementation model.
 
 ## Additional hardening and cross-checks
 
-- Hard-link reads and writes: targets with `nlink > 1` are refused; tests cover
-  the reader, the export writer, and the notebook writer.
-- Sidecar cleanup tracks ownership per plugin scope across shared paths and
-  nested roots, propagates refresh hashes to other owners, and verifies content
-  again after quarantining the file with a same-directory rename before
-  deletion; a failed restore is warned and the quarantine remains tracked for a
-  retry.
-- JSON patch comparisons use JavaScript-parsed values: integers beyond
-  `2^53`, `-0`, and non-finite numbers collapse before comparison. Untouched
-  literals (including `1e400`, `1.0`, and `\uXXXX` escapes) are preserved by
-  raw splicing, but changing a value that parses equal to another cannot be
-  distinguished and non-finite replacements are refused rather than written as
-  `null`.
+- Sidecar ownership uses per-scope lease files (PID/start identity + token),
+  live-owner retention, stale-lease scavenging, and startup cleanup; quarantine
+  removal verifies content hashes and warns/retains failed restores.
+- Existing-notebook JSON patching uses a lossless span-based parser with raw
+  literal tokens: untouched numbers/strings/escapes/whitespace stay
+  byte-identical; `-0`, non-finite values, sparse arrays, BigInt/undefined/cycles,
+  and malformed existing JSON fail explicitly; there is no whole-file fallback
+  rewrite for existing notebooks.
 - `includeFullTraceback` bypasses the traceback cap and the outer Markdown
   truncation, but per-stream and per-display `maxOutputChars` limits still
   apply; it is not a general disable for output limits.
-- Linux export, notebook, and sidecar writes: temp creation and rename go
-  through a directory fd. `openStableDir` verifies that the opened fd still
-  names the expected directory; a pre-open swap fails closed instead of writing
-  through the replacement. A post-open swap stays pinned to the original
-  directory. Windows/macOS use revalidation plus post-rename `dev`/`ino`
-  checks.
+- Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files with PID/start identity and startup scavenging, and quarantine removal uses native pinned-directory rename/unlink; stale diagnostic temp files are removed only after age/owner/mode checks.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
-- F49/F50/F51 also have executable cross-checks: integer-like and astral
-  write round-trips, randomized overlap rejection, and lone-surrogate
-  normalization.
+- Integer-like and astral write round-trips, randomized overlap rejection, and
+  lone-surrogate normalization are executable cross-checks alongside the
+  property tests.
 
 ## Accepted verification boundaries
 
 No known open P0/P1/P2 findings from the independent reviews remain in the
-audited scope. The boundaries below are verification limits that require an
-external environment or are explicitly outside the product contract; each has
-an executable check, a CI job, or a documented disposition.
+audited scope. The boundaries below require an external environment or are
+explicitly outside the product contract; each has an executable check, a CI
+job, or a documented disposition.
 
-- host permission prompts and OpenCode session lifecycle;
-- Windows junction/symlink races and macOS filesystem spelling;
-- real nbclient/Jupyter kernel behavior and process cleanup after `setsid`;
-  Linux enables child-subreaper mode for double-forked descendants and Windows
-  watches the parent handle, while already-reparented daemons remain outside the
-  portable process-tree model;
+- Host permission prompts and OpenCode session lifecycle.
+- Windows junction/symlink races during the path reconstruction for child
+  opens and macOS filesystem spelling.
+- Real nbclient/Jupyter kernel behavior and process cleanup after `setsid`;
+  Linux PID-namespace containment and Windows Job Object cleanup cover
+  descendants, while macOS uses best-effort process-group/descendant tracking
+  and unrelated WMI/provider-launched processes remain outside the Windows job
+  boundary.
 - `ipynb_lsp` diagnostics when pyright is absent, times out, or returns output
-  the wrapper cannot parse (reported as skipped, never as clean);
-- memory exhaustion at the 50 MiB notebook limit: the read path rejects an
+  the wrapper cannot parse (reported as skipped, never as clean).
+- Memory exhaustion at the 50 MiB notebook limit: the read path rejects an
   oversized file from `stat` in under 2 s without allocating its body, and the
   sidecar path uses a bounded read; adversarial allocation after the guard is
   not a CI test.
 - npm tarball installation and import resolution; the smoke checks file
   presence, runtime imports through the `server.js` export map, and a TypeScript
   consumer compile with `tsc --noEmit`.
+- Cross-platform native release binaries are built on each platform in the
+  publish workflow and verified by magic bytes before packing; the local Linux
+  prepack path builds and exercises the host addon.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the
@@ -163,43 +119,26 @@ an executable check, a CI job, or a documented disposition.
   `--harmony-temporal`; the differential script covers `PlainDate`,
   `PlainDateTime`, `PlainYearMonth`, `ZonedDateTime`, `Duration`, `Instant`,
   and `PlainTime` arithmetic, time-zone/DST conversion, and duration totals.
-  The repository treats the engine binary as conformance-only: a formal engine
-  model is not part of the product contract and is not claimed.
+  The repository treats the engine binary as conformance-only: a separate
+  engine model is not part of the product contract and is not claimed.
 - Attachment expansion uses `mdast`/`micromark` (CommonMark) node positions for
   images, including full/collapsed/shortcut reference images (a reference
-  definition is rewritten once rather than duplicated per occurrence), so inline code,
-  fences, HTML blocks, lists, and blockquotes are classified by the parser
+  definition is rewritten once rather than duplicated per occurrence), so inline
+  code, fences, HTML blocks, lists, and blockquotes are classified by the parser
   rather than by a scanner. Conformance is differentially checked against
   `markdown-it-py` (mandatory in CI), and the attachment probes run against all
-  652 examples of the CommonMark 0.31.2 corpus. This is parser conformance; a
-  formal proof of the parser implementation is not part of the product
-  contract.
-- The Lean gate rejects `sorry`, `admit`, `native_decide`, `unsafe`, and new
-  `axiom` declarations with comments stripped, builds the proof library, and
-  audits every theorem with `#print axioms`; only `propext`,
-  `Classical.choice`, and `Quot.sound` are accepted. The audit is generated
-  from the theorem declarations in `proofs/OpencodeIpynb/*.lean`.
-- Write confinement revalidates the parent and temp realpaths in the fallback
-  path. The Linux stable path is used by the export, notebook, and sidecar
-  writers: it verifies the opened fd target before writing, pins the original
-  directory, and after the rename resolves the fd again so a directory that was
-  moved outside the worktree is reported as a failure. macOS and Windows have no
-  verified directory-fd path and rely on revalidation plus a post-rename
-  `dev`/`ino` check. The macOS `/dev/fd` route is intentionally unsupported.
-  macOS uses the portable fallback; a darwin-gated test asserts that selection
-  and is part of the macOS CI job. The fallback revalidates the parent, temp,
-  and target realpaths before writing temp content and again immediately
-  before the rename, so a swap detected by either check cannot produce a final
-  outside write. An empty temp can still be created outside; if the pinned
-  directory is moved while the temp content is being written, that temp can be
-  outside until cleanup, and a swap after the last check remains the documented
-  last-instruction window. The contract covers the final target write, not
-  temp-content confidentiality during that concurrent move. A native `renameat` addon would be required to remove that window,
-  which is outside this package's supported surface.
-- Reads and writes refuse any target with `nlink > 1`, so a hard link already
-  placed inside the worktree cannot alias an outside inode. Link creation by a
-  concurrent process after the check remains outside the atomic-replace threat
-  model.
+  652 examples of the CommonMark 0.31.2 corpus; the bounded parser-input rules
+  are listed below.
+- Write confinement uses the native N-API pinned-directory addon on Linux,
+  macOS, and Windows; unsupported filesystems/remote redirectors fail closed
+  rather than falling back to path revalidation. Linux/macOS child operations
+  are directory-fd relative; Windows renames use `RootDirectory` on a pinned
+  directory handle and reject reparse points/escaping handle paths, while child
+  open paths are reconstructed from the resolved directory handle, so the
+  documented Windows junction/symlink race boundary still applies. Permission
+  pattern glob semantics remain host-defined; the plugin sends lexical and real
+  aliases without escaping glob metacharacters in file names.
+- Attachment expansion parses CommonMark with `mdast`/`micromark`; inline code, fences, indented code, HTML blocks, lists, blockquotes, and reference images are classified by the parser. Inputs over 300,000 characters, over 10,000 lines, over 32,768 inline delimiters, over 4,096 repeated delimiter characters, over 16,384 container markers, over 1,024 inline `](` link/image closers, or over 2,048 `![` image markers are skipped and returned unchanged (read-only guard; no source rewriting). HTML `<img>` tags are rewritten in raw HTML blocks, with comments and script/style/textarea/title contents skipped; HTML entities use the complete named-character-reference table plus HTML5 numeric rules, and unquoted `src` attributes are quoted on rewrite. Attachment names decode percent escapes with a structured result; malformed/invalid-UTF-8 escapes leave the attachment URL untouched and are tested.
 - Filesystems that report `dev`/`ino` as zero cannot be bound by inode identity.
   On Linux, reads resolve `/proc/self/fd/<fd>` for the opened handle and require
   it to stay inside the worktree. On macOS such reads are refused. On Windows
@@ -207,45 +146,6 @@ an executable check, a CI job, or a documented disposition.
   a concurrent directory-junction swap remains inside the documented Windows
   junction/symlink boundary. Writes use a content read-back of the just-written
   size in the same situation.
-- Permission pattern glob semantics are host-defined; the plugin sends lexical
-  and real aliases without escaping glob metacharacters in file names.
-- Attachment expansion parses CommonMark with `mdast`/`micromark`, so inline
-  code, fences, indented code, HTML blocks, lists, blockquotes, and
-  reference-style images are classified by the parser rather than a scanner.
-  HTML `<img>` tags are rewritten inside raw HTML blocks, while comments and
-  script/style/textarea/title contents are skipped. Inputs over 1 MB or over
-  10,000 lines are left unchanged. For smaller inputs, pathological runs above
-  4,000 inline delimiters, 256 backticks, 64 repeated punctuation characters,
-  64 container markers per line (512 total), or 64 leading whitespace columns
-  (tabs scored as four) are replaced with inert characters
-  in a same-length parse copy, preserving source offsets while bounding parser
-  work. Lines containing protected attachment syntax may exceed the per-line
-  container cap only while the shared 512-marker budget remains; once that
-  budget is exhausted, further markers are normalized as on ordinary lines.
-  When more than 131,072 characters of the sanitized copy differ from
-  the source, expansion is skipped and the source is returned unchanged rather
-  than parsing a heavily rewritten copy. Attachment and reference-image syntax (multiline alt delimiters,
-  shortcut references, definitions inside blockquotes/lists, code spans inside
-  alt text, and HTML `<img>` tags) is protected from that replacement. Alt text
-  and titles are re-emitted with escapes for backslashes, brackets, code spans,
-  HTML metacharacters, entities, and emphasis markers, so a reparse preserves
-  the decoded alt/title under CommonMark line-ending normalization. Leading BOMs are excluded by the parser and their
-  offset is added back to every replacement. HTML tags/comments and
-  inline link syntax are also preserved so backticks in their attributes or
-  destinations cannot create false code spans. HTML `src` entities use the
-  complete named-character-reference table plus HTML5 numeric replacement
-  rules; unquoted `src` attributes are quoted on rewrite. The HTML-block scanner
-  covers comments, raw-text elements, CDATA, processing instructions,
-  declarations, and quoted-angle type-7 tags; blockquote markers are stripped
-  only when the node value shows they belong to the blockquote. Candidates up
-  to 16,384 characters are protected without disabling later images.
-  Replacements whose original position falls inside an MDAST `code` or
-  `inlineCode` node are discarded before the resolver is called. When
-  normalization changes the source, closed fenced ranges from the original
-  text are also discarded; inline code spans containing image syntax keep their
-  backticks in the parse copy and remain inert. The trailing attachment probe
-  and inline-code probe are checked against all 652 examples of the CommonMark
-  0.31.2 spec corpus.
 
 ## Test and CI reporting caveats
 

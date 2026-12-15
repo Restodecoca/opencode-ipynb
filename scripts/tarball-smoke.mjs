@@ -24,6 +24,12 @@ try {
     { cwd: consumer, stdio: "inherit" }
   )
 
+  const root = path.resolve(import.meta.dir, "..")
+  const helperFiles = fs
+    .readdirSync(path.join(root, "python", "ipynb_helper"), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".py"))
+    .map((entry) => `python/ipynb_helper/${entry.name}`)
+    .sort()
   const installed = path.join(consumer, "node_modules", "opencode-ipynb")
   for (const required of [
     "dist/index.js",
@@ -33,18 +39,17 @@ try {
     "server.js",
     "server.d.ts",
     "python/ipynb_runner.py",
-    "python/ipynb_helper/__init__.py",
-    "python/ipynb_helper/env.py",
-    "python/ipynb_helper/one_shot.py",
-    "python/ipynb_helper/outputs.py",
-    "python/ipynb_helper/processes.py",
-    "python/ipynb_helper/protocol.py",
-    "python/ipynb_helper/runtime.py",
-    "python/ipynb_helper/serve_loop.py",
-    "python/ipynb_helper/serve_request.py",
-    "python/ipynb_helper/state.py",
-    "python/ipynb_helper/validation.py",
+    ...helperFiles,
     "python/requirements.txt",
+    "native/build/opencode_ipynb_native.node",
+    ...(process.env.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE === "1"
+      ? [
+          "native/build/linux-x64/opencode_ipynb_native.node",
+          "native/build/linux-arm64/opencode_ipynb_native.node",
+          "native/build/darwin/opencode_ipynb_native.node",
+          "native/build/win32-x64/opencode_ipynb_native.node"
+        ]
+      : []),
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -52,7 +57,7 @@ try {
   ]) {
     assert.ok(fs.existsSync(path.join(installed, required)), `installed tarball is missing ${required}`)
   }
-  for (const forbidden of [".github", "scripts", "specs", "proofs", "test", "docs", "src"]) {
+  for (const forbidden of [".github", "scripts", "test", "docs", "src"]) {
     assert.ok(!fs.existsSync(path.join(installed, forbidden)), `installed tarball contains ${forbidden}`)
   }
 
@@ -70,6 +75,11 @@ import plugin, {
 import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
+import { createRequire } from "node:module"
+const nativeRequire = createRequire(import.meta.url)
+const nativeAddon = nativeRequire(${JSON.stringify(path.join(installed, "native", "build", "opencode_ipynb_native.node"))})
+assert.equal(typeof nativeAddon.openDir, "function")
+assert.equal(typeof nativeAddon.renameAt, "function")
 
 assert.equal(plugin.id, "opencode-ipynb")
 assert.equal(serverPlugin.id, "opencode-ipynb")

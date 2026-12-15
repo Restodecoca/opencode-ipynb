@@ -18,10 +18,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-native:
+    name: Build native addon (${{ matrix.tag }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            tag: linux-x64
+            universal: "0"
+          - runner: ubuntu-24.04-arm
+            tag: linux-arm64
+            universal: "0"
+          - runner: macos-latest
+            tag: darwin
+            universal: "1"
+          - runner: windows-latest
+            tag: win32-x64
+            universal: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build native addon
+        env:
+          OPENCODE_IPYNB_MACOS_UNIVERSAL: ${{ matrix.universal }}
+        run: node scripts/build-native.mjs --stage native-dist
+
+      - name: Upload native addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.tag }}
+          path: native-dist/opencode_ipynb_native.node
+          if-no-files-found: error
+
   publish:
     name: Publish to npm
+    needs: build-native
     if: github.event.release.prerelease == false
     runs-on: ubuntu-latest
+    env:
+      OPENCODE_IPYNB_REQUIRE_ALL_NATIVE: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,6 +117,24 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Download native addons
+        uses: actions/download-artifact@v4
+        with:
+          path: native-downloads
+          pattern: native-*
+
+      - name: Install platform native addons
+        shell: bash
+        run: |
+          for artifact in native-downloads/native-*; do
+            tag="${artifact##*/native-}"
+            mkdir -p "native/build/$tag"
+            cp "$artifact/opencode_ipynb_native.node" "native/build/$tag/opencode_ipynb_native.node"
+          done
+
+      - name: Verify release package
+        run: bun run prepack
+
       - name: Typecheck
         run: bun run typecheck
 
@@ -94,4 +163,4 @@ jobs:
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npx --yes npm@10.9.2 publish --provenance --access public
+        run: npx --yes npm@10.9.2 publish --provenance --access public --ignore-scripts

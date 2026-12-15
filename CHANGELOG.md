@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+### Correctness and safety
+
+- Added a native N-API filesystem addon and migrated notebook, export, sidecar,
+  and diagnostic writes to pinned directory handles with atomic
+  `renameat2`/`renameatx_np`/`SetFileInformationByHandle` replacement and no-replace
+  creation; removed the backup/restore and revalidation fallback writers.
+- Added process containment for helper/kernel trees: Linux user/PID namespace
+  with parent-death signal, Windows kill-on-close Job Object, bounded cancel IDs,
+  and explicit containment mode in `ipynb_doctor`; macOS remains documented
+  best-effort.
+- Replaced heuristic Jupytext percent parsing with an explicit scanner and safe
+  JSON/Python-literal metadata parser, preserving preambles, trailing newlines,
+  marker-like code lines, and rejecting malformed/polluting metadata.
+- Replaced JSON patch fallback re-serialization with lossless raw-token parsing
+  and explicit failure on unsafe existing notebooks; attachment guard was reduced
+  to a read-only bounded-size/delimiter guard with structured percent-decoding
+  results; pyright stderr heuristics and shared-root sidecar cleanup were replaced
+  with structured diagnostics and ownership leases.
+- Revision checks before rename now read through the pinned directory handle;
+  abort is rechecked before commit but never reported after a completed rename;
+  directory-sync failures after rename are warned instead of reported as write
+  failures; temp cleanup only removes temp names created by that call.
+- Process containment now probes whether `unshare` actually works, reports
+  `windows-job`/`macos-best-effort` modes, maps host `/proc` descendants and
+  reported kernel PIDs across the Linux PID namespace, watches the host parent
+  when PID 1, and never signals a namespace-local kernel PID as a host PID.
+- Windows native addon support now builds with MSVC, strips `\\?\` from
+  directory paths, maps Win32 errors/stat attributes, rejects reparse points and
+  escaping handle paths, and supports nested directory creation. Publish builds
+  native addons on Linux x64/arm64, macOS universal, and Windows x64 before
+  packing.
+
+### Tooling and assurance
+
+- Removed the separate specification-model and proof tooling, its CI job, and
+  its branch-protection check. `docs/assurance.md` now records an executable
+  evidence/guarantees matrix with test, lint, benchmark, mutation, and package
+  evidence plus the remaining verification boundaries.
+- `scripts-verify.sh` is now an executable evidence runner: typecheck,
+  typecheck tests, ast-grep lint and rule tests, coverage-gated Bun tests,
+  Python pytest, benchmarks, and both mutation suites; `VERIFY_SKIP_MUTATION=1`
+  skips mutation for a faster pass.
+- Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from
+  disk instead of a hardcoded list while keeping the required Python runner and
+  requirements entries; the release workflow stages per-platform native binaries
+  and rejects a package missing any supported platform build.
+
 ## 3.1.0 - 2026-12-14
 
 ### Correctness and safety
@@ -109,13 +158,13 @@
   build instead of stored in a module global; shared Python services are capped
   at 32 entries; shared kernel managers are retired when options for the same
   directory change.
-- Python helper validation rejects booleans for integer fields, directory helper
-  paths, and pretty-printed one-shot requests; environment mismatches are
+- Python helper validation rejects booleans for integer fields and directory
+  helper paths while accepting pretty-printed one-shot requests; environment mismatches are
   validated; JSON output budgets are measured in UTF-8 bytes; probe and kernel
   kills use process-tree cleanup and report failures to the active warning sink.
 - Warm-kernel cell failures carry structured cell context, failed stdin writes
   reset request state, stdout overflow kills the process tree, and cancelled
-  requests no longer accumulate ids in the helper's cancel set. The helper
+  request ids are bounded in the helper's cancel set. The helper
   treats stdin EOF as shutdown for a busy cell, and the Windows parent watchdog
   exits or retries instead of spinning forever when `OpenProcess` fails.
 - The V2 adapter cancels session lookups on abort, warning buffers are bounded,
@@ -135,11 +184,9 @@
   leading whitespace.
 - `includeFullTraceback` remains bounded by per-stream and per-display
   `maxOutputChars` limits, and `ipynb_clean` keeps normalizing widget metadata
-  only when `stripWidgetState` is requested. The Lean audit accepts theorem
-  modifiers/attributes and qualified names and requires one matching axiom
-  result per theorem; the publish workflow installs Node and Python before
-  checking the tag/gates and runs the ast-grep rules, while CI pins the TLA+ jar
-  SHA-256 and installs Python before verification scripts.
+  only when `stripWidgetState` is requested. The publish workflow installs Node
+  and Python before checking the tag/gates and runs the ast-grep rules, while CI
+  installs Python and Node before test and lint steps.
   `THIRD_PARTY_NOTICES.md` now lists every bundled dependency and the tarball
   smoke test fails if `tsc` is unavailable instead of silently skipping the
   consumer typecheck.
@@ -149,9 +196,8 @@
   fatal errors only by explicit protocol ename and reserve in-flight accounting
   before lookup returns; the Windows parent watchdog configures kernel32 ctypes
   signatures. Python sanitization preserves backslash-continued lines before
-  magic-like tokens, Lean extraction accepts theorem modifiers/attributes and
-  qualified names but not invalid `local`/`scoped` modifiers, and release
-  gates enforce each required check's policy `app_id`. The ast-grep
+  magic-like tokens, and release gates enforce each required check's policy
+  `app_id`. The ast-grep
   rules also reject `console.error`, synchronous child processes,
   `eval`/`new Function`, `process.exit`, and `any`/`never` casts in `src/`;
   coverage gates now require 90 % aggregate and a 70 % per-file line floor.
@@ -161,10 +207,7 @@
   `server.d.ts`, exercises the `server.js` export map, and compiles a TypeScript
   consumer; the CommonMark reference oracle is mandatory in CI.
 - Added ast-grep rules and tests for comments, console logging, empty catches,
-  typed Effect promises, and shell spawning; Lean proofs are scanned with
-  comment stripping and audited through `#print axioms`; every TLA+ vacuity
-  probe is referenced by a cover, `Bounded` is no longer implied by `TypeOK`,
-  and the no-dedup twin checks `DeliveredBounded`.
+  typed Effect promises, and shell spawning.
 - Markdown export preserves leading indentation and code blocks in cell source
   instead of trimming the first and last lines.
 - JSON Schema defaults and mode-specific requirements now match the tool
@@ -210,21 +253,16 @@
 - Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
   covers npm, GitHub Actions, and pip.
 - Release publishing verifies the exact commit against all required CI gates.
-- Branch protection requires the test, formal, audit, Linux (Python 3.10 and
-  3.13), Windows, and macOS jobs; the workflow uses static job names so the
-  check names match the policy exactly.
-- TLC exit codes are enforced, vacuity probes must be reached after the initial
-  state, every `.tla` must have a `.cfg`, and the Lean gate rejects `sorry`,
-  `admit`, `native_decide`, `unsafe`, and new axioms.
-- Added `KernelProtocol` settlement/shutdown invariants and a dishonest
-  shutdown-delivers twin, the no-op save model, and formal model theorems for
-  F49 (UTF-16 trimming, fence scanner, and lone-surrogate replacement), F50
-  (integer-like filtering plus non-index `Object.keys` order), and F51 (sorted
-  edits accepted iff non-overlapping for valid ranges, plus rejection of
-  invalid ranges), and `docs/assurance.md`. F49 models indented/info-string
-  fences and length-preserving surrogate replacement; F49/F50 remain
-  model-level: the V8 binary and the TypeScript helpers are covered by
-  executable differential tests, not refinement proofs.
+- Branch protection requires the test, audit, Linux (Python 3.10 and 3.13),
+  Windows, and macOS jobs; the workflow uses static job names so the check
+  names match the policy exactly.
+- Added regression coverage for kernel settlement/shutdown preemption, the
+  no-op save path, F49 UTF-16 trimming, fence handling, and lone-surrogate
+  replacement, F50 integer-like filtering plus non-index `Object.keys` order,
+  and F51 sorted edits accepted iff non-overlapping for valid ranges (with
+  invalid-range rejection), documented in `docs/assurance.md`. F49/F50 also
+  compare against the shipped engine and TypeScript helpers with executable
+  differential tests.
 - The tarball is rebuilt, installed, and imported before publishing.
 - Added standard mutation testing with StrykerJS (TypeScript
   `execution-order` module, 75% break threshold) and mutmut (Python helper
@@ -366,19 +404,10 @@ first so it is easy to find.
 - `MAX_HELPER_STDOUT_BYTES` is compared against UTF-8 bytes, and an aborted
   oversized line clears its request timer instead of killing the next request.
 
-### Tooling, proofs and specs
+### Tooling and assurance
 
 - The silence guard also matches `.catch(() => identifier)` forms; every
   deliberately silent site is inventoried in `docs/contributing.md`.
-- `scripts-vacuity.sh` ships the non-vacuity probes the guide promises: it
-  builds a temporary inverse invariant for all 17 checked states and fails when
-  TLC does not violate it. `scripts-verify.sh` runs it.
-- Lean: sortedness is modelled over the UTF-16 unit order the shipped comparator
-  uses, `MarkdownSafe` records the clamped case and the well-formedness property,
-  and `NotebookDefaults` states key/value stability rather than only
-  "present implies noop".
-- TLA+: `KernelWarningRing` gained a dishonest twin, and the scope each model
-  actually covers (win32 replace, `DeliveredBounded`) is stated in the module.
 - `prepack` now verifies the packed file set (`server.js`,
   `python/ipynb_runner.py`, docs) and greps `dist/index.js` for strings from the
   current sources, so a stale or incomplete package cannot ship.

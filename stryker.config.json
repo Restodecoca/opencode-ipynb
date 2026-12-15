@@ -13,9 +13,6 @@
   "ignorePatterns": [
     "python",
     "docs",
-    "proofs",
-    "specs",
-    "scripts",
     "dist",
     ".venv",
     "mutants",

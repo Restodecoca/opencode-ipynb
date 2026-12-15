@@ -351,7 +351,9 @@ It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missin
 
 ## Known limitations
 
+- The package ships prebuilt native N-API filesystem addons for Linux x64/arm64, macOS (universal x64/arm64), and Windows x64 (built per platform in the publish workflow); if the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
 - Python execution depends on the user's local Python/Jupyter environment. The plugin diagnoses missing packages but never installs them.
+- Attachment expansion skips cells over 300,000 characters/10,000 lines or with extreme delimiter/link markers and returns them unchanged rather than risking unbounded parser work.
 - Warm kernels are intentionally limited to `ipynb_run mode=all` and `mode=cell`; `range`, `from`, and `env` use one-shot helper processes.
 - Large notebooks and rich outputs are truncated in tool responses to protect context. When `ipynb_run save=true` completes successfully, the executed code cells write their nbformat outputs to disk; a failed run returns its error without writing partial results.
 - `allowOutsideWorktree` is a power-user escape hatch. Keep it disabled unless you explicitly need cross-worktree notebook access. Enabling it also bypasses the host's `external_directory` deny rules for plugin tools; restrict the plugin tools themselves if that matters.
@@ -374,6 +376,8 @@ expected output.
 ## Release
 
 The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+
+Verification is executable: unit/integration tests, Python pytest, ast-grep, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite.
 
 Cut a release by tagging the commit and pushing the tag, then publish it on GitHub — the workflow runs only on the `published` release event:
 
@@ -484,6 +488,7 @@ test/
   unit/                   # bun:test suites
 docs/
   architecture.md         # module map, lifecycle, LSP and file-safety invariants
+  assurance.md            # executable evidence matrix and verification boundaries
   contributing.md         # setup, commands, adding tools, review/release checklist
 ```
 

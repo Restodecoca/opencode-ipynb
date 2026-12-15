@@ -16,10 +16,6 @@ const yaml = (file: string): Record<string, any> =>
 
 const temporaryRoot = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-tooling-"))
 
-const executable = (file: string, source: string): void => {
-  fs.writeFileSync(file, source, { mode: 0o755 })
-}
-
 describe("release dependency policy", () => {
   it("pins a zod release with the constrained-collection fix", () => {
     const pkg = JSON.parse(read("package.json")) as {
@@ -35,144 +31,21 @@ describe("release dependency policy", () => {
     expect(read("scripts/prepack-check.ts")).toContain("tarball-smoke.mjs")
     expect(read("scripts/prepack-check.ts")).not.toContain("staleMarkers")
   })
-})
 
-describe.skipIf(process.platform === "win32")("TLC exit handling", () => {
-  it("fails when TLC prints a state count but exits nonzero", () => {
-    const dir = temporaryRoot()
-    try {
-      fs.mkdirSync(path.join(dir, "specs"))
-      fs.mkdirSync(path.join(dir, "proofs"))
-      fs.writeFileSync(path.join(dir, "specs", "Good.cfg"), "SPECIFICATION Spec\n")
-      fs.writeFileSync(path.join(dir, "specs", "Good.tla"), "---- MODULE Good ----\nSpec == TRUE\n====\n")
-      fs.copyFileSync(path.join(root, "scripts-verify.sh"), path.join(dir, "scripts-verify.sh"))
-      fs.mkdirSync(path.join(dir, "scripts"))
-      fs.writeFileSync(path.join(dir, "scripts", "check-lean.py"), "#!/usr/bin/env python3\n", {
-        mode: 0o755
-      })
-      fs.writeFileSync(path.join(dir, "scripts-vacuity.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-      const bin = path.join(dir, "bin")
-      fs.mkdirSync(bin)
-      executable(path.join(bin, "lake"), "#!/bin/sh\nexit 0\n")
-      executable(
-        path.join(bin, "tlc"),
-        "#!/bin/sh\necho '   1 states generated'\nexit 1\n"
-      )
-      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-      delete env.TLA_JAR
-      const result = spawnSync("bash", [path.join(dir, "scripts-verify.sh")], {
-        cwd: dir,
-        env,
-        encoding: "utf8"
-      })
-      expect(result.status).not.toBe(0)
-      expect(result.stdout + result.stderr).toMatch(/TLC.*exit|FAIL Good/)
-      expect(result.stdout + result.stderr).not.toContain("all checks passed")
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-})
-
-describe("vacuity tooling", () => {
-  it.skipIf(process.platform === "win32")("uses tlc from PATH when TLA_JAR is absent", () => {
-    const dir = temporaryRoot()
-    try {
-      fs.mkdirSync(path.join(dir, "specs"))
-      fs.cpSync(path.join(root, "specs"), path.join(dir, "specs"), { recursive: true })
-      fs.copyFileSync(path.join(root, "scripts-vacuity.sh"), path.join(dir, "scripts-vacuity.sh"))
-      fs.mkdirSync(path.join(dir, "scripts"))
-      fs.copyFileSync(
-        path.join(root, "scripts", "vacuity-probes.py"),
-        path.join(dir, "scripts", "vacuity-probes.py")
-      )
-      const bin = path.join(dir, "bin")
-      fs.mkdirSync(bin)
-      const log = path.join(dir, "tlc-called")
-      executable(
-        path.join(bin, "tlc"),
-        `#!/bin/sh\necho called >> ${JSON.stringify(log)}\necho 'Error: probe failed' >&2\nexit 1\n`
-      )
-      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` }
-      delete env.TLA_JAR
-      const result = spawnSync("bash", [path.join(dir, "scripts-vacuity.sh")], {
-        cwd: dir,
-        env,
-        encoding: "utf8"
-      })
-      expect(fs.existsSync(log)).toBe(true)
-      expect(result.stdout + result.stderr).not.toContain("unbound variable")
-      expect(result.status).not.toBe(0)
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it("checks that every configured invariant has an inventory entry", () => {
-    const result = spawnSync(python ?? "python3", [path.join(root, "scripts", "vacuity-probes.py"), "--check"], {
-      cwd: root,
-      encoding: "utf8"
-    })
-    expect(result.status).toBe(0)
-    expect(result.stdout).toContain("vacuity inventory")
-  })
-
-  it("rejects an invariant added to a cfg without a reachability probe", () => {
-    const dir = temporaryRoot()
-    try {
-      fs.cpSync(path.join(root, "specs"), path.join(dir, "specs"), { recursive: true })
-      fs.copyFileSync(
-        path.join(root, "scripts", "vacuity-probes.py"),
-        path.join(dir, "vacuity-probes.py")
-      )
-      const cfg = path.join(dir, "specs", "KernelWarningRing.cfg")
-      fs.appendFileSync(cfg, "\nINVARIANT\n  NewDomainRule\n")
-      const result = spawnSync(python ?? "python3", [path.join(dir, "vacuity-probes.py"), "--check"], {
-        cwd: dir,
-        encoding: "utf8"
-      })
-      expect(result.status).not.toBe(0)
-      expect(result.stdout + result.stderr).toContain("NewDomainRule")
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-})
-
-describe("Lean audit extraction", () => {
-  it("finds private and attributed theorem declarations", () => {
-    const dir = temporaryRoot()
-    try {
-      const proofDir = path.join(dir, "proofs", "OpencodeIpynb")
-      fs.mkdirSync(proofDir, { recursive: true })
-      fs.writeFileSync(
-        path.join(proofDir, "Sample.lean"),
-        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\ntheorem Edit.leBool_eq_true : True := by trivial\ntheorem NoOverlap.perm : True := by trivial\n"
-      )
-      const result = spawnSync(
-        python ?? "python3",
-        [
-          "-c",
-          [
-            "import importlib.util, pathlib",
-            "spec = importlib.util.spec_from_file_location('leancheck', 'scripts/check-lean.py')",
-            "module = importlib.util.module_from_spec(spec)",
-            "spec.loader.exec_module(module)",
-            "import json",
-            `print(json.dumps(module.theorem_names(pathlib.Path(${JSON.stringify(dir)}))))`
-          ].join("\n")
-        ],
-        { cwd: root, encoding: "utf8" }
-      )
-      expect(result.status).toBe(0)
-      expect(JSON.parse(result.stdout)).toEqual([
-        "OpencodeIpynb.hidden",
-        "OpencodeIpynb.visible",
-        "OpencodeIpynb.Edit.leBool_eq_true",
-        "OpencodeIpynb.NoOverlap.perm"
-      ])
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
+  it("derives the shipped helper file list from python/ipynb_helper/*.py", () => {
+    const helperFiles = fs
+      .readdirSync(path.join(root, "python", "ipynb_helper"), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".py"))
+      .map((entry) => `python/ipynb_helper/${entry.name}`)
+      .sort()
+    expect(helperFiles.length).toBeGreaterThan(0)
+    for (const script of ["scripts/prepack-check.ts", "scripts/tarball-smoke.mjs"]) {
+      const source = read(script)
+      expect(source).toContain("readdirSync")
+      expect(source).toContain('endsWith(".py")')
+      expect(source).toContain("python/ipynb_runner.py")
+      expect(source).toContain("python/requirements.txt")
+      expect(source).not.toContain("python/ipynb_helper/__init__.py")
     }
   })
 })
@@ -439,12 +312,15 @@ describe("CI release gates", () => {
     ).toEqual(
       expect.arrayContaining([
         "Typecheck, test, build, pack",
-        "TLA+ models and Lean proofs",
+        "Mutation tests",
         "Windows typecheck and tests",
         "macOS typecheck and tests",
         "Dependency audit"
       ])
     )
+    expect(
+      policy.required_status_checks.checks.map((check) => check.context)
+    ).not.toContain("TLA+ models and Lean proofs")
     expect(
       policy.required_status_checks.checks.every(
         (check) => check.app_id === 15368
@@ -452,19 +328,7 @@ describe("CI release gates", () => {
     ).toBe(true)
   })
 
-  it("pins the TLA+ jar and prepares Node and Python before publishing checks", () => {
-    const ci = yaml(".github/workflows/ci.yml")
-    const formalSteps = ci.jobs.formal.steps as Array<{
-      name?: string
-      run?: string
-      uses?: string
-    }>
-    expect(
-      formalSteps.some((step) => step.uses?.startsWith("actions/setup-python@"))
-    ).toBe(true)
-    const tla = formalSteps.find((step) => step.name === "Install TLA+ tools")
-    expect(tla?.run).toContain("sha256sum -c -")
-    expect(tla?.run).toContain("tla2tools.jar")
+  it("prepares Node and Python and runs ast-grep before publishing checks", () => {
     const publish = yaml(".github/workflows/publish.yml")
     const steps = publish.jobs.publish.steps as Array<{
       name?: string
@@ -487,6 +351,39 @@ describe("CI release gates", () => {
     ).toBe(true)
   })
 
+  it("builds and ships native addons for every supported release platform", () => {
+    const publish = yaml(".github/workflows/publish.yml")
+    const nativeJob = publish.jobs["build-native"] as {
+      strategy?: { matrix?: { include?: Array<{ tag?: string }> } }
+      steps?: Array<{ run?: string }>
+    }
+    expect(nativeJob).toBeDefined()
+    expect(
+      (nativeJob.strategy?.matrix?.include ?? []).map((entry) => entry.tag)
+    ).toEqual(
+      expect.arrayContaining(["linux-x64", "linux-arm64", "darwin", "win32-x64"])
+    )
+    expect(
+      nativeJob.steps?.some((step) => step.run?.includes("build-native.mjs --stage"))
+    ).toBe(true)
+    const publishJob = publish.jobs.publish as {
+      needs?: string | string[]
+      env?: Record<string, string>
+      steps?: Array<{ run?: string; uses?: string }>
+    }
+    expect(publishJob.needs).toBe("build-native")
+    expect(publishJob.env?.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE).toBe("1")
+    expect(
+      publishJob.steps?.some((step) => step.uses?.startsWith("actions/download-artifact@"))
+    ).toBe(true)
+    expect(publishJob.steps?.some((step) => step.run?.includes("bun run prepack"))).toBe(true)
+    const pkg = JSON.parse(read("package.json")) as { files: string[] }
+    expect(pkg.files).toContain("native/build/*.node")
+    expect(pkg.files).toContain("native/build/**/*.node")
+    expect(read("scripts/prepack-check.ts")).toContain("OPENCODE_IPYNB_REQUIRE_ALL_NATIVE")
+    expect(read("src/utils/native-fs.ts")).toContain('`${process.platform}-${process.arch}`')
+  })
+
   it("audits dependencies and configures Dependabot", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const security = ci.jobs.security.steps as Array<{ run?: string }>
@@ -502,69 +399,69 @@ describe("CI release gates", () => {
   })
 })
 
-describe("formal assurance coverage", () => {
-  it("models both changing and no-op checked saves", () => {
-    const save = read("specs/NotebookExecutionSave.tla")
-    expect(save).toContain("SaveNoOpChecked")
-    expect(save).toContain("NoOpKeepsVersion")
-    expect(read("specs/NotebookExecutionSaveNoRecheck.tla")).toContain("SaveWithoutRecheck")
+describe("formal verification removal", () => {
+  it("keeps specification and proof directories, scripts, and tooling absent", () => {
+    expect(fs.existsSync(path.join(root, "specs"))).toBe(false)
+    expect(fs.existsSync(path.join(root, "proofs"))).toBe(false)
+    expect(fs.readdirSync(root).filter((entry) => entry.startsWith("scripts-vac"))).toEqual([])
+    expect(fs.existsSync(path.join(root, "scripts", "check-lean.py"))).toBe(false)
+    expect(fs.existsSync(path.join(root, "scripts", "vacuity-probes.py"))).toBe(false)
   })
 
-  it("models request identity, abort isolation, death recovery, settlement, and queued shutdown", () => {
-    const kernel = read("specs/KernelProtocol.tla")
-    expect(kernel).toContain("ResponseIdentity")
-    expect(kernel).toContain("AbortIsolation")
-    expect(kernel).toContain("KernelDeathRecovery")
-    expect(kernel).toContain("ShutdownPreempts")
-    expect(kernel).toContain("Settled")
-    expect(kernel).toContain("ShutdownAborts")
-    expect(fs.existsSync(path.join(root, "specs", "KernelProtocolNoIdentity.expect"))).toBe(true)
-    expect(
-      fs.existsSync(path.join(root, "specs", "KernelProtocolShutdownDelivers.expect"))
-    ).toBe(true)
+  it("keeps formal verification out of CI and branch protection", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    expect(ci.jobs.formal).toBeUndefined()
+    const serializedCi = JSON.stringify(ci)
+    expect(serializedCi).not.toMatch(/\bTLA\b|\bLean\b|tla2tools|setup-java|lean-action|specs|proofs/i)
+    const policy = JSON.parse(read(".github/branch-protection.json")) as {
+      required_status_checks: { checks: Array<{ context: string; app_id: number }> }
+    }
+    const contexts = policy.required_status_checks.checks.map((check) => check.context)
+    expect(contexts).not.toContain("TLA+ models and Lean proofs")
+    expect(JSON.stringify(policy)).not.toMatch(/\bTLA\b|\bLean\b|\bformal\b/i)
   })
 
-  it("proves the truncation length bound, raw UTF-16 trimming, and fence closure", () => {
-    const markdown = read("proofs/OpencodeIpynb/MarkdownSafe.lean")
-    expect(markdown).toContain("truncated_length_bound")
-    expect(markdown).toContain("closingFenceBalances")
-    const utf16 = read("proofs/OpencodeIpynb/Utf16.lean")
-    expect(utf16).toContain("trimTrailingHigh_last_not_high")
-    expect(utf16).toContain("trimTrailingHigh_length_le")
-    expect(utf16).toContain("toWellFormed_wellFormed")
-    expect(utf16).toContain("toWellFormed_length")
-    const fence = read("proofs/OpencodeIpynb/Fence.lean")
-    expect(fence).toContain("openFence_backtick_info")
-    expect(fence).toContain("openFence_indented")
-    expect(fence).toContain("scanFence_append_closing")
+  it("ships an executable evidence runner without formal tooling", () => {
+    const scriptPath = path.join(root, "scripts-verify.sh")
+    expect(fs.statSync(scriptPath).mode & 0o111).not.toBe(0)
+    const syntax = spawnSync("bash", ["-n", scriptPath], { cwd: root, encoding: "utf8" })
+    expect(syntax.status).toBe(0)
+    const script = read("scripts-verify.sh")
+    expect(script).not.toMatch(/\bTLA\b|\bLean\b|\blake\b|\btlc\b|\bjava\b|TLA_JAR|specs\/|proofs\//i)
+    for (const phase of [
+      "bun run typecheck",
+      "bun run typecheck:tests",
+      "bun run lint:ast-grep",
+      "bun run test:ast-grep",
+      "bun test --coverage",
+      "check-coverage.ts",
+      "pytest python/tests",
+      "bench-writes.ts",
+      "bench:hotpaths",
+      "test:mutation:ts",
+      "test:mutation:python"
+    ]) {
+      expect(script).toContain(phase)
+    }
   })
+})
 
-  it("defines the JavaScript UTF-16 comparator and the non-index Object.keys bridge", () => {
-    const sorted = read("proofs/OpencodeIpynb/InsertSorted.lean")
-    expect(sorted).toContain("javascriptGt")
-    expect(sorted).toContain("insertSortedBy_firstGreater")
-    const keys = read("proofs/OpencodeIpynb/JsObjectKeys.lean")
-    expect(keys).toContain("objectKeys_eq_creationOrder_of_no_index")
-    expect(keys).toContain("objectKeys_insertSorted_sorted")
-    expect(keys).toContain("objectKeys_spec")
-    expect(keys).toContain("objectKeys_indices_sorted")
-  })
-
-  it("sorts arbitrary edits and accepts exactly the non-overlapping lists", () => {
-    const edits = read("proofs/OpencodeIpynb/ApplyEdits.lean")
-    expect(edits).toContain("sortEdits")
-    expect(edits).toContain("sortEdits_ordered")
-    expect(edits).toContain("sortEdits_perm")
-    expect(edits).toContain("applyEdits_sortEdits_accepts_iff")
-    expect(edits).toContain("applyEditsChecked_sortEdits_accepts_iff")
-  })
-
-  it("documents the models' assumptions and non-equivalence", () => {
+describe("executable assurance documentation", () => {
+  it("documents the guarantees matrix and boundaries instead of models", () => {
     const assurance = read("docs/assurance.md")
+    expect(assurance).toContain("## Guarantees matrix")
+    expect(assurance).toContain("test/unit/")
     expect(assurance).toContain("not")
     expect(assurance).toContain("recheck")
     expect(assurance).toContain("rename")
-    expect(assurance).toContain("KernelProtocol")
+    expect(assurance).toContain("Kernel")
+    expect(assurance).not.toMatch(/\bTLA\b|\bLean\b|specs\/|proofs\/|vacuity/i)
     expect(read("README.md")).toContain("docs/assurance.md")
+  })
+
+  it("keeps stale formal claims out of the public and contributor docs", () => {
+    for (const file of ["README.md", "docs/contributing.md", "docs/architecture.md"]) {
+      expect(read(file)).not.toMatch(/\bTLA\b|\bLean\b|specs\/|proofs\/|vacuity/i)
+    }
   })
 })
