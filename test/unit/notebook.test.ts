@@ -173,6 +173,52 @@ describe("NotebookSchema validation", () => {
     }
   })
 
+  it("rejects a notebook that shrinks between stat and the bounded read", async () => {
+    const fileSvc = makeNotebookFileService()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-shrink-"))
+    const file = path.join(dir, "shrink.ipynb")
+    const text = `${JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1)}\n`
+    fs.writeFileSync(file, text)
+    const original = fs.promises.open
+    let wrapped = false
+    const spy = spyOn(fs.promises, "open").mockImplementation((async (
+      target: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      const handle = await (original as unknown as (...args: unknown[]) => Promise<{
+        stat: () => Promise<Record<string, unknown>>
+        read: (...args: unknown[]) => Promise<{ bytesRead: number }>
+        close: () => Promise<void>
+      }>)(target, ...rest)
+      if (path.resolve(String(target)) !== path.resolve(file)) return handle
+      wrapped = true
+      const real = await handle.stat()
+      return {
+        stat: async () => ({
+          ...real,
+          size: Number(real.size) + 100,
+          isFile: () => true
+        }),
+        read: (buffer: Buffer, offset: number, length: number, position: number) =>
+          handle.read(buffer, offset, length, position),
+        close: () => handle.close()
+      }
+    }) as unknown as typeof fs.promises.open)
+    try {
+      const result = await Effect.runPromise(
+        fileSvc.readText(file).pipe(Effect.flip)
+      )
+      expect(wrapped).toBe(true)
+      expect(result).toBeInstanceOf(NotebookValidationError)
+      expect(String((result as { message?: string }).message)).toContain(
+        "changed while it was being read"
+      )
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("refuses to read a notebook that has multiple hard links", async () => {
     const fileSvc = makeNotebookFileService()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-hardlink-"))

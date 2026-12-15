@@ -159,6 +159,13 @@ const readHandleBounded = async (
       issues: ["the file grew after its size was checked"]
     })
   }
+  if (total < size) {
+    throw new NotebookValidationError({
+      message: "the notebook changed while it was being read",
+      filePath,
+      issues: ["the file shrank after its size was checked"]
+    })
+  }
   return buffer.subarray(0, total)
 }
 
