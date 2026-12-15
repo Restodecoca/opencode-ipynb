@@ -17,7 +17,11 @@ const notebook = (cells: unknown[]) => ({
   cells
 })
 
-const setup = (filePath: string, onKernel: () => void) => {
+const setup = (
+  filePath: string,
+  onKernel: () => void,
+  onAsk?: () => Effect.Effect<void>
+) => {
   const dir = path.dirname(filePath)
   const pathSvc = makePathService({
     directory: dir,
@@ -27,7 +31,7 @@ const setup = (filePath: string, onKernel: () => void) => {
   const fileSvc = makeNotebookFileService({ worktree: dir })
   const permSvc = {
     aliases: (file: string) => Effect.succeed([file]),
-    ask: () => Effect.void
+    ask: () => onAsk?.() ?? Effect.void
   } as unknown as PermissionServiceShape
   const pythonSvc = {
     probe: () =>
@@ -115,6 +119,65 @@ describe("warm kernel empty selections", () => {
         { cellIndex: 0, status: "skipped", durationMs: 0 },
         { cellIndex: 1, status: "skipped", durationMs: 0 }
       ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("re-reads the notebook after permissions before deciding to skip", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-skip-stale-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        notebook([
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: ""
+          }
+        ])
+      )
+    )
+    let rewrites = 0
+    const { execution, kernelCalls } = setup(file, () => {}, () =>
+      Effect.sync(() => {
+        if (rewrites > 0) return
+        rewrites += 1
+        fs.writeFileSync(
+          file,
+          JSON.stringify(
+            notebook([
+              {
+                cell_type: "code",
+                execution_count: null,
+                metadata: {},
+                outputs: [],
+                source: "print('new code')"
+              }
+            ])
+          )
+        )
+      })
+    )
+    try {
+      const result = await Effect.runPromise(
+        execution.execute(file, {
+          mode: "all",
+          cellIndex: undefined,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 30_000,
+          save: false,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(kernelCalls()).toBe(1)
+      expect(result.executedCells).toEqual([0])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

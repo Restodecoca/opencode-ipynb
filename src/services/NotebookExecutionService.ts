@@ -922,10 +922,12 @@ const makeExecutionImpl = (
         }
 
         let beforeHash: string | undefined
+        let beforeNotebook: NotebookRaw | undefined
         let beforeShapes: Map<number, TextShape> | undefined
         let beforeValueShapes: Map<number, CellValueShapes> | undefined
         if (request.save) {
           const before = yield* fileSvc.readWithText(kernelPath)
+          beforeNotebook = before.notebook
           beforeHash = createHash("sha256").update(before.text).digest("hex")
           const fallback = notebookTextShape(before.notebook)
           beforeShapes = new Map(
@@ -943,7 +945,9 @@ const makeExecutionImpl = (
         }
 
         if (useWarm && kernelManager !== undefined) {
-          const skipped = skippedWarmResponse(notebook, request)
+          const currentNotebook =
+            beforeNotebook ?? (yield* fileSvc.read(kernelPath))
+          const skipped = skippedWarmResponse(currentNotebook, request)
           if (skipped !== undefined) {
             return finish({
               displayPath,
