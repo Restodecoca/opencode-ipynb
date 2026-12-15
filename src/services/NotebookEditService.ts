@@ -228,11 +228,13 @@ const makeEditImpl = (
             const displayPath = pathSvc.toDisplay(abs)
             const mode = request.clearOutputs ?? "auto"
             const sourceChanged = oldSource !== newSource
+            const hadExecutionCount =
+              cell.cell_type === "code" &&
+              typeof (cell as CodeCellRaw).execution_count === "number"
             const clearedOutputs =
               cell.cell_type === "code" &&
               (mode === "always" || (mode === "auto" && sourceChanged)) &&
-              ((cell as CodeCellRaw).outputs.length > 0 ||
-                (cell as CodeCellRaw).execution_count !== null)
+              ((cell as CodeCellRaw).outputs.length > 0 || hadExecutionCount)
             const changed = sourceChanged || clearedOutputs
             if (!changed) {
               return {
@@ -272,7 +274,7 @@ const makeEditImpl = (
                     ...code,
                     source: newCellSource,
                     outputs: [],
-                    execution_count: null
+                    ...(hadExecutionCount ? { execution_count: null } : {})
                   }
                 }
                 return { ...code, source: newCellSource }

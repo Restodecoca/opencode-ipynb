@@ -979,6 +979,41 @@ describe("cells without execution_count", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("counts absent execution_count as missing in clean and output clearing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-noexec-ops-"))
+    const file = path.join(dir, "n.ipynb")
+    const body = `{\n "cells": [\n  {"cell_type": "code", "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": "x\\n"}], "source": ["x = 1"]}\n ],\n "metadata": {},\n "nbformat": 4,\n "nbformat_minor": 5\n}\n`
+    fs.writeFileSync(file, body)
+    const pathSvc = makePathService({
+      directory: dir,
+      worktree: dir,
+      platform: process.platform
+    })
+    const fileSvc = makeNotebookFileService({ worktree: dir })
+    const permSvc = makePermissionService(makeFakeContext(dir, dir))
+    const output = makeOutputImpl(pathSvc, fileSvc, permSvc)
+    const clean = makeCleanImpl(pathSvc, fileSvc, permSvc)
+    try {
+      const cleared = await runOrThrow(output.clearCellOutputs(file, 0))
+      expect(cleared.removedExecutionCounts).toBe(0)
+      expect(cleared.removedOutputs).toBe(1)
+      const afterClear = JSON.parse(fs.readFileSync(file, "utf8")) as {
+        cells: Array<Record<string, unknown>>
+      }
+      expect("execution_count" in afterClear.cells[0]!).toBe(false)
+      fs.writeFileSync(file, body)
+      const cleaned = await runOrThrow(clean.clean(file))
+      expect(cleaned.removedExecutionCounts).toBe(0)
+      expect(cleaned.removedOutputs).toBe(1)
+      const afterClean = JSON.parse(fs.readFileSync(file, "utf8")) as {
+        cells: Array<Record<string, unknown>>
+      }
+      expect("execution_count" in afterClean.cells[0]!).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("union validation errors name the offending field", () => {

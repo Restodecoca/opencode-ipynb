@@ -100,7 +100,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
     return {
       index,
       cellType: "code",
-      executionCount: cell.execution_count,
+      executionCount: cell.execution_count ?? null,
       sourceLines: lines.length,
       hasOutputs,
       hasError,

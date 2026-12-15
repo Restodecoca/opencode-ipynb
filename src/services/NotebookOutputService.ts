@@ -397,7 +397,8 @@ const makeOutputImpl = (
             }
             const code = cell as CodeCellRaw
             const removedOutputs = code.outputs.length
-            const removedExec = code.execution_count !== null ? 1 : 0
+            const hadExecutionCount = typeof code.execution_count === "number"
+            const removedExec = hadExecutionCount ? 1 : 0
             if (removedOutputs === 0 && removedExec === 0) {
               return {
                 displayPath: pathSvc.toDisplay(abs),
@@ -425,7 +426,11 @@ const makeOutputImpl = (
                 removedExecutionCounts: removedExec
               }
             })
-            const newCell: CodeCellRaw = { ...code, outputs: [], execution_count: null }
+            const newCell: CodeCellRaw = {
+              ...code,
+              outputs: [],
+              ...(hadExecutionCount ? { execution_count: null } : {})
+            }
             const cells = notebook.cells.slice()
             cells[cellIndex] = newCell
             const newNotebook = { ...notebook, cells }
@@ -469,15 +474,20 @@ trusted: true
                 return cell
               }
               const code = cell as CodeCellRaw
-              if (code.outputs.length === 0 && code.execution_count === null) {
+              const hasExecutionCount = typeof code.execution_count === "number"
+              if (code.outputs.length === 0 && !hasExecutionCount) {
                 return cell
               }
               cleared++
               removedOutputs += code.outputs.length
-              if (code.execution_count !== null) {
+              if (hasExecutionCount) {
                 removedExec++
               }
-              return { ...code, outputs: [], execution_count: null }
+              return {
+                ...code,
+                outputs: [],
+                ...(hasExecutionCount ? { execution_count: null } : {})
+              }
             })
             if (cleared === 0) {
               return {

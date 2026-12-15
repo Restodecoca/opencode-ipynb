@@ -114,8 +114,9 @@ read `process.env` for options inside tools/services.
 - Notebook writes must stay byte-stable: keep `test/unit/notebook-write-order.test.ts`
   and `test/unit/notebook-layout.test.ts` green. Services work with the raw
   `JSON.parse` object, never `Schema.parse` output (which reorders keys), keep
-  it unmutated (`applyNotebookDefaults` is pure and returns a clone), and pass
-  the `format` and `previousText` from `readWithText` to `writeAtomic`.
+  it unmutated (`applyNotebookDefaults` is pure, clones only objects that
+  receive defaults, and shares untouched objects), and pass the `format` and
+  `previousText` from `readWithText` to `writeAtomic`.
 - When changing the hook, test the changed/no-op matrix (`changed: false`,
   output-only clears, failed tools, `save: false`).
 - POSIX-only and root-only tests must use `skipIf`; an early `return` would be

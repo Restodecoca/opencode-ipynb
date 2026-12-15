@@ -465,7 +465,9 @@ export const formatNotebookDiagnostics = (notebook: NotebookRaw, filePath: strin
   const rawCells = notebook.cells.filter((c) => c.cell_type === "raw")
   const withOutputs = codeCells.filter((c) => c.outputs.length > 0).length
   const withErrors = codeCells.filter((c) => c.outputs.some((o) => o["output_type"] === "error")).length
-  const missingExec = codeCells.filter((c) => c.execution_count === null).length
+  const missingExec = codeCells.filter(
+    (c) => c.execution_count === null || c.execution_count === undefined
+  ).length
   const outOfOrder = analyzeExecutionOrder(notebook).length > 0 ? "yes" : "no"
 
   lines.push(`total cells: ${notebook.cells.length}`)

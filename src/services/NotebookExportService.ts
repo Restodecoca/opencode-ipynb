@@ -135,7 +135,7 @@ const buildSummary = (notebook: NotebookRaw): string => {
         index,
         cell_type: "code",
         source: cellSource(cell),
-        execution_count: cell.execution_count,
+        execution_count: cell.execution_count ?? null,
         output_count: cell.outputs.length
       }
     }

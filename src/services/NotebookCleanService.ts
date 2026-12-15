@@ -168,7 +168,7 @@ const makeCleanImpl = (
                 touched = true
               }
 
-              if (opts.clearExecutionCount && newCell.execution_count !== null) {
+              if (opts.clearExecutionCount && typeof newCell.execution_count === "number") {
                 removedExec++
                 newCell.execution_count = null
                 touched = true
