@@ -207,7 +207,8 @@ const plugin: Plugin.Plugin = {
             }
           })
           await refreshMaterializedDocument(document, location.directory, {
-            warningSink: sink
+            warningSink: sink,
+            scope: context
           })
         }
       } catch (error) {
@@ -431,14 +432,20 @@ const plugin: Plugin.Plugin = {
         await bestEffort(sink, "cleanup", "rpc dispose", () => rpcRegistration.dispose())
         await bestEffort(sink, "cleanup", "tool dispose", () => registration.dispose())
         await bestEffort(sink, "sidecar-cleanup", "virtual documents", () =>
-          cleanupVirtualDocuments(context.location.directory, { warningSink: sink })
+          cleanupVirtualDocuments(context.location.directory, {
+            warningSink: sink,
+            scope: context
+          })
         )
         await Promise.all(
           [...sessionDirectories]
             .filter((directory) => directory !== context.location.directory)
             .map((directory) =>
               bestEffort(sink, "sidecar-cleanup", "session virtual documents", () =>
-                cleanupVirtualDocuments(directory, { warningSink: sink })
+                cleanupVirtualDocuments(directory, {
+                  warningSink: sink,
+                  scope: context
+                })
               )
             )
         )

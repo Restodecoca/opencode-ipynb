@@ -442,6 +442,33 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("scopes tracked sidecars per owner in the same project", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-scope-"))
+    const fileA = path.join(dir, "a.ipynb")
+    const fileB = path.join(dir, "b.ipynb")
+    const scopeA = {}
+    const scopeB = {}
+    try {
+      const first = await materializeVirtualDocument(
+        buildNotebookVirtualDocument(notebook, { filePath: fileA }),
+        dir,
+        { scope: scopeA }
+      )
+      const second = await materializeVirtualDocument(
+        buildNotebookVirtualDocument(notebook, { filePath: fileB }),
+        dir,
+        { scope: scopeB }
+      )
+      await cleanupVirtualDocuments(dir, { scope: scopeA })
+      expect(fs.existsSync(first.path)).toBe(false)
+      expect(fs.existsSync(second.path)).toBe(true)
+      await cleanupVirtualDocuments(dir, { scope: scopeB })
+      expect(fs.existsSync(second.path)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("cleans sidecars per project instead of untracking other projects", async () => {
     const a = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-a-"))
     const b = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-b-"))

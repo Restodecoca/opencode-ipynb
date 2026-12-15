@@ -32,10 +32,12 @@ export interface MaterializedDocument {
 
 export interface MaterializeOptions {
   readonly warningSink?: WarningSink | undefined
+  readonly scope?: object | undefined
 }
 
 export interface CleanupOptions {
   readonly warningSink?: WarningSink
+  readonly scope?: object | undefined
 }
 
 const isMissing = (error: unknown): boolean => {
@@ -86,20 +88,30 @@ export const materializedPath = (filePath: string, root?: string): string => {
   return path.join(realDir, fileNameFor(filePath))
 }
 
-const activeSidecars = new Map<string, Map<string, string>>()
+const defaultSidecarScope = {}
+const activeSidecars = new Map<object, Map<string, Map<string, string>>>()
 
 const contentHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex")
 
 const trackSidecar = (
+  scope: object,
   rootReal: string,
   safeTarget: string,
   target: string,
   text: string
 ): string => {
-  const tracked = activeSidecars.get(rootReal) ?? new Map<string, string>()
+  let owned = activeSidecars.get(scope)
+  if (owned === undefined) {
+    owned = new Map()
+    activeSidecars.set(scope, owned)
+  }
+  let tracked = owned.get(rootReal)
+  if (tracked === undefined) {
+    tracked = new Map()
+    owned.set(rootReal, tracked)
+  }
   tracked.set(safeTarget, contentHash(text))
-  activeSidecars.set(rootReal, tracked)
   return target
 }
 
@@ -175,7 +187,8 @@ const writeSidecar = async (
   worktree: string,
   filePath: string,
   text: string,
-  sink: WarningSink | undefined
+  sink: WarningSink | undefined,
+  scope: object
 ): Promise<string> => {
   const rootReal = await fsp.realpath(worktree)
   const target = materializedPath(filePath, worktree)
@@ -206,6 +219,7 @@ const writeSidecar = async (
           }))?.mode
     if (mode !== undefined && (mode & 0o777) === 0o600) {
       return trackSidecar(
+        scope,
         rootReal,
         actual,
         await visiblePath(target, actual, sink),
@@ -339,6 +353,7 @@ const writeSidecar = async (
       }
     }
     return trackSidecar(
+      scope,
       rootReal,
       writtenTarget,
       await visiblePath(target, writtenTarget, sink),
@@ -437,7 +452,13 @@ export const materializeVirtualDocument = async (
   }
   try {
     const text = sanitizeNotebookText(document)
-    const file = await writeSidecar(worktree, document.filePath, text, sink)
+    const file = await writeSidecar(
+      worktree,
+      document.filePath,
+      text,
+      sink,
+      options?.scope ?? defaultSidecarScope
+    )
     const warnings = forward()
     return {
       path: file,
@@ -480,7 +501,8 @@ export const refreshMaterializedDocument = async (
     worktree,
     document.filePath,
     sanitizeNotebookText(document),
-    options?.warningSink
+    options?.warningSink,
+    options?.scope ?? defaultSidecarScope
   )
   return true
 }
@@ -535,8 +557,10 @@ export const cleanupVirtualDocuments = async (
     return undefined
   })
   if (rootReal === undefined) return
-  const tracked = activeSidecars.get(rootReal)
-  if (tracked !== undefined) {
+  const scope = options?.scope ?? defaultSidecarScope
+  const owned = activeSidecars.get(scope)
+  const tracked = owned?.get(rootReal)
+  if (owned !== undefined && tracked !== undefined) {
     const snapshot = [...tracked.entries()]
     const failed = new Set<string>()
     await Promise.all(
@@ -590,11 +614,12 @@ export const cleanupVirtualDocuments = async (
         }
       })
     )
-    const latest = activeSidecars.get(rootReal) ?? tracked
+    const latest = owned.get(rootReal) ?? tracked
     for (const [file] of snapshot) {
       if (!failed.has(file)) latest.delete(file)
     }
-    if (latest.size === 0) activeSidecars.delete(rootReal)
+    if (latest.size === 0) owned.delete(rootReal)
+    if (owned.size === 0) activeSidecars.delete(scope)
   }
   await cleanupLegacyDirectory(rootReal, sink)
 }

@@ -96,7 +96,8 @@ describe("plugin hook reports swallowed failures", () => {
       buildNotebookVirtualDocument(JSON.parse(notebookText) as never, {
         filePath: nested
       }),
-      dir
+      dir,
+      { scope: context }
     )
     const target = materialized.path
     const mode = fs.statSync(subdir).mode & 0o777

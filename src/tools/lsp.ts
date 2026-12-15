@@ -157,7 +157,14 @@ export const ipynbLspTool = tool({
         const materialized = await materializeVirtualDocument(
           document,
           context.directory,
-          context.warningSink === undefined ? undefined : { warningSink: context.warningSink }
+          {
+            ...(context.warningSink === undefined
+              ? {}
+              : { warningSink: context.warningSink }),
+            ...(context.pluginScope === undefined
+              ? {}
+              : { scope: context.pluginScope })
+          }
         )
         const lines = [
           `Virtual Python document: ${sanitizeMarkdownInline(materialized.path)}`,
