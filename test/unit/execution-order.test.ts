@@ -89,6 +89,26 @@ describe("analyzeExecutionOrder", () => {
     expect(out[0]?.cellIndex).toBe(3)
     expect(out[0]).toEqual({ cellIndex: 3, executionCount: 2, previousCount: 3 })
   })
+  it("flags out-of-order after markdown without resetting the baseline", () => {
+    const nb = makeNotebook([codeCell(2, "a"), mdCell("hi"), codeCell(1, "b")])
+    expect(analyzeExecutionOrder(nb)).toEqual([
+      { cellIndex: 2, executionCount: 1, previousCount: 2 }
+    ])
+  })
+
+  it("resets the baseline when execution_count is missing", () => {
+    const missing = { ...codeCell(1, "b") } as Partial<CodeCellRaw>
+    delete missing.execution_count
+    const nb = makeNotebook([codeCell(5, "a"), missing as CodeCellRaw, codeCell(4, "c")])
+    expect(analyzeExecutionOrder(nb)).toEqual([])
+  })
+
+  it("ignores sparse undefined cells in raw notebook data", () => {
+    const nb = makeNotebook([codeCell(2, "a"), codeCell(1, "b")])
+    const raw = { ...nb, cells: [...nb.cells, undefined] } as unknown as NotebookRaw
+    expect(analyzeExecutionOrder(raw)).toHaveLength(1)
+  })
+
 })
 
 describe("analyzeExecutionOrderWarnings", () => {

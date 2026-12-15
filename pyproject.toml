@@ -1,0 +1,11 @@
+[tool.mutmut]
+source_paths = ["python"]
+also_copy = ["python/tests"]
+only_mutate = [
+  "python/ipynb_helper/outputs.py",
+  "python/ipynb_helper/protocol.py",
+  "python/ipynb_helper/validation.py",
+]
+pytest_add_cli_args = ["-q"]
+pytest_add_cli_args_test_selection = ["python/tests"]
+mutants_dir = "mutants"

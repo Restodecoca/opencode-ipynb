@@ -45,3 +45,7 @@ opencode.ipynb
 # CI coverage output.
 coverage.txt
 coverage/
+
+# Mutation testing workspaces.
+mutants/
+.stryker-tmp/

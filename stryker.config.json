@@ -1,0 +1,25 @@
+{
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "bun test --path-ignore-patterns=mutants/** test/unit/execution-order.test.ts"
+  },
+  "mutate": ["src/utils/execution-order.ts"],
+  "coverageAnalysis": "off",
+  "concurrency": 2,
+  "timeoutMS": 10000,
+  "reporters": ["clear-text"],
+  "thresholds": { "high": 90, "low": 80, "break": 75 },
+  "tempDirName": "mutants/stryker-tmp",
+  "ignorePatterns": [
+    "python",
+    "docs",
+    "proofs",
+    "specs",
+    "scripts",
+    "dist",
+    ".venv",
+    "mutants",
+    "test/fixtures",
+    "test/integration"
+  ]
+}

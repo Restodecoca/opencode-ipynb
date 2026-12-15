@@ -61,6 +61,10 @@
     "prepack": "bun run build && bun run scripts/prepack-check.ts",
     "test:coverage": "bun test --coverage",
     "check:coverage": "bun run scripts/check-coverage.ts",
+    "test:python": "python -m pytest python/tests -q",
+    "test:mutation:ts": "stryker run",
+    "test:mutation:python": "python -m pytest python/tests -q && mutmut run --max-children 2 && mutmut export-cicd-stats && python scripts/check-mutation.py",
+    "test:mutation": "bun run test:mutation:ts && bun run test:mutation:python",
     "lint:ast-grep": "ast-grep scan src",
     "test:ast-grep": "ast-grep test",
     "bench:hotpaths": "bun run scripts/bench-hotpaths.ts"
@@ -84,6 +88,7 @@
     "@ast-grep/cli": "0.51.3",
     "@effect/language-service": "^0.87.5",
     "@opencode/plugin": "2.4.1",
+    "@stryker-mutator/core": "10.1.1",
     "@types/bun": "^1.4.4",
     "decode-named-character-reference": "1.3.0",
     "effect": "4.1.5",
@@ -93,6 +98,7 @@
   },
   "overrides": {
     "effect": "4.1.5",
+    "qs": "6.17.2",
     "glob": "14.0.6",
     "minimatch": "11.0.9",
     "cross-spawn": "7.1.2",
