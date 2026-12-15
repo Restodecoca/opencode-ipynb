@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
 import { promises as fsp } from "node:fs"
 import { spawn } from "node:child_process"
 import { killWindowsTree } from "../utils/windows.js"
@@ -945,9 +945,19 @@ const makeExecutionImpl = (
         }
 
         if (useWarm && kernelManager !== undefined) {
+          const refreshed =
+            beforeNotebook === undefined
+              ? yield* Effect.exit(fileSvc.read(kernelPath))
+              : undefined
           const currentNotebook =
-            beforeNotebook ?? (yield* fileSvc.read(kernelPath))
-          const skipped = skippedWarmResponse(currentNotebook, request)
+            beforeNotebook ??
+            (refreshed !== undefined && Exit.isSuccess(refreshed)
+              ? refreshed.value
+              : undefined)
+          const skipped =
+            currentNotebook === undefined
+              ? undefined
+              : skippedWarmResponse(currentNotebook, request)
           if (skipped !== undefined) {
             return finish({
               displayPath,
