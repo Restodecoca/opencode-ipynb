@@ -304,22 +304,22 @@ const findMovedQuarantinePath = async (
       return undefined
     }
     for (const name of names) {
-      if (entriesSeen >= MAX_WRITE_TEMP_SCAN_ENTRIES) {
-        if (!entriesWarned) {
-          entriesWarned = true
-          sink?.add(
-            warningFrom(
-              "sidecar-cleanup",
-              new Error(`quarantine search entry limit (${MAX_WRITE_TEMP_SCAN_ENTRIES}) reached`),
-              dirPath
-            )
-          )
-        }
-        return undefined
-      }
-      entriesSeen += 1
       const entryPath = path.join(dirPath, name)
       if (name === base) {
+        if (entriesSeen >= MAX_WRITE_TEMP_SCAN_ENTRIES) {
+          if (!entriesWarned) {
+            entriesWarned = true
+            sink?.add(
+              warningFrom(
+                "sidecar-cleanup",
+                new Error(`quarantine search entry limit (${MAX_WRITE_TEMP_SCAN_ENTRIES}) reached`),
+                dirPath
+              )
+            )
+          }
+          return undefined
+        }
+        entriesSeen += 1
         let stat: NativeStat
         try {
           stat = await dir.stat(name)
@@ -349,6 +349,20 @@ const findMovedQuarantinePath = async (
         continue
       }
       if (stat.isSymbolicLink || !stat.isDirectory) continue
+      if (entriesSeen >= MAX_WRITE_TEMP_SCAN_ENTRIES) {
+        if (!entriesWarned) {
+          entriesWarned = true
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error(`quarantine search entry limit (${MAX_WRITE_TEMP_SCAN_ENTRIES}) reached`),
+              dirPath
+            )
+          )
+        }
+        return undefined
+      }
+      entriesSeen += 1
       if (depth >= MAX_WRITE_TEMP_SCAN_DEPTH) {
         if (!depthWarned) {
           depthWarned = true
@@ -538,6 +552,46 @@ const removeSidecarTarget = async (params: {
     }
     let effectivePlannedRelative = plannedRelative
     const restoreQuarantine = async (): Promise<"restored" | "moved" | "failed"> => {
+      let restoreCandidateRelative: string | undefined
+      try {
+        const candidateDir = dir.dirPath()
+        if (!pathInside(rootReal, candidateDir)) {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error("restoring parent directory escaped the session directory"),
+              target
+            )
+          )
+          return "failed"
+        }
+        const candidate = path.join(candidateDir, base)
+        const candidateRelative = relativeSidecarPath(rootReal, candidate)
+        if (
+          candidateRelative !== undefined &&
+          candidateRelative !== plannedRelative &&
+          candidateRelative !== effectivePlannedRelative
+        ) {
+          markOwnLeaseDirty()
+          const registered = await registerPendingQuarantines(
+            rootReal,
+            identity,
+            [{ path: candidateRelative, hash: expectedHash }],
+            sink
+          )
+          if (!registered) return "failed"
+          restoreCandidateRelative = candidateRelative
+        }
+      } catch (pathError) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            pathError,
+            `resolving restore path for ${target}`
+          )
+        )
+        return "failed"
+      }
       try {
         await dir.rename(quarantineName, base, false)
         if (plannedRelative !== undefined) {
@@ -548,6 +602,9 @@ const removeSidecarTarget = async (params: {
           effectivePlannedRelative !== plannedRelative
         ) {
           releasePendingQuarantine(rootReal, identity, effectivePlannedRelative)
+        }
+        if (restoreCandidateRelative !== undefined) {
+          releasePendingQuarantine(rootReal, identity, restoreCandidateRelative)
         }
         try {
           const currentDir = dir.dirPath()
@@ -629,7 +686,8 @@ const removeSidecarTarget = async (params: {
           const removedPaths = [
             plannedRelative,
             effectivePlannedRelative,
-            targetRelative
+            targetRelative,
+            restoreCandidateRelative
           ].filter(
             (value): value is string =>
               value !== undefined && value !== durableRelative

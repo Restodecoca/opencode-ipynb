@@ -66,6 +66,9 @@ const leaseFiles = (root: string): Array<string> => {
 const tempFiles = (root: string): Array<string> =>
   fs.readdirSync(root).filter((name) => name.endsWith(".tmp"))
 
+const sidecarPatternForTest = (name: string): boolean =>
+  /^opencode-ipynb-lsp-[0-9a-f]{16}\.py$/.test(name)
+
 describe("sidecar quarantine crash recovery", () => {
   it.skipIf(process.platform === "win32")("recovers an orphaned quarantine after a crash during own sidecar cleanup", async () => {
     await withTemp(async (dir) => {
@@ -193,6 +196,60 @@ await cleanupVirtualDocuments(${JSON.stringify(root)})
       expect(fs.readdirSync(parked).filter((name) => name.endsWith(".tmp"))).toEqual([])
       expect(leaseFiles(root)).toEqual([])
       expect(sink.drain()).toEqual([])
+    })
+  })
+
+  it.skipIf(process.platform === "win32")("recovers a moved restored sidecar after a crash before final lease write", async () => {
+    await withTemp(async (root) => {
+      const sub = path.join(root, "sub")
+      const parked = path.join(root, "sub-parked")
+      fs.mkdirSync(sub)
+      const file = path.join(sub, "nav.ipynb")
+      fs.writeFileSync(file, "{}")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const lspModule = path.join(repoRoot, "src", "lsp.ts")
+      const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
+      const script = `
+import * as fs from "node:fs"
+import { materializeVirtualDocument, cleanupVirtualDocuments } from ${JSON.stringify(virtualModule)}
+import { buildNotebookVirtualDocument } from ${JSON.stringify(lspModule)}
+import { setPinnedDirHooks } from ${JSON.stringify(hooksModule)}
+const notebook = { metadata: { language_info: { name: "python", file_extension: ".py" } }, cells: [{ cell_type: "code", source: "x = 1" }] }
+const document = buildNotebookVirtualDocument(notebook, { filePath: ${JSON.stringify(file)} })
+await materializeVirtualDocument(document, ${JSON.stringify(root)})
+const sidecarPattern = /^opencode-ipynb-lsp-[0-9a-f]{16}\\.py$/
+const quarantinePattern = /^\\.opencode-ipynb-lsp-[0-9a-f]{16}\\.py\\.[0-9a-f]{12}\\.tmp$/
+let swapped = false
+setPinnedDirHooks({
+  rename: async (pinned, from, to, replace) => {
+    if (!swapped && sidecarPattern.test(from) && quarantinePattern.test(to)) {
+      swapped = true
+      fs.renameSync(${JSON.stringify(sub)}, ${JSON.stringify(parked)})
+      pinned.rename(from, to, replace)
+      return
+    }
+    if (swapped && from.endsWith(".tmp") && sidecarPattern.test(to)) {
+      pinned.rename(from, to, replace)
+      process.exit(0)
+    }
+    pinned.rename(from, to, replace)
+  },
+  unlink: async (pinned, name) => {
+    if (name.endsWith(".tmp")) throw Object.assign(new Error("busy"), { code: "EBUSY" })
+    pinned.unlink(name)
+  }
+})
+await cleanupVirtualDocuments(${JSON.stringify(root)})
+`
+      await runCrashScript(script)
+      expect(
+        fs.readdirSync(parked).filter((name) => sidecarPatternForTest(name))
+      ).toHaveLength(1)
+      await cleanupVirtualDocuments(root, { scope: {} })
+      expect(
+        fs.readdirSync(parked).filter((name) => sidecarPatternForTest(name))
+      ).toEqual([])
+      expect(leaseFiles(root)).toEqual([])
     })
   })
 

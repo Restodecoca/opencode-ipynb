@@ -73,6 +73,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     "warmKernelMaxKernels"
   )
   const states = new Map<string, KernelState>()
+  const managerToken = {}
   const scopeBudget: WarmKernelScopeBudget =
     opts.scopeBudget ?? makeWarmKernelScopeBudget(maxKernels)
   scopeBudget.configure(maxKernels)
@@ -297,7 +298,9 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
               `evicting the least recently used warm kernel for ${spawned.reportedPath}`
             )
           )
-        }
+        },
+        maxKernels,
+        managerToken
       )
       writeInit(spawned, request)
       spawned.inflight += 1
