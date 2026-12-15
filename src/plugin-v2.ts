@@ -249,6 +249,25 @@ const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
   return result
 }
 
+const ABORTED = Symbol("aborted")
+
+const watchAbort = (
+  signal: AbortSignal | undefined
+): { readonly promise: Promise<typeof ABORTED>; readonly cleanup: () => void } | undefined => {
+  if (signal === undefined) return undefined
+  let cleanup = (): void => {}
+  const promise = new Promise<typeof ABORTED>((resolve) => {
+    if (signal.aborted) {
+      resolve(ABORTED)
+      return
+    }
+    const onAbort = (): void => resolve(ABORTED)
+    signal.addEventListener("abort", onAbort, { once: true })
+    cleanup = () => signal.removeEventListener("abort", onAbort)
+  })
+  return { promise, cleanup }
+}
+
 export const toV2Tool = (
   pluginContext: Plugin.Context,
   registration: V2ToolRegistration,
@@ -293,21 +312,28 @@ export const toV2Tool = (
         pluginOptions,
         sink
       )
-      const toolContext =
-        lifecycle?.disposeSignal === undefined
-          ? await pendingContext
-          : await Promise.race([
-              pendingContext,
-              lifecycle.disposeSignal.then(() => undefined)
-            ])
-      if (toolContext === undefined || isDisposed()) {
-        const message = "the plugin registration was disposed; nothing was changed"
-        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      const abortWatch = watchAbort(context.signal)
+      const waits: Array<Promise<ToolContext | undefined | typeof ABORTED>> = [
+        pendingContext
+      ]
+      if (lifecycle?.disposeSignal !== undefined) {
+        waits.push(lifecycle.disposeSignal.then(() => undefined))
       }
-      if (context.signal?.aborted) {
+      if (abortWatch !== undefined) {
+        waits.push(abortWatch.promise)
+      }
+      const raced =
+        waits.length === 1 ? await pendingContext : await Promise.race(waits)
+      abortWatch?.cleanup()
+      if (raced === ABORTED || context.signal?.aborted) {
         const message = "the request was cancelled; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
+      if (raced === undefined || isDisposed()) {
+        const message = "the plugin registration was disposed; nothing was changed"
+        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      }
+      const toolContext = raced as ToolContext
       onSessionLocation?.({
         directory: toolContext.directory,
         worktree: toolContext.worktree

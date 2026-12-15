@@ -470,6 +470,44 @@ describe("V2 tool adapter", () => {
     expect(String(result.content)).toContain("disposed")
   })
 
+  it("does not execute a tool aborted while awaiting session lookup", async () => {
+    let calls = 0
+    let releaseSession!: () => void
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve
+    })
+    const definition = tool({
+      description: "Cancelled session lookup probe",
+      args: {},
+      async execute() {
+        calls += 1
+        return "ran"
+      }
+    })
+    const registered: CapturedTool[] = []
+    const context = makeContext(registered) as {
+      session: { get: (input: { sessionID: string }) => Promise<unknown> }
+    } & Record<string, unknown>
+    context.session.get = async () => {
+      await sessionGate
+      return { location: { directory: "/session-dir" } }
+    }
+    await registerV2Tools(context as never, [
+      { name: "cancelled_session_probe", definition }
+    ])
+    const controller = new AbortController()
+    const pending = registered[0]!.execute(
+      {},
+      { ...makeToolContext(), signal: controller.signal }
+    )
+    controller.abort()
+    const result = await pending
+    releaseSession()
+    expect(calls).toBe(0)
+    expect(result.metadata?.error).toBe(true)
+    expect(String(result.content)).toContain("cancelled")
+  })
+
   it("declares the requested permission on the V2 definition", async () => {
     const definition = tool({
       description: "Writes",
