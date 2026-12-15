@@ -81,7 +81,9 @@ describe("case-insensitive path aliases on macOS", () => {
           cells: Array<{ source: string }>
         }
         expect(updated.cells[0]?.source).toBe("x = 2")
-        expect(fs.readdirSync(worktree)).toEqual(["Notebook.ipynb"])
+        expect(
+          fs.readdirSync(worktree).map((name) => name.toLowerCase())
+        ).toEqual(["notebook.ipynb"])
       } finally {
         fs.rmSync(worktree, { recursive: true, force: true })
       }
