@@ -1,25 +1,18 @@
 import { isMissingPathError } from "./utils/fs-errors.js"
-import { realpathSyncOrUndefined } from "./utils/fs-probe.js"
-import { sanitizeInline } from "./utils/markdown-safe.js"
-import { createHash } from "node:crypto"
 import { constants as fsConstants, realpathSync, type Stats } from "node:fs"
-import * as os from "node:os"
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
-import {
-  cellsAroundIndex,
-  toCellPosition,
-  type NotebookVirtualDocument
-} from "./lsp.js"
 import { PermissionDeniedError } from "./domain/errors.js"
 import { type Warning, type WarningSink, warningFrom } from "./utils/warnings.js"
+import type { NotebookVirtualDocument } from "./lsp.js"
 import { sanitizeNotebookText } from "./notebook-sanitize.js"
+import { ShellCommandError } from "./notebook-pyright.js"
 import {
-  ShellCommandError,
-  probePyrightCommand,
-  runPyright,
-  type PyrightOutput
-} from "./notebook-pyright.js"
+  diagnosticFallbackTempPath,
+  diagnosticNameFor,
+  withDiagnosticLock
+} from "./diagnostic-temp.js"
+import { runPyrightDiagnostics } from "./diagnostic-pyright.js"
 
 export {
   ShellCommandError,
@@ -31,8 +24,7 @@ export {
   type PyrightAvailabilityOptions
 } from "./notebook-pyright.js"
 export { sanitizeNotebookText } from "./notebook-sanitize.js"
-
-const MAX_ERRORS = 20
+export { diagnosticFallbackTempPath, diagnosticTempPath } from "./diagnostic-temp.js"
 
 export interface NotebookDiagnostic {
   readonly cellIndex: number
@@ -90,162 +82,6 @@ export const diagnosticsSkipReason = (
     return "pyright-not-executable"
   }
   return "invalid-output"
-}
-
-const formatDiagnostics = (
-  diagnostics: ReadonlyArray<NotebookDiagnostic>,
-  where: string,
-  file: string
-): string => {
-  if (diagnostics.length === 0) return ""
-  const lines = diagnostics.slice(0, MAX_ERRORS).map((diagnostic) => {
-    const message =
-      diagnostic.message.length > 2_000
-        ? `${diagnostic.message.slice(0, 2_000)}... (truncated)`
-        : diagnostic.message
-    const safe = message
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-    return `ERROR [cell ${diagnostic.cellIndex}, line ${diagnostic.line + 1}:${diagnostic.character + 1}] ${safe}`
-  })
-  const more = diagnostics.length - MAX_ERRORS
-  if (more > 0) lines.push(`... and ${more} more`)
-  const escapedFile = sanitizeInline(file)
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-  return `LSP errors detected in ${sanitizeInline(where)}, please fix:\n<diagnostics file="${escapedFile}">\n${lines.join("\n")}\n</diagnostics>`
-}
-
-
-
-const diagnosticNameFor = (realPath: string): string =>
-  `opencode-ipynb-diag-${createHash("sha256").update(realPath).digest("hex").slice(0, 16)}.py`
-
-const diagnosticHash = (filePath: string): string => {
-  const real = realpathSyncOrUndefined(filePath) ?? path.resolve(filePath)
-  return createHash("sha256").update(real).digest("hex").slice(0, 16)
-}
-
-const realFilePath = (filePath: string): string =>
-  realpathSyncOrUndefined(filePath) ?? path.resolve(filePath)
-
-const canonicalDiagnosticPath = (filePath: string): string => {
-  const absolute = path.resolve(filePath)
-  const real = realFilePath(absolute)
-  return process.platform === "win32" ? real.toLowerCase() : real
-}
-
-export const diagnosticTempPath = (filePath: string): string => {
-  const real = realFilePath(filePath)
-  return path.join(path.dirname(real), diagnosticNameFor(real))
-}
-
-export const diagnosticFallbackTempPath = (filePath: string): string =>
-  path.join(
-    os.tmpdir(),
-    `opencode-ipynb-diag-${diagnosticHash(filePath)}.py`
-  )
-
-const diagnosticLocks = new Map<string, Promise<void>>()
-
-const withDiagnosticLock = async <T>(
-  key: string,
-  task: () => Promise<T>
-): Promise<T> => {
-  const previous = diagnosticLocks.get(key) ?? Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const tail = previous.then(
-    () => gate,
-    () => gate
-  )
-  diagnosticLocks.set(key, tail)
-  await previous
-  try {
-    return await task()
-  } finally {
-    release()
-    const cleanup = (): void => {
-      if (diagnosticLocks.get(key) === tail) diagnosticLocks.delete(key)
-    }
-    void tail.then(cleanup, cleanup)
-  }
-}
-
-const stripPythonComment = (line: string): string => {
-  let quote: string | undefined
-  let escaped = false
-  for (let i = 0; i < line.length; i += 1) {
-    const char = line[i]!
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (char === "\\") {
-      escaped = true
-      continue
-    }
-    if (quote !== undefined) {
-      if (char === quote) quote = undefined
-      continue
-    }
-    if (char === "'" || char === '"') {
-      quote = char
-      continue
-    }
-    if (char === "#") return line.slice(0, i)
-  }
-  return line
-}
-
-const lastSignificantLine = (
-  source: string
-): { readonly text: string; readonly index: number } | undefined => {
-  const lines = source.split("\n")
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const text = stripPythonComment(lines[index]!).trimEnd()
-    if (text.trim().length > 0) return { text, index }
-  }
-  return undefined
-}
-
-const endsWithOpenConstruct = (source: string): boolean => {
-  const last = lastSignificantLine(source)?.text ?? ""
-  return last.endsWith(":") || last.endsWith("\\") || /[([{]$/.test(last)
-}
-
-const remapCellBoundary = (
-  document: NotebookVirtualDocument,
-  position: { cellIndex: number; line: number; character: number },
-  rule?: string
-): { cellIndex: number; line: number; character: number } => {
-  if (rule !== undefined) return position
-  if (
-    position.line !== 0 ||
-    position.character !== 0 ||
-    position.cellIndex === 0
-  ) {
-    return position
-  }
-  const around = cellsAroundIndex(document, position.cellIndex)
-  if (around === undefined) return position
-  const previous = around.previous
-  if (previous === undefined || previous.endLine !== around.current.startLine) {
-    return position
-  }
-  if (endsWithOpenConstruct(previous.text)) {
-    const last = lastSignificantLine(previous.text)
-    return {
-      cellIndex: previous.cellIndex,
-      line: last?.index ?? 0,
-      character: 0
-    }
-  }
-  return position
 }
 
 export const diagnoseNotebook = async (
@@ -427,131 +263,21 @@ export const diagnoseNotebook = async (
         }
       }
       wroteTemp = true
-      const pyrightProbe = probePyrightCommand(options.pyrightPath)
-      if (!pyrightProbe.ok) {
-        const expectedMissing =
-          pyrightProbe.reason === "missing" &&
-          (options.pyrightPath === undefined || options.pyrightPath === "pyright")
-        if (!expectedMissing) {
-          record(
-            warningFrom(
-              "python-probe",
-              pyrightProbe.error,
-              `pyrightPath=${options.pyrightPath ?? "pyright"}`
-            )
-          )
-        }
-        return {
-          filePath,
-          diagnostics: [],
-          text: "",
-          skipped: "pyright-not-found"
-        }
-      }
-      const command = pyrightProbe.command
-      const shell = pyrightProbe.shell
-      const args = ["--outputjson"]
-      const pythonPath = options.pythonPath
-      if (pythonPath !== undefined && pythonPath.length > 0) {
-        args.push("--pythonpath", pythonPath)
-      }
-      args.push(tempFile)
-      const outcome = await runPyright(
-        command,
-        args,
-        directory,
-        options.timeoutMs ?? 15_000,
-        options.signal,
-        shell,
-        options.warningSink
-      )
-      if (outcome.aborted) {
-        return { filePath, diagnostics: [], text: "", skipped: "aborted" }
-      }
-      if (outcome.timedOut) {
-        return { filePath, diagnostics: [], text: "", skipped: "timeout" }
-      }
-      if (outcome.code !== null && outcome.code > 1) {
-        return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
-      }
-      let parsed: PyrightOutput
-      try {
-        parsed = JSON.parse(outcome.stdout) as PyrightOutput
-      } catch {
-        return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
-      }
-      const analyzed = parsed.summary?.filesAnalyzed
-      if (typeof analyzed === "number" && analyzed === 0) {
-        return { filePath, diagnostics: [], text: "", skipped: "not-analyzed" }
-      }
-      const diagnostics: NotebookDiagnostic[] = []
-      for (const item of parsed.generalDiagnostics ?? []) {
-        if (item.severity !== undefined && item.severity !== "error") continue
-        const itemPath = path.isAbsolute(item.file)
-          ? item.file
-          : path.resolve(directory, item.file)
-        if (canonicalDiagnosticPath(itemPath) !== canonicalDiagnosticPath(tempFile)) continue
-        if (item.range === undefined) {
-          diagnostics.push({
-            cellIndex: -1,
-            line: 1,
-            character: 1,
-            endLine: 1,
-            endCharacter: 1,
-            severity: "error",
-            message: item.message ?? "pyright reported a file-level error",
-            ...(item.rule === undefined ? {} : { rule: item.rule }),
-            fileLevel: true
-          })
-          continue
-        }
-        const rawMapped = toCellPosition(
-          document,
-          item.range.start.line,
-          item.range.start.character
-        )
-        if (!rawMapped) continue
-        const mapped = remapCellBoundary(document, rawMapped, item.rule)
-        const mappedEnd =
-          item.range.end === undefined
-            ? undefined
-            : toCellPosition(
-                document,
-                item.range.end.line,
-                item.range.end.character
-              )
-        const end =
-          mappedEnd !== undefined && mappedEnd.cellIndex === mapped.cellIndex
-            ? mappedEnd
-            : { line: mapped.line, character: mapped.character + 1 }
-        diagnostics.push({
-          cellIndex: mapped.cellIndex,
-          line: mapped.line,
-          character: mapped.character,
-          endLine: end.line,
-          endCharacter: end.character,
-          severity: "error",
-          message:
-            item.message.length > 2_000
-              ? `${item.message.slice(0, 2_000)}... (truncated)`
-              : item.message,
-          ...(item.rule === undefined ? {} : { rule: item.rule.slice(0, 200) })
-        })
-      }
-      if (
-        diagnostics.length === 0 &&
-        /config[\s\S]{0,120}(error|must|invalid|unrecognized|unsupported)/i.test(
-          outcome.stderr
-        )
-      ) {
-        return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
-      }
-      const displayPath = options.displayPath ?? filePath
-      return {
+      const outcome = await runPyrightDiagnostics({
         filePath,
-        diagnostics,
-        text: formatDiagnostics(diagnostics, options.where ?? displayPath, filePath)
-      }
+        document,
+        displayPath: options.displayPath ?? filePath,
+        where: options.where ?? options.displayPath ?? filePath,
+        directory,
+        tempFile,
+        pyrightPath: options.pyrightPath,
+        pythonPath: options.pythonPath,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        warningSink: options.warningSink,
+        record
+      })
+      return outcome
     } catch (error) {
       if (error instanceof PermissionDeniedError) throw error
       if (error instanceof ShellCommandError) {
