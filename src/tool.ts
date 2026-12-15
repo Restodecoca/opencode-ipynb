@@ -51,7 +51,14 @@ export interface ToolDefinition<Args extends z.ZodRawShape = z.ZodRawShape> {
   ): Promise<ToolResult>
 }
 
-export type AnyToolDefinition = ToolDefinition<z.ZodRawShape>
+export interface AnyToolDefinition {
+  readonly description: string
+  readonly args: z.ZodRawShape
+  execute(
+    args: Record<string, unknown>,
+    context: ToolContext
+  ): Promise<ToolResult>
+}
 
 export const tool = <Args extends z.ZodRawShape>(
   definition: ToolDefinition<Args>

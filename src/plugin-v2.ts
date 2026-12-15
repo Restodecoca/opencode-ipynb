@@ -250,22 +250,20 @@ const renderWarnings = (warnings: ReadonlyArray<Warning>): string => {
   return lines.join("\n")
 }
 
-const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
+const appendWarnings = (
+  result: ToolResult,
+  warnings: ReadonlyArray<Warning>
+): ToolResult => {
   const rendered = renderWarnings(warnings)
   if (typeof result === "string") return `${result}\n\n${rendered}`
-  if (result !== null && typeof result === "object") {
-    const record = result as { output?: unknown; metadata?: Record<string, unknown> }
-    const output =
-      typeof record.output === "string"
-        ? `${record.output}\n\n${rendered}`
-        : rendered
-    return {
-      ...record,
-      output,
-      metadata: { ...(record.metadata ?? {}), warnings: limitWarnings(warnings).shown }
+  return {
+    ...result,
+    output: `${result.output}\n\n${rendered}`,
+    metadata: {
+      ...(result.metadata ?? {}),
+      warnings: limitWarnings(warnings).shown
     }
   }
-  return result
 }
 
 const ABORTED = Symbol("aborted")
@@ -364,7 +362,7 @@ export const toV2Tool = (
       let result: ToolResult
       try {
         result = await registration.definition.execute(
-          parsed.data as never,
+          parsed.data,
           toolContext
         )
       } catch (error) {
@@ -379,7 +377,7 @@ export const toV2Tool = (
       }
       const warnings = sink.drain()
       if (warnings.length === 0) return toV2Result(result)
-      return toV2Result(appendWarnings(result, warnings) as never)
+      return toV2Result(appendWarnings(result, warnings))
       })()
       lifecycle?.active?.add(run)
       try {
