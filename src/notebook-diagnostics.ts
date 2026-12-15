@@ -229,7 +229,8 @@ const runPyright = (
   cwd: string,
   timeoutMs: number,
   signal?: AbortSignal,
-  shell = false
+  shell = false,
+  warningSink?: WarningSink
 ): Promise<{
   stdout: string
   stderr: string
@@ -282,10 +283,13 @@ const runPyright = (
     let aborted = false
     let settled = false
     let exitCode: number | null = null
+    let timer: NodeJS.Timeout | undefined
+    let graceTimer: NodeJS.Timeout | undefined
     const finish = () => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
+      if (graceTimer !== undefined) clearTimeout(graceTimer)
       signal?.removeEventListener("abort", onAbort)
       resolve({
         stdout: stdoutParts.join("") + decoder.end(),
@@ -295,10 +299,18 @@ const runPyright = (
         aborted
       })
     }
+    const scheduleFinish = (delayMs: number): void => {
+      if (settled || graceTimer !== undefined) return
+      graceTimer = setTimeout(() => {
+        graceTimer = undefined
+        finish()
+      }, delayMs)
+      graceTimer.unref?.()
+    }
     const killTree = () => {
       if (child.pid === undefined) return
       if (process.platform === "win32") {
-        killWindowsTree(child.pid)
+        killWindowsTree(child.pid, warningSink)
       } else {
         try {
           process.kill(-child.pid, "SIGKILL")
@@ -307,35 +319,40 @@ const runPyright = (
         }
       }
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true
       killTree()
+      scheduleFinish(1_000)
     }, timeoutMs)
     const onAbort = () => {
       aborted = true
       killTree()
+      scheduleFinish(1_000)
     }
     signal?.addEventListener("abort", onAbort, { once: true })
     child.stdout.on("data", (chunk: Buffer) => {
-      if (stdoutBytes >= 8 * 1024 * 1024) return
+      if (settled || stdoutBytes >= 8 * 1024 * 1024) return
       const take = chunk.subarray(0, 8 * 1024 * 1024 - stdoutBytes)
       stdoutBytes += take.length
       stdoutParts.push(decoder.write(take))
     })
     child.stderr.on("data", (chunk: Buffer) => {
-      if (stderrBytes >= 4_000) return
+      if (settled || stderrBytes >= 4_000) return
       const take = chunk.subarray(0, 4_000 - stderrBytes)
       stderrBytes += take.length
       stderrParts.push(stderrDecoder.write(take))
     })
     child.on("error", (error) => {
-      clearTimeout(timer)
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      if (graceTimer !== undefined) clearTimeout(graceTimer)
       signal?.removeEventListener("abort", onAbort)
       reject(error)
     })
     child.on("exit", (code) => {
       exitCode = code
-      setTimeout(finish, 50)
+      scheduleFinish(2_000)
     })
     child.on("close", (code) => {
       exitCode = code
@@ -509,7 +526,8 @@ export const isPyrightAvailable = async (
       process.cwd(),
       timeoutMs,
       signal,
-      shell
+      shell,
+      sink
     )
     ok = outcome.code === 0 && !outcome.timedOut && !outcome.aborted
     if (outcome.timedOut || outcome.aborted) cacheable = false
@@ -861,7 +879,8 @@ export const diagnoseNotebook = async (
         directory,
         options.timeoutMs ?? 15_000,
         options.signal,
-        shell
+        shell,
+        options.warningSink
       )
       if (outcome.aborted) {
         return { filePath, diagnostics: [], text: "", skipped: "aborted" }

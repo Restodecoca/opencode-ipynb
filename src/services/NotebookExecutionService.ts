@@ -136,7 +136,7 @@ const runPython = (
         const signalTree = (signal: NodeJS.Signals, notify?: (error: unknown) => void) => {
           if (child.pid === undefined) return
           if (process.platform === "win32") {
-            killWindowsTree(child.pid)
+            killWindowsTree(child.pid, notify)
           } else {
             try {
               process.kill(-child.pid, signal)

@@ -119,7 +119,7 @@ export const killPidTree = (
 ): void => {
   if (pid === undefined || pid <= 1) return
   if (process.platform === "win32") {
-    killWindowsTree(pid)
+    killWindowsTree(pid, notify)
     return
   }
   try {
@@ -144,7 +144,7 @@ const killProcessTree = (
   killPidTree(kernelPid, signal, notify)
   if (proc.pid === undefined) return
   if (process.platform === "win32") {
-    killWindowsTree(proc.pid)
+    killWindowsTree(proc.pid, notify)
     return
   }
   try {
