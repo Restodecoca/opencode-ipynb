@@ -209,7 +209,7 @@ describe("stale write temp recovery", () => {
     })
   })
 
-  it("does not escape when the session root is swapped for a symlink", async () => {
+  it.skipIf(process.platform === "win32")("does not escape when the session root is swapped for a symlink", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-temp-root-swap-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-temp-root-out-"))
     const parked = `${dir}-parked`
