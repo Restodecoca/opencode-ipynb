@@ -421,6 +421,41 @@ describe("CI release gates", () => {
     ).toBe(true)
   })
 
+  it("pins the TLA+ jar and prepares Node and Python before publishing checks", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    const formalSteps = ci.jobs.formal.steps as Array<{
+      name?: string
+      run?: string
+      uses?: string
+    }>
+    expect(
+      formalSteps.some((step) => step.uses?.startsWith("actions/setup-python@"))
+    ).toBe(true)
+    const tla = formalSteps.find((step) => step.name === "Install TLA+ tools")
+    expect(tla?.run).toContain("sha256sum -c -")
+    expect(tla?.run).toContain("tla2tools.jar")
+    const publish = yaml(".github/workflows/publish.yml")
+    const steps = publish.jobs.publish.steps as Array<{
+      name?: string
+      run?: string
+      uses?: string
+    }>
+    const indexOf = (name: string) => steps.findIndex((step) => step.name === name)
+    expect(indexOf("Setup Node.js")).toBeGreaterThan(-1)
+    expect(indexOf("Setup Node.js")).toBeLessThan(
+      indexOf("Verify tag matches package version")
+    )
+    expect(indexOf("Setup Python")).toBeLessThan(
+      indexOf("Verify commit passed all release gates")
+    )
+    expect(
+      steps.some((step) => step.run?.includes("lint:ast-grep"))
+    ).toBe(true)
+    expect(
+      steps.some((step) => step.run?.includes("test:ast-grep"))
+    ).toBe(true)
+  })
+
   it("audits dependencies and configures Dependabot", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const security = ci.jobs.security.steps as Array<{ run?: string }>
