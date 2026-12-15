@@ -183,7 +183,8 @@ export const toToolContext = async (
   pluginContext: Plugin.Context,
   context: V2ToolContext,
   pluginOptions: unknown,
-  warningSink?: WarningSink
+  warningSink?: WarningSink,
+  onProgress?: (task: Promise<void>) => void
 ): Promise<ToolContext> => {
   const location = await resolveSessionLocation(pluginContext, context.sessionID)
   return {
@@ -197,14 +198,20 @@ export const toToolContext = async (
     pluginScope: pluginContext,
     warningSink,
     metadata: (input) => {
-      void context
+      const task = context
         .progress({
           ...(input.metadata ?? {}),
           ...(input.title === undefined ? {} : { title: input.title })
         })
-        .catch((error: unknown) => {
-          warningSink?.add(warningFrom("cleanup", error, "reporting tool progress"))
-        })
+        .then(
+          () => undefined,
+          (error: unknown) => {
+            warningSink?.add(
+              warningFrom("cleanup", error, "reporting tool progress")
+            )
+          }
+        )
+      onProgress?.(task)
     },
     ask: async (input) => {
       const action = input.permission === "bash" ? "shell" : input.permission
@@ -323,12 +330,22 @@ export const toV2Tool = (
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
       const sink = warningSink ?? makeWarningSink()
+      const progressTasks = new Set<Promise<void>>()
       const pendingContext = toToolContext(
         pluginContext,
         context,
         pluginOptions,
-        sink
+        sink,
+        (task) => {
+          progressTasks.add(task)
+          void task.finally(() => progressTasks.delete(task))
+        }
       )
+      const settleProgress = async (): Promise<void> => {
+        while (progressTasks.size > 0) {
+          await Promise.all([...progressTasks])
+        }
+      }
       const abortWatch = watchAbort(context.signal)
       const waits: Array<Promise<ToolContext | undefined | typeof ABORTED>> = [
         pendingContext
@@ -365,7 +382,9 @@ export const toV2Tool = (
           parsed.data,
           toolContext
         )
+        await settleProgress()
       } catch (error) {
+        await settleProgress()
         const warnings = sink.drain()
         if (warnings.length === 0) throw error
         const rendered = renderWarnings(warnings)
