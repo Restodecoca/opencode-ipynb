@@ -76,8 +76,21 @@ Cross-cutting failures flow through `src/utils/warnings.ts` (`WarningSink`) into
 tool output text and `metadata.warnings`; kill-path and shell-refusal failures
 are recorded the same way (`cleanup`, `shell-command`), and `ipynb_doctor`
 reports an invalid `OPENCODE_IPYNB_OPTIONS` through the services'
-`envOptionsError`. Each deliberately silent site is inventoried in
-`docs/contributing.md` and enforced by `test/unit/silence-allowlist.test.ts`.
+`envOptionsError`. Swallowed failures are forbidden; the empty allowlist in
+`test/unit/silence-allowlist.test.ts` enforces it across `src/`.
+
+Large services keep their public entry modules while delegating to focused
+modules: `NotebookFileService` (`notebook-file-{read,write}`),
+`KernelManager` (`kernel-{process,execution,types}` and
+`utils/process-tree`), `NotebookExecutionService`
+(`execution-{one-shot,truncate,shapes,skip}`), `PythonService`
+(`python-{probe,runtime}`), `virtual-materialize`
+(`virtual-materialize-{sidecar,write,cleanup}`), `json-patch`
+(`json-patch-{model,parse,equal,format}`), attachment parsing
+(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
+(`notebook-sanitize`, `notebook-pyright`), and the Python helper
+(`python/ipynb_helper/*`). Keep original module re-exports intact for callers
+and tests.
 
 Path checks happen before work, and the file service resolves and verifies the
 real path at use time (reads use the resolved path; writes target the resolved

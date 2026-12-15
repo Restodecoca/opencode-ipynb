@@ -131,7 +131,8 @@ read `process.env` for options inside tools/services.
 
 - `bun run typecheck && bun run typecheck:tests && bun test && bun run build`
 - `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
-  `dist/rpc.js`, `python/ipynb_runner.py`, and `CHANGELOG.md`.
+  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, and
+  `CHANGELOG.md`.
 - Remove stale `dist/` artifacts before packing; the build script does this.
 - Update README/docs for any option, permission, or tool change.
 - Keep the package V1-free: no `@opencode-ai/plugin` imports and no V1
@@ -224,37 +225,19 @@ Expect the inspect output to report the right number of cells, the edit
 metadata to say `writeMode: "patched"`, and the notebook diff to touch exactly
 the edited line. Anything else means the host path diverges from the harness.
 
-### Deliberately silent sites
+### Swallowed failures
 
-These failures stay unreported on purpose; every other swallowed failure
-must reach a `WarningSink`. `test/unit/silence-allowlist.test.ts` scans the
-whole source — including multi-line catch blocks, which a line-based scan
-cannot see — and fails unless each silent site appears with its exact count:
+There are no deliberately silent catch sites in `src/`: every recovered
+failure must report through a `WarningSink` or surface in the tool result.
+`test/unit/silence-allowlist.test.ts` scans the whole source — including
+multi-line catch blocks and `.catch(() => ...)` chains — with an empty
+allowlist, so a new swallowed failure fails the suite. Expected missing-path
+probes use `realpathOrUndefined`, which returns `undefined` for `ENOENT`/
+`ENOTDIR` and reports unexpected realpath errors to the warning sink. Helper
+recovery paths (missing `pip`, cleanup failures, process enumeration) write a
+single warning line to stderr instead of discarding the error.
 
-- Chaining an existing lock (`await previous.catch(() => {})` in
-  `KernelManager` and `notebook-diagnostics`) — the previous holder already
-  ran; there is no intent to defeat.
-- The host's `context.progress()` (`plugin-v2`) — a refused progress update
-  is not a plugin failure.
-- Existence and executability probes (`PythonService` ×3, the PATH scan in
-  `notebook-diagnostics`, the PATH scan in `plugin-options`) — a candidate
-  that is missing or not executable is the normal negative result of a
-  probe, not a failure worth reporting.
-- Realpath fallbacks (`diagnosticHash` in `notebook-diagnostics`,
-  `virtual-materialize`, the revision pin in `revision.ts`, the kernel key in
-  `tools/kernel.ts`, and the worktree/file probes in `NotebookFileService`) —
-  when realpath fails, the caller falls back to the lexical path, which is its
-  documented behavior. The scan matches `.catch(() => <identifier>)` as well as
-  empty bodies, so this form must be listed too.
-
-Also deliberate, though not empty-catch sites the scan can count:
-
-- `loadNotebookDocument` dropping a failed `resolvePythonPath` — the hook
-  path has no user to tell and interpreter auto-discovery continues; the
-  tool paths surface a bad `pythonPath` loudly through `pythonPathError`.
-
-Everything else must reach a `WarningSink`, and the cases below announce
-themselves explicitly rather than staying silent:
+The cases below announce themselves explicitly rather than staying silent:
 
 - A failed patch falling back to a full rewrite records a `json-patch`
   warning and the tool reports `writeMode`/`writeModeReason` metadata.

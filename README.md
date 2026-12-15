@@ -351,7 +351,7 @@ expected output.
 
 ## Release
 
-The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/requirements.txt`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
 
 Cut a release by tagging the commit and pushing the tag, then publish it on GitHub — the workflow runs only on the `published` release event:
 
@@ -451,7 +451,8 @@ src/
   tools/                  # one file per tool, thin wrapper over services
   utils/                  # limits, paths, mime, truncate, json helpers
 python/
-  ipynb_runner.py         # JSON-stdin/stdout runner using nbformat + nbclient
+  ipynb_runner.py         # JSON-stdin/stdout entrypoint and serve/watchdog lifecycle
+  ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
   requirements.txt        # runtime execution deps
   requirements-test.txt   # CI/test deps (numpy, matplotlib, scikit-learn)
 test/

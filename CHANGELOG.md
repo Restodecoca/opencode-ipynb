@@ -149,8 +149,9 @@
   fatal errors only by explicit protocol ename and reserve in-flight accounting
   before lookup returns; the Windows parent watchdog configures kernel32 ctypes
   signatures. Python sanitization preserves backslash-continued lines before
-  magic-like tokens, Lean extraction accepts `local`/`scoped` modifiers, and
-  release gates enforce each required check's policy `app_id`. The ast-grep
+  magic-like tokens, Lean extraction accepts theorem modifiers/attributes and
+  qualified names but not invalid `local`/`scoped` modifiers, and release
+  gates enforce each required check's policy `app_id`. The ast-grep
   rules also reject `console.error`, synchronous child processes,
   `eval`/`new Function`, `process.exit`, and `any`/`never` casts in `src/`;
   coverage gates now require 90 % aggregate and a 70 % per-file line floor.
@@ -331,8 +332,17 @@ first so it is easy to find.
 
 ### Tooling, proofs and specs
 
-- The silence guard also matches `.catch(() => identifier)` forms; every
-  deliberately silent site is inventoried in `docs/contributing.md`.
+- The silence guard also matches `.catch(() => identifier)` forms; all silent
+  catches were replaced with explicit warning reporting, realpath fallback
+  helpers, or structured errors, and the allowlist is empty.
+- Large source files were split into focused modules while preserving their
+  original exports: file read/write/types, kernel process/types and shared
+  process-tree utilities, execution one-shot/shapes/truncate/skip, attachment
+  parser modules, diagnostics sanitize/pyright, and the Python helper package
+  shipped in the tarball. The progress hook now awaits its tasks before
+  emitting warnings, and ast-grep rules also reject member sync-spawn aliases,
+  indirect eval/Function, destructured `process.exit`, and nested `any`/
+  `never` casts.
 - `scripts-vacuity.sh` ships the non-vacuity probes the guide promises: it
   builds a temporary inverse invariant for all 17 checked states and fails when
   TLC does not violate it. `scripts-verify.sh` runs it.
