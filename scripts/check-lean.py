@@ -13,7 +13,7 @@ FORBIDDEN = re.compile(
     r"(^|[^A-Za-z0-9_])(sorryAx|sorry|admit|native_decide|unsafe|axiom)([^A-Za-z0-9_]|$)"
 )
 THEOREM = re.compile(
-    r"^\s*(?:(?:@\[[^\]]*\]|private|protected|noncomputable)\s+)*(?:theorem|lemma)\s+([A-Za-z0-9_']+)",
+    r"^\s*(?:(?:@\[[^\]]*\]|private|protected|noncomputable)\s+)*(?:theorem|lemma)\s+([\w']+(?:\.[\w']+)*)",
     re.MULTILINE,
 )
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
@@ -78,6 +78,16 @@ def audit_axioms(root: Path) -> int:
     if not names:
         print("FAIL: no Lean theorems found to audit", file=sys.stderr)
         return 1
+    expected = set(names)
+    if len(expected) != len(names):
+        duplicates = sorted(
+            name for name in expected if names.count(name) > 1
+        )
+        print(
+            f"FAIL: duplicate Lean theorem names in audit: {duplicates}",
+            file=sys.stderr,
+        )
+        return 1
     proofs = root / "proofs"
     audit = proofs / ".opencode-axiom-audit.lean"
     audit.write_text(
@@ -101,35 +111,55 @@ def audit_axioms(root: Path) -> int:
         return 1
     output = result.stdout + "\n" + result.stderr
     failures = 0
-    checked = 0
+    seen: set[str] = set()
     for line in output.splitlines():
+        matched_name: str | None = None
+        axioms: set[str] = set()
         if "depends on axioms:" in line:
-            checked += 1
+            before, after = line.split("depends on axioms:", 1)
+            matched_name = before.strip().strip("'")
             axioms = {
                 part.strip()
-                for part in line.split("depends on axioms:", 1)[1]
-                .strip()
-                .strip("[]")
-                .split(",")
+                for part in after.strip().strip("[]").split(",")
                 if part.strip()
             }
-            forbidden = sorted(axioms - ALLOWED_AXIOMS)
-            if forbidden:
-                print(
-                    f"FAIL: kernel axiom audit found {forbidden}: {line.strip()}",
-                    file=sys.stderr,
-                )
-                failures += 1
         elif "does not depend on any axioms" in line:
-            checked += 1
-    if checked != len(names):
+            matched_name = line.split("does not depend on any axioms", 1)[0].strip().strip("'")
+        if matched_name is None:
+            continue
+        if matched_name not in expected:
+            print(
+                f"FAIL: axiom audit reported unexpected theorem {matched_name!r}",
+                file=sys.stderr,
+            )
+            failures += 1
+            continue
+        if matched_name in seen:
+            print(
+                f"FAIL: axiom audit reported duplicate result for {matched_name!r}",
+                file=sys.stderr,
+            )
+            failures += 1
+            continue
+        seen.add(matched_name)
+        forbidden = sorted(axioms - ALLOWED_AXIOMS)
+        if forbidden:
+            print(
+                f"FAIL: kernel axiom audit found {forbidden}: {line.strip()}",
+                file=sys.stderr,
+            )
+            failures += 1
+    missing = sorted(expected - seen)
+    if missing:
         print(
-            f"FAIL: axiom audit checked {checked} results for {len(names)} theorems",
+            f"FAIL: axiom audit missing results for: {missing}",
             file=sys.stderr,
         )
         failures += 1
     if failures == 0:
-        print(f"axiom-audit: {checked} theorems depend only on standard Lean axioms")
+        print(
+            f"axiom-audit: {len(seen)} theorems depend only on standard Lean axioms"
+        )
     return failures
 
 

@@ -139,12 +139,12 @@ read `process.env` for options inside tools/services.
 
 ## Known debt
 
-The services use Effect **4.1.5**, matching OpenCode 2's plugin SDK. It is a
-`peerDependency`: the build marks `effect` (and `effect/*`) external, so the
-host and the plugin share one runtime. Keep new code on the Effect 4 API
-(`Effect.gen`, `Cause.findErrorOption`, `Data.TaggedError`, etc.). Services are
-plain constructors built per tool context; do not add unused `Context.Service`
-tags.
+The services are developed and tested against Effect **4.1.5**. It is a
+`peerDependency` with range `^4.0.0`: the build marks `effect` (and
+`effect/*`) external, so the host and the plugin share one runtime. Keep new
+code on the Effect 4 API (`Effect.gen`, `Cause.findErrorOption`,
+`Data.TaggedError`, etc.). Services are plain constructors built per tool
+context; do not add unused `Context.Service` tags.
 
 Effect 4 conventions used here:
 

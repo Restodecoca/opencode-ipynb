@@ -147,7 +147,7 @@ describe("Lean audit extraction", () => {
       fs.mkdirSync(proofDir, { recursive: true })
       fs.writeFileSync(
         path.join(proofDir, "Sample.lean"),
-        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\n"
+        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\ntheorem Edit.leBool_eq_true : True := by trivial\ntheorem NoOverlap.perm : True := by trivial\n"
       )
       const result = spawnSync(
         python ?? "python3",
@@ -158,14 +158,19 @@ describe("Lean audit extraction", () => {
             "spec = importlib.util.spec_from_file_location('leancheck', 'scripts/check-lean.py')",
             "module = importlib.util.module_from_spec(spec)",
             "spec.loader.exec_module(module)",
-            `print(module.theorem_names(pathlib.Path(${JSON.stringify(dir)})))`
+            "import json",
+            `print(json.dumps(module.theorem_names(pathlib.Path(${JSON.stringify(dir)}))))`
           ].join("\n")
         ],
         { cwd: root, encoding: "utf8" }
       )
       expect(result.status).toBe(0)
-      expect(result.stdout).toContain("OpencodeIpynb.hidden")
-      expect(result.stdout).toContain("OpencodeIpynb.visible")
+      expect(JSON.parse(result.stdout)).toEqual([
+        "OpencodeIpynb.hidden",
+        "OpencodeIpynb.visible",
+        "OpencodeIpynb.Edit.leBool_eq_true",
+        "OpencodeIpynb.NoOverlap.perm"
+      ])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
