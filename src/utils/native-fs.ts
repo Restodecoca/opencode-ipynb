@@ -1,70 +1,10 @@
-import { createRequire } from "node:module"
-import { existsSync, promises as fsp } from "node:fs"
+import { promises as fsp } from "node:fs"
 import { randomBytes } from "node:crypto"
 import * as path from "node:path"
+import { MAX_NOTEBOOK_BYTES } from "./limits.js"
+import { nativeFileSystem, type NativeStat } from "./native-fs-addon.js"
 
-export interface NativeStat {
-  readonly dev: number
-  readonly ino: number
-  readonly size: number
-  readonly nlink: number
-  readonly mode: number
-  readonly uid: number
-  readonly mtimeMs: number
-  readonly isFile: boolean
-  readonly isDirectory: boolean
-  readonly isSymbolicLink: boolean
-}
-
-export interface NativeFsAddon {
-  openDir(target: string): bigint
-  openDirAt(root: bigint, relative: string, create: boolean): bigint
-  openTemp(dir: bigint, name: string, mode: number): bigint
-  openExistingAt(dir: bigint, name: string): bigint
-  closeHandle(handle: bigint): void
-  writeAll(handle: bigint, data: Uint8Array): void
-  readAll(handle: bigint): Buffer
-  fsyncFd(handle: bigint): void
-  fchmodFd(handle: bigint, mode: number): void
-  fstatFd(handle: bigint): NativeStat
-  statAt(dir: bigint, name: string): NativeStat
-  renameAt(dir: bigint, oldName: string, newName: string, replace: boolean): void
-  unlinkAt(dir: bigint, name: string): void
-  removeDirAt(dir: bigint, name: string): void
-  listDir(dir: bigint): ReadonlyArray<string>
-  dirPath(dir: bigint): string
-}
-
-const loadAddon = (): NativeFsAddon => {
-  const require = createRequire(import.meta.url)
-  const tags = [`${process.platform}-${process.arch}`]
-  if (process.platform === "darwin") tags.push("darwin")
-  const roots = [
-    path.resolve(import.meta.dir, ".."),
-    path.resolve(import.meta.dir, "..", "..")
-  ]
-  const candidates = roots.flatMap((root) => [
-    ...tags.map((tag) =>
-      path.join(root, "native", "build", tag, "opencode_ipynb_native.node")
-    ),
-    path.join(root, "native", "build", "opencode_ipynb_native.node")
-  ])
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      return require(candidate) as NativeFsAddon
-    }
-  }
-  throw new Error(
-    `native filesystem addon is not built; run "bun run build:native" (looked in: ${candidates.join(", ")})`
-  )
-}
-
-let cached: NativeFsAddon | undefined
-
-const native = (): NativeFsAddon => {
-  if (cached === undefined) cached = loadAddon()
-  return cached
-}
+export type { NativeFsAddon, NativeStat } from "./native-fs-addon.js"
 
 const NATIVE_ERROR_CODES: Record<string, string> = {
   EEXIST: "EEXIST",
@@ -103,8 +43,8 @@ export interface NativeWriteOptions {
   readonly noFollowFinal?: boolean | undefined
   readonly mode?: number | undefined
   readonly verifyExisting?: ((stat: NativeStat) => void) | undefined
+  readonly directoryMode?: number | undefined
   readonly beforeRename?: ((pinned: NativePinnedReader) => Promise<void> | void) | undefined
-  readonly afterRename?: (() => Promise<void> | void) | undefined
   readonly notify?: ((context: string, error: unknown) => void) | undefined
 }
 
@@ -171,7 +111,7 @@ const tempNameFor = (base: string): string =>
 export const writeFileAtRootNative = async (
   options: NativeWriteOptions
 ): Promise<NativeWriteResult> => {
-  const nativeApi = native()
+  const nativeApi = nativeFileSystem()
   const lexicalRoot = normalizeNativePath(path.resolve(options.rootPath))
   const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
   const relative =
@@ -186,7 +126,12 @@ export const writeFileAtRootNative = async (
   let tempName: string | undefined
   let renamed = false
   try {
-    dirHandle = nativeApi.openDirAt(rootHandle, relativeDir, true)
+    dirHandle = nativeApi.openDirAt(
+      rootHandle,
+      relativeDir,
+      true,
+      options.directoryMode ?? 0o755
+    )
     const checkPinnedDir = (): string => {
       const pinned = nativeApi.dirPath(dirHandle!)
       relativeTarget(rootReal, path.join(pinned, base))
@@ -264,7 +209,7 @@ export const writeFileAtRootNative = async (
               { code: "EIO" }
             )
           }
-          const bytesRead = nativeApi.readAll(fileHandle)
+          const bytesRead = nativeApi.readAll(fileHandle, MAX_NOTEBOOK_BYTES)
           if (bytesRead.length !== opened.size) {
             throw Object.assign(
               new Error("the existing file changed while it was being verified"),
@@ -282,7 +227,6 @@ export const writeFileAtRootNative = async (
     nativeApi.renameAt(dirHandle, tempName, base, options.createOnly !== true)
     renamed = true
     tempName = undefined
-    await options.afterRename?.()
     let finalHandle: bigint
     try {
       finalHandle = nativeApi.openExistingAt(dirHandle, base)
@@ -306,7 +250,7 @@ export const writeFileAtRootNative = async (
           code: "EIO"
         })
       }
-      const landed = nativeApi.readAll(finalHandle)
+      const landed = nativeApi.readAll(finalHandle, MAX_NOTEBOOK_BYTES)
       if (landed.length !== bytes.length || !landed.equals(bytes)) {
         throw Object.assign(new Error("the written content could not be verified"), {
           code: "EIO"
@@ -369,7 +313,7 @@ export const writeFileAtRootNative = async (
 export interface NativePinnedDirectory {
   readonly dirPath: () => string
   readonly stat: (name: string) => NativeStat
-  readonly read: (name: string) => Buffer
+  readonly read: (name: string, maxBytes?: number) => Buffer
   readonly rename: (oldName: string, newName: string, replace: boolean) => void
   readonly unlink: (name: string) => void
   readonly removeDir: (name: string) => void
@@ -381,10 +325,12 @@ export const openPinnedDirectoryNative = async (
   rootPath: string,
   directoryPath: string,
   options?: {
+    readonly create?: boolean | undefined
+    readonly mode?: number | undefined
     readonly notify?: ((context: string, error: unknown) => void) | undefined
   }
 ): Promise<NativePinnedDirectory> => {
-  const nativeApi = native()
+  const nativeApi = nativeFileSystem()
   const lexicalRoot = normalizeNativePath(path.resolve(rootPath))
   const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
   const relativeDir =
@@ -400,7 +346,12 @@ export const openPinnedDirectoryNative = async (
   }
   let dirHandle: bigint
   try {
-    dirHandle = nativeApi.openDirAt(rootHandle, relativeDir, false)
+    dirHandle = nativeApi.openDirAt(
+      rootHandle,
+      relativeDir,
+      options?.create === true,
+      options?.mode ?? 0o755
+    )
   } catch (error) {
     attemptClose(rootHandle, (closeError) =>
       options?.notify?.("closing the root directory handle", closeError)
@@ -430,11 +381,11 @@ export const openPinnedDirectoryNative = async (
       checkPinned()
       return nativeApi.statAt(dirHandle, name)
     },
-    read: (name) => {
+    read: (name, maxBytes) => {
       checkPinned()
       const fileHandle = nativeApi.openExistingAt(dirHandle, name)
       try {
-        return nativeApi.readAll(fileHandle)
+        return nativeApi.readAll(fileHandle, maxBytes ?? MAX_NOTEBOOK_BYTES)
       } finally {
         nativeApi.closeHandle(fileHandle)
       }

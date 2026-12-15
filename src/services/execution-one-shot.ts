@@ -60,7 +60,7 @@ export const runPython = (
         }
         const notifyKill = (error: unknown): void => {
           warningSink?.add(
-            warningFrom("cleanup", error, "killing the python runner after a timeout or abort")
+            warningFrom("cleanup", error, "cleaning up the python runner process tree")
           )
         }
         const killTree = () => {
@@ -119,7 +119,7 @@ export const runPython = (
         })
         child.on("close", (code) => {
           clearTimeout(timer)
-          if (forceTimer !== undefined && process.platform !== "win32") {
+          if (process.platform !== "win32") {
             signalTree("SIGKILL", notifyKill)
           }
           cleanup()

@@ -37,6 +37,9 @@
 #ifndef O_NOFOLLOW
 #define O_NOFOLLOW 0
 #endif
+#ifndef O_NONBLOCK
+#define O_NONBLOCK 0
+#endif
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE (1 << 0)
 #endif
@@ -65,6 +68,17 @@ static const char *win_error_code(DWORD err) {
       return "ENOTEMPTY";
     case ERROR_DIRECTORY:
       return "ENOTDIR";
+    case ERROR_TOO_MANY_OPEN_FILES:
+      return "EMFILE";
+    case ERROR_FILE_TOO_LARGE:
+      return "EFBIG";
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL:
+      return "ENOSPC";
+    case ERROR_FILENAME_EXCED_RANGE:
+      return "ENAMETOOLONG";
+    case ERROR_NOT_ENOUGH_MEMORY:
+      return "ENOMEM";
     case ERROR_INVALID_NAME:
     case ERROR_INVALID_PARAMETER:
       return "EINVAL";
@@ -104,6 +118,21 @@ static const char *errno_code(int err) {
     case ENOTDIR: return "ENOTDIR";
     case EIO: return "EIO";
     case ENOTEMPTY: return "ENOTEMPTY";
+    case EROFS: return "EROFS";
+    case ENAMETOOLONG: return "ENAMETOOLONG";
+    case ENOSPC: return "ENOSPC";
+    case EMFILE: return "EMFILE";
+    case ENFILE: return "ENFILE";
+    case EBUSY: return "EBUSY";
+    case EMLINK: return "EMLINK";
+    case EFBIG: return "EFBIG";
+    case EAGAIN: return "EAGAIN";
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    case EWOULDBLOCK: return "EAGAIN";
+#endif
+#ifdef ENOTSUP
+    case ENOTSUP: return "ENOTSUP";
+#endif
     default: return "EIO";
   }
 }
@@ -125,10 +154,16 @@ static void throw_errno(napi_env env, int err) {
 
 static int get_handle(napi_env env, napi_value value, intptr_t *out) {
   bool lossless = false;
-  if (napi_get_value_bigint_int64(env, value, (int64_t *)out, &lossless) != napi_ok) {
+  int64_t raw = 0;
+  if (napi_get_value_bigint_int64(env, value, &raw, &lossless) != napi_ok) {
     napi_throw_type_error(env, NULL, "handle must be a bigint");
     return 0;
   }
+  if (!lossless || (int64_t)(intptr_t)raw != raw) {
+    napi_throw_range_error(env, NULL, "handle does not fit this platform");
+    return 0;
+  }
+  *out = (intptr_t)raw;
   return 1;
 }
 
@@ -217,8 +252,8 @@ static napi_value js_open_root_dir(napi_env env, napi_callback_info info) {
 }
 
 static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
-  size_t argc = 3;
-  napi_value argv[3];
+  size_t argc = 4;
+  napi_value argv[4];
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 2) return js_throw(env, "EINVAL", "openDirAt requires handle and path");
   intptr_t root = 0;
@@ -227,6 +262,12 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
+  uint32_t mode = 0755;
+  if (argc >= 4 && napi_get_value_uint32(env, argv[3], &mode) != napi_ok) {
+    free(relative);
+    return js_throw(env, "EINVAL", "openDirAt mode must be a non-negative integer");
+  }
+  mode &= 0777u;
 #ifdef F_DUPFD_CLOEXEC
   int current = fcntl((int)root, F_DUPFD_CLOEXEC, 0);
 #else
@@ -269,7 +310,7 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
     int next = openat(current, component,
                       O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (next < 0 && errno == ENOENT && create) {
-      if (mkdirat(current, component, 0755) < 0 && errno != EEXIST) {
+      if (mkdirat(current, component, mode) < 0 && errno != EEXIST) {
         int err = errno;
         close(current);
         free(relative);
@@ -337,7 +378,7 @@ static napi_value js_open_existing_at(napi_env env, napi_callback_info info) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  int fd = openat((int)dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  int fd = openat((int)dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
   int open_err = errno;
   free(name);
   if (fd < 0) {
@@ -354,10 +395,7 @@ static napi_value js_close_handle(napi_env env, napi_callback_info info) {
   if (argc < 1) return js_throw(env, "EINVAL", "closeHandle requires a handle");
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
-  int rc;
-  do {
-    rc = close((int)handle);
-  } while (rc < 0 && errno == EINTR);
+  int rc = close((int)handle);
   if (rc < 0 && errno != EBADF) {
     throw_errno(env, errno);
     return NULL;
@@ -398,12 +436,16 @@ static napi_value js_write_all(napi_env env, napi_callback_info info) {
 }
 
 static napi_value js_read_all(napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value argv[1];
+  size_t argc = 2;
+  napi_value argv[2];
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 1) return js_throw(env, "EINVAL", "readAll requires a handle");
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
+  uint32_t max_bytes = 0xFFFFFFFFu;
+  if (argc >= 2 && napi_get_value_uint32(env, argv[1], &max_bytes) != napi_ok) {
+    return js_throw(env, "EINVAL", "maxBytes must be a non-negative integer");
+  }
   struct stat st;
   if (fstat((int)handle, &st) < 0) {
     throw_errno(env, errno);
@@ -412,7 +454,16 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
   if (st.st_size < 0) {
     return js_throw(env, "EIO", "negative file size");
   }
+  if (!S_ISREG(st.st_mode)) {
+    return js_throw(env, "EINVAL", "readAll requires a regular file");
+  }
+  if (st.st_nlink > 1) {
+    return js_throw(env, "EMLINK", "refusing to read a file with multiple hard links");
+  }
   uint64_t raw_size = (uint64_t)st.st_size;
+  if (raw_size > (uint64_t)max_bytes) {
+    return js_throw(env, "EFBIG", "file exceeds the read limit");
+  }
   if (raw_size >= ((uint64_t)(size_t)-1)) {
     return js_throw(env, "ENOMEM", "file is too large to read");
   }
@@ -1026,8 +1077,8 @@ static napi_value js_open_root_dir(napi_env env, napi_callback_info info) {
   return make_handle(env, (intptr_t)handle);
 }
 static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
-  size_t argc = 3;
-  napi_value argv[3];
+  size_t argc = 4;
+  napi_value argv[4];
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 2) return js_throw(env, "EINVAL", "openDirAt requires handle and path");
   intptr_t root = 0;
@@ -1036,6 +1087,12 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
+  uint32_t mode = 0755;
+  if (argc >= 4 && napi_get_value_uint32(env, argv[3], &mode) != napi_ok) {
+    free(relative);
+    return js_throw(env, "EINVAL", "openDirAt mode must be a non-negative integer");
+  }
+  (void)mode;
   wchar_t *relative_wide = utf8_to_wide(relative);
   free(relative);
   if (relative_wide == NULL) return js_throw(env, "EINVAL", "invalid path");
@@ -1210,16 +1267,37 @@ static napi_value js_write_all(napi_env env, napi_callback_info info) {
 }
 
 static napi_value js_read_all(napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value argv[1];
+  size_t argc = 2;
+  napi_value argv[2];
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 1) return js_throw(env, "EINVAL", "readAll requires a handle");
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
+  uint32_t max_bytes = 0xFFFFFFFFu;
+  if (argc >= 2 && napi_get_value_uint32(env, argv[1], &max_bytes) != napi_ok) {
+    return js_throw(env, "EINVAL", "maxBytes must be a non-negative integer");
+  }
+  if (GetFileType((HANDLE)handle) != FILE_TYPE_DISK) {
+    return js_throw(env, "EINVAL", "readAll requires a regular file");
+  }
+  BY_HANDLE_FILE_INFORMATION file_info;
+  if (!GetFileInformationByHandle((HANDLE)handle, &file_info)) {
+    throw_errno(env, (int)GetLastError());
+    return NULL;
+  }
+  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return js_throw(env, "EISDIR", "readAll requires a regular file");
+  }
+  if (file_info.nNumberOfLinks > 1) {
+    return js_throw(env, "EMLINK", "refusing to read a file with multiple hard links");
+  }
   LARGE_INTEGER size;
   if (!GetFileSizeEx((HANDLE)handle, &size) || size.QuadPart < 0) {
     throw_errno(env, (int)GetLastError());
     return NULL;
+  }
+  if ((uint64_t)size.QuadPart > (uint64_t)max_bytes) {
+    return js_throw(env, "EFBIG", "file exceeds the read limit");
   }
   if ((uint64_t)size.QuadPart >= ((uint64_t)(size_t)-1)) {
     return js_throw(env, "ENOMEM", "file is too large to read");

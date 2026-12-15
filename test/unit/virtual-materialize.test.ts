@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { spawnSync } from "node:child_process"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
@@ -13,6 +14,7 @@ import {
   refreshMaterializedDocument
 } from "../../src/virtual-materialize.js"
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
+import { contentHash } from "../../src/virtual-materialize-sidecar.js"
 
 const notebook = {
   metadata: {
@@ -987,6 +989,134 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it.skipIf(process.platform === "win32")("does not hang when a sidecar is swapped for a FIFO after stat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-fifo-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const materialized = await materializeVirtualDocument(document, dir)
+    let stats = 0
+    let swapped = false
+    setPinnedDirHooks({
+      stat: (pinned, name) => {
+        const stat = pinned.stat(name)
+        if (name === path.basename(materialized.path)) {
+          stats += 1
+          if (stats === 2) {
+            swapped = true
+            fs.rmSync(materialized.path)
+            const result = spawnSync("mkfifo", [materialized.path])
+            if (result.status !== 0) throw new Error("mkfifo failed")
+          }
+        }
+        return stat
+      }
+    })
+    try {
+      const sink = makeWarningSink()
+      const started = performance.now()
+      await cleanupVirtualDocuments(dir, { warningSink: sink })
+      expect(performance.now() - started).toBeLessThan(2_000)
+      expect(swapped).toBe(true)
+      expect(sink.drain().length).toBeGreaterThan(0)
+      expect(fs.statSync(materialized.path).isFIFO()).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 10_000)
+
+  it("bounds a sidecar read when it is swapped for a huge file after stat", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-huge-swap-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const materialized = await materializeVirtualDocument(document, dir)
+    let stats = 0
+    let swapped = false
+    setPinnedDirHooks({
+      stat: (pinned, name) => {
+        const stat = pinned.stat(name)
+        if (name === path.basename(materialized.path)) {
+          stats += 1
+          if (stats === 2) {
+            swapped = true
+            const descriptor = fs.openSync(materialized.path, "w")
+            try {
+              fs.ftruncateSync(descriptor, MAX_NOTEBOOK_BYTES + 1)
+            } finally {
+              fs.closeSync(descriptor)
+            }
+          }
+        }
+        return stat
+      }
+    })
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(dir, { warningSink: sink })
+      expect(swapped).toBe(true)
+      expect(
+        sink
+          .drain()
+          .some((warning) => warning.message.includes("exceeds the read limit"))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps tracking the quarantine file when a stale lease restore fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-stale-restore-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const sidecar = path.join(dir, sidecarName)
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      dir,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(sidecar, "stale body")
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [{ path: sidecarName, hash: contentHash("stale body") }]
+      })
+    )
+    setPinnedDirHooks({
+      unlink: async (pinned, name) => {
+        if (name.endsWith(".tmp")) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        pinned.unlink(name)
+      },
+      rename: async (pinned, from, to, replace) => {
+        if (from.endsWith(".tmp")) {
+          throw Object.assign(new Error("restore refused"), { code: "EPERM" })
+        }
+        pinned.rename(from, to, replace)
+      }
+    })
+    try {
+      await cleanupVirtualDocuments(dir)
+      expect(fs.existsSync(sidecar)).toBe(false)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toHaveLength(1)
+      expect(fs.existsSync(leaseFile)).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+    }
+    await cleanupVirtualDocuments(dir)
+    expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    expect(fs.existsSync(leaseFile)).toBe(false)
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it("keeps tracking the quarantine file when a transient read and restore both fail", async () => {

@@ -4,7 +4,7 @@ import type { NativePinnedDirectory } from "../src/utils/native-fs.js"
 
 export interface PinnedDirHooks {
   readonly stat?: (dir: NativePinnedDirectory, name: string) => unknown
-  readonly read?: (dir: NativePinnedDirectory, name: string) => unknown
+  readonly read?: (dir: NativePinnedDirectory, name: string, maxBytes?: number) => unknown
   readonly rename?: (
     dir: NativePinnedDirectory,
     oldName: string,
@@ -35,10 +35,10 @@ const syncPinnedSpy = (): void => {
           hooks.stat === undefined
             ? dir.stat(name)
             : (hooks.stat(dir, name) as ReturnType<NativePinnedDirectory["stat"]>),
-        read: (name: string) =>
+        read: (name: string, maxBytes?: number) =>
           hooks.read === undefined
-            ? dir.read(name)
-            : (hooks.read(dir, name) as ReturnType<NativePinnedDirectory["read"]>),
+            ? dir.read(name, maxBytes)
+            : (hooks.read(dir, name, maxBytes) as ReturnType<NativePinnedDirectory["read"]>),
         rename: (oldName: string, newName: string, replace: boolean) => {
           if (hooks.rename === undefined) {
             dir.rename(oldName, newName, replace)

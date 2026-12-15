@@ -91,6 +91,34 @@ describe("sidecar ownership leases", () => {
     })
   })
 
+  it.skipIf(process.platform === "win32")("does not follow a swapped registry symlink during reads or cleanup", async () => {
+    await withTemp(async (dir) => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lease-swap-"))
+      try {
+        const registry = makeOwnersDir(dir)
+        const token = "321-xdeadbeef-0123456789abcdef"
+        const file = path.join(registry, `${token}.json`)
+        fs.writeFileSync(file, leaseContent(token))
+        const sink = makeWarningSink()
+        const loaded = await readOwnerLeases(dir, sink)
+        expect(loaded).toHaveLength(1)
+        const outsideOwners = path.join(outside, "ipynb-lsp", "owners")
+        fs.mkdirSync(outsideOwners, { recursive: true })
+        const outsideLease = path.join(outsideOwners, `${token}.json`)
+        fs.writeFileSync(outsideLease, leaseContent(token))
+        fs.rmSync(path.join(dir, ".opencode"), { recursive: true })
+        fs.symlinkSync(outside, path.join(dir, ".opencode"))
+        expect(await readOwnerLeases(dir, sink)).toEqual([])
+        expect(await removeLeaseFile(loaded[0]!.file, sink)).toBe(false)
+        await removeEmptyLeaseRegistry(dir, sink)
+        expect(fs.existsSync(outsideLease)).toBe(true)
+        expect(sink.drain().length).toBeGreaterThanOrEqual(3)
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true })
+      }
+    })
+  })
+
   it("writes, updates, validates and lists leases", async () => {
     await withTemp(async (dir) => {
       const sink = makeWarningSink()

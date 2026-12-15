@@ -3,7 +3,13 @@ import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import { isMissingPathError } from "./utils/fs-errors.js"
 import { pathInside } from "./utils/paths.js"
-import { writeFileAtRootNative } from "./utils/native-fs.js"
+import {
+  isNativeErrorCode,
+  openPinnedDirectoryNative,
+  type NativePinnedDirectory,
+  type NativeStat,
+  writeFileAtRootNative
+} from "./utils/native-fs.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import {
   activeSidecars,
@@ -111,77 +117,58 @@ export const ownerIdentityFor = async (
 export const leaseFileForToken = (rootReal: string, token: string): string =>
   path.join(rootReal, ...REGISTRY_SEGMENTS, `${token}.json`)
 
-const inspectRegistryDir = async (
+type RegistryOpen =
+  | { readonly kind: "opened"; readonly dir: NativePinnedDirectory }
+  | { readonly kind: "missing" }
+  | { readonly kind: "failed" }
+
+const closePinned = (
+  dir: NativePinnedDirectory,
+  sink: WarningSink | undefined
+): void => {
+  try {
+    dir.close()
+  } catch (error) {
+    sink?.add(
+      warningFrom("sidecar-cleanup", error, "closing sidecar lease directory")
+    )
+  }
+}
+
+const registryDirectoryPath = (rootReal: string): string =>
+  path.join(rootReal, ...REGISTRY_SEGMENTS)
+
+const openRegistryDirectory = async (
   rootReal: string,
   sink: WarningSink | undefined,
   create: boolean
-): Promise<string | undefined> => {
-  let current = rootReal
-  for (const segment of REGISTRY_SEGMENTS) {
-    const next = path.join(current, segment)
-    let stat = await fsp.lstat(next).catch((error: unknown) => {
-      if (isMissingPathError(error)) return undefined
-      sink?.add(
-        warningFrom("sidecar-cleanup", error, `inspecting sidecar lease path ${next}`)
-      )
-      return undefined
+): Promise<RegistryOpen> => {
+  const directory = registryDirectoryPath(rootReal)
+  try {
+    const dir = await openPinnedDirectoryNative(rootReal, directory, {
+      create,
+      mode: 0o700,
+      notify: (context, error) => {
+        sink?.add(warningFrom("sidecar-cleanup", error, context))
+      }
     })
-    if (stat === undefined) {
-      if (!create) return undefined
-      const created = await fsp.mkdir(next, { mode: 0o700 }).then(
-        () => true,
-        (error: unknown) => {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") return true
-          sink?.add(
-            warningFrom(
-              "sidecar-cleanup",
-              error,
-              `creating sidecar lease directory ${next}`
-            )
-          )
-          return false
-        }
-      )
-      if (!created) return undefined
-      stat = await fsp.lstat(next).catch((error: unknown) => {
-        sink?.add(
-          warningFrom(
-            "sidecar-cleanup",
-            error,
-            `inspecting sidecar lease directory ${next}`
-          )
-        )
-        return undefined
-      })
-      if (stat === undefined) return undefined
+    return { kind: "opened", dir }
+  } catch (error) {
+    if (!create && isNativeErrorCode(error, "ENOENT")) {
+      return { kind: "missing" }
     }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      sink?.add(
-        warningFrom(
-          "sidecar-cleanup",
-          new Error("sidecar lease path is not a directory"),
-          next
-        )
+    const reported = isNativeErrorCode(error, "ENOTDIR")
+      ? new Error("sidecar lease path is not a directory")
+      : error
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        reported,
+        `inspecting sidecar lease directory ${directory}`
       )
-      return undefined
-    }
-    const real = await fsp.realpath(next).catch((error: unknown) => {
-      sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${next}`))
-      return undefined
-    })
-    if (real === undefined || !pathInside(rootReal, real)) {
-      sink?.add(
-        warningFrom(
-          "sidecar-cleanup",
-          new Error("sidecar lease directory resolves outside the session root"),
-          next
-        )
-      )
-      return undefined
-    }
-    current = next
+    )
+    return { kind: "failed" }
   }
-  return current
 }
 
 export const relativeSidecarPath = (
@@ -294,8 +281,9 @@ const writeOwnedLeaseUnlocked = async (
   entries: ReadonlyArray<SidecarLeaseEntry>,
   sink: WarningSink | undefined
 ): Promise<boolean> => {
-  const dir = await inspectRegistryDir(rootReal, sink, true)
-  if (dir === undefined) return false
+  const registry = await openRegistryDirectory(rootReal, sink, true)
+  if (registry.kind !== "opened") return false
+  closePinned(registry.dir, sink)
   const sidecars = [...new Map(entries.map((entry) => [entry.path, entry.hash])).entries()]
     .map(([relative, hash]) => ({ path: relative, hash }))
     .sort((left, right) => left.path.localeCompare(right.path))
@@ -306,13 +294,17 @@ const writeOwnedLeaseUnlocked = async (
     start: identity.start,
     sidecars
   } satisfies SidecarLease)
-  const target = path.join(dir, `${identity.token}.json`)
+  const target = path.join(
+    registryDirectoryPath(rootReal),
+    `${identity.token}.json`
+  )
   try {
     await writeFileAtRootNative({
       rootPath: rootReal,
       targetPath: target,
       content: data,
       mode: 0o600,
+      directoryMode: 0o700,
       noFollowFinal: true,
       notify: (context, error) => {
         sink?.add(warningFrom("sidecar-cleanup", error, context))
@@ -341,95 +333,167 @@ export const readOwnerLeases = async (
   rootReal: string,
   sink: WarningSink | undefined
 ): Promise<ReadonlyArray<LoadedSidecarLease>> => {
-  const dir = await inspectRegistryDir(rootReal, sink, false)
-  if (dir === undefined) return []
-  const entries = await fsp.readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
-    sink?.add(warningFrom("sidecar-cleanup", error, `listing ${dir}`))
-    return []
-  })
-  const loaded: LoadedSidecarLease[] = []
-  for (const entry of entries) {
-    const match = LEASE_FILE.exec(entry.name)
-    if (match === null) continue
-    const file = path.join(dir, entry.name)
-    if (!entry.isFile()) {
-      sink?.add(
-        warningFrom(
-          "sidecar-cleanup",
-          new Error("sidecar lease path is not a regular file"),
-          file
-        )
-      )
-      continue
-    }
-    const stat = await fsp.lstat(file).catch((error: unknown) => {
-      if (!isMissingPathError(error)) {
-        sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
-      }
-      return undefined
-    })
-    if (stat === undefined) continue
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
-      sink?.add(
-        warningFrom(
-          "sidecar-cleanup",
-          new Error("refusing an unsafe sidecar lease file"),
-          file
-        )
-      )
-      continue
-    }
-    if (stat.size > MAX_LEASE_BYTES) {
-      sink?.add(
-        warningFrom(
-          "sidecar-cleanup",
-          new Error(`sidecar lease exceeds ${MAX_LEASE_BYTES} bytes`),
-          file
-        )
-      )
-      continue
-    }
-    const raw = await fsp.readFile(file, "utf8").catch((error: unknown) => {
-      sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
-      return undefined
-    })
-    if (raw === undefined) continue
-    let parsed: unknown
+  const registry = await openRegistryDirectory(rootReal, sink, false)
+  if (registry.kind !== "opened") return []
+  const dir = registry.dir
+  try {
+    let entries: ReadonlyArray<string>
     try {
-      parsed = JSON.parse(raw)
+      entries = dir.list()
     } catch (error) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `parsing ${file}`))
-      continue
-    }
-    const expectedToken = entry.name.slice(0, -".json".length)
-    const lease = validateLease(parsed, expectedToken)
-    if (lease === undefined) {
       sink?.add(
         warningFrom(
           "sidecar-cleanup",
-          new Error("invalid sidecar lease contents"),
-          file
+          error,
+          `listing ${registryDirectoryPath(rootReal)}`
         )
       )
-      continue
+      return []
     }
-    loaded.push({ file, lease })
+    const loaded: LoadedSidecarLease[] = []
+    for (const name of entries) {
+      if (LEASE_FILE.exec(name) === null) continue
+      const file = path.join(registryDirectoryPath(rootReal), name)
+      let stat: NativeStat
+      try {
+        stat = dir.stat(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
+        }
+        continue
+      }
+      if (stat.isSymbolicLink || !stat.isFile || stat.nlink > 1) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            new Error("refusing an unsafe sidecar lease file"),
+            file
+          )
+        )
+        continue
+      }
+      if (stat.size > MAX_LEASE_BYTES) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            new Error(`sidecar lease exceeds ${MAX_LEASE_BYTES} bytes`),
+            file
+          )
+        )
+        continue
+      }
+      let bytes: Buffer
+      try {
+        bytes = dir.read(name, MAX_LEASE_BYTES)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
+        }
+        continue
+      }
+      if (bytes.length !== stat.size) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            new Error("sidecar lease changed while it was being read"),
+            file
+          )
+        )
+        continue
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(bytes.toString("utf8"))
+      } catch (error) {
+        sink?.add(warningFrom("sidecar-cleanup", error, `parsing ${file}`))
+        continue
+      }
+      const expectedToken = name.slice(0, -".json".length)
+      const lease = validateLease(parsed, expectedToken)
+      if (lease === undefined) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            new Error("invalid sidecar lease contents"),
+            file
+          )
+        )
+        continue
+      }
+      loaded.push({ file, lease })
+    }
+    return loaded
+  } finally {
+    closePinned(dir, sink)
   }
-  return loaded
+}
+
+const removeLeaseFileInRoot = async (
+  rootReal: string,
+  name: string,
+  sink: WarningSink | undefined
+): Promise<boolean> => {
+  const registry = await openRegistryDirectory(rootReal, sink, false)
+  if (registry.kind === "missing") return true
+  if (registry.kind === "failed") return false
+  const dir = registry.dir
+  try {
+    try {
+      dir.unlink(name)
+      return true
+    } catch (error) {
+      if (isMissingPathError(error)) return true
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          error,
+          `removing sidecar lease ${path.join(registryDirectoryPath(rootReal), name)}`
+        )
+      )
+      return false
+    }
+  } finally {
+    closePinned(dir, sink)
+  }
+}
+
+const parseLeaseFilePath = (
+  file: string
+): { readonly rootReal: string; readonly name: string } | undefined => {
+  const absolute = path.resolve(file)
+  const owners = path.dirname(absolute)
+  const lsp = path.dirname(owners)
+  const opencode = path.dirname(lsp)
+  const rootReal = path.dirname(opencode)
+  if (
+    path.basename(owners) !== "owners" ||
+    path.basename(lsp) !== "ipynb-lsp" ||
+    path.basename(opencode) !== ".opencode"
+  ) {
+    return undefined
+  }
+  const name = path.basename(absolute)
+  if (name.length === 0 || name === "." || name === "..") return undefined
+  return { rootReal, name }
 }
 
 const removeLeaseFileUnlocked = async (
   file: string,
   sink: WarningSink | undefined
 ): Promise<boolean> => {
-  try {
-    await fsp.unlink(file)
-    return true
-  } catch (error) {
-    if (isMissingPathError(error)) return true
-    sink?.add(warningFrom("sidecar-cleanup", error, `removing sidecar lease ${file}`))
+  const parsed = parseLeaseFilePath(file)
+  if (parsed === undefined) {
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error("invalid sidecar lease path"),
+        file
+      )
+    )
     return false
   }
+  return removeLeaseFileInRoot(parsed.rootReal, parsed.name, sink)
 }
 
 export const removeLeaseFile = (
@@ -458,7 +522,7 @@ export const syncScopeLease = async (
       }
     }
     if (entries.length === 0) {
-      await removeLeaseFileUnlocked(file, sink)
+      await removeLeaseFileInRoot(rootReal, `${identity.token}.json`, sink)
       return
     }
     await writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
@@ -500,11 +564,43 @@ export const removeEmptyLeaseRegistry = async (
   rootReal: string,
   sink: WarningSink | undefined
 ): Promise<void> => {
-  const dir = await inspectRegistryDir(rootReal, sink, false)
-  if (dir === undefined) return
-  await fsp.rmdir(dir).catch((error: unknown) => {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") return
-    sink?.add(warningFrom("sidecar-cleanup", error, `removing ${dir}`))
-  })
+  const parentPath = path.join(rootReal, ".opencode", "ipynb-lsp")
+  let parent: NativePinnedDirectory
+  try {
+    parent = await openPinnedDirectoryNative(rootReal, parentPath, {
+      notify: (context, error) => {
+        sink?.add(warningFrom("sidecar-cleanup", error, context))
+      }
+    })
+  } catch (error) {
+    if (isNativeErrorCode(error, "ENOENT")) return
+    const reported = isNativeErrorCode(error, "ENOTDIR")
+      ? new Error("sidecar lease path is not a directory")
+      : error
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        reported,
+        `inspecting sidecar lease path ${parentPath}`
+      )
+    )
+    return
+  }
+  try {
+    try {
+      parent.removeDir("owners")
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") return
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          error,
+          `removing ${registryDirectoryPath(rootReal)}`
+        )
+      )
+    }
+  } finally {
+    closePinned(parent, sink)
+  }
 }

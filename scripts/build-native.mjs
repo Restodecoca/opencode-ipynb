@@ -4,10 +4,15 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
+import { MACOS_DEPLOYMENT_TARGET } from "./native-binary.mjs"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const source = join(root, "native", "src", "opencode_ipynb_native.c")
-const outDir = join(root, "native", "build")
+const platformTag =
+  process.platform === "darwin"
+    ? "darwin"
+    : `${process.platform}-${process.arch}`
+const outDir = join(root, "native", "build", platformTag)
 const out = join(outDir, "opencode_ipynb_native.node")
 const stageFlag = process.argv.indexOf("--stage")
 const stageDir =
@@ -38,6 +43,7 @@ if (process.platform === "win32") {
     console.error(`native: expected ${built} after node-gyp rebuild`)
     process.exit(1)
   }
+  mkdirSync(outDir, { recursive: true })
   copyFileSync(built, out)
   stage()
   console.log(`native: built ${out}`)
@@ -54,6 +60,7 @@ const args = [
   ...(process.platform === "darwin"
     ? [
         ...(macUniversal ? ["-arch", "x86_64", "-arch", "arm64"] : []),
+        `-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}`,
         "-undefined", "dynamic_lookup"
       ]
     : ["-ldl"])

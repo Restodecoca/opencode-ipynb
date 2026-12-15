@@ -1,32 +1,70 @@
 import { spyOn } from "bun:test"
+import { AsyncLocalStorage } from "node:async_hooks"
 import * as nativeFs from "../src/utils/native-fs.js"
+import * as addonModule from "../src/utils/native-fs-addon.js"
+import type { NativeFsAddon } from "../src/utils/native-fs-addon.js"
 
 type RenameHook = (target: string) => Promise<void> | void
 
 let beforeHook: RenameHook | undefined
-let afterHook: RenameHook | undefined
-let activeSpy: { mockRestore: () => void } | undefined
+let afterHook: ((target: string) => void) | undefined
+let activeWriteSpy: { mockRestore: () => void } | undefined
+let activeAddonSpy: { mockRestore: () => void } | undefined
+const activeTarget = new AsyncLocalStorage<string>()
 
 const syncSpy = (): void => {
-  activeSpy?.mockRestore()
-  activeSpy = undefined
+  activeWriteSpy?.mockRestore()
+  activeWriteSpy = undefined
+  activeAddonSpy?.mockRestore()
+  activeAddonSpy = undefined
   if (beforeHook === undefined && afterHook === undefined) return
-  const original = nativeFs.writeFileAtRootNative
-  activeSpy = spyOn(nativeFs, "writeFileAtRootNative").mockImplementation(
+  const originalAddon = addonModule.nativeFileSystem
+  if (afterHook !== undefined) {
+    activeAddonSpy = spyOn(addonModule, "nativeFileSystem").mockImplementation(
+      () => {
+        const addon = originalAddon()
+        const wrapped: Record<string, unknown> = {}
+        for (const name of Object.getOwnPropertyNames(addon)) {
+          if (name === "renameAt") {
+            wrapped[name] = (
+              dir: bigint,
+              oldName: string,
+              newName: string,
+              replace: boolean
+            ): void => {
+              addon.renameAt(dir, oldName, newName, replace)
+              const hook = afterHook
+              const targetPath = activeTarget.getStore()
+              if (hook !== undefined && targetPath !== undefined) {
+                hook(targetPath)
+              }
+            }
+            continue
+          }
+          const value = (addon as unknown as Record<string, unknown>)[name]
+          wrapped[name] =
+            typeof value === "function" ? value.bind(addon) : value
+        }
+        return wrapped as unknown as NativeFsAddon
+      }
+    )
+  }
+  const originalWrite = nativeFs.writeFileAtRootNative
+  activeWriteSpy = spyOn(nativeFs, "writeFileAtRootNative").mockImplementation(
     async (options) => {
       const before = beforeHook
-      const after = afterHook
-      return original({
-        ...options,
-        beforeRename: async (pinned) => {
-          if (before !== undefined) await before(options.targetPath)
-          await options.beforeRename?.(pinned)
-        },
-        afterRename: async () => {
-          await options.afterRename?.()
-          if (after !== undefined) await after(options.targetPath)
-        }
-      })
+      if (before === undefined) {
+        return activeTarget.run(options.targetPath, () => originalWrite(options))
+      }
+      return activeTarget.run(options.targetPath, () =>
+        originalWrite({
+          ...options,
+          beforeRename: async (pinned) => {
+            await before(options.targetPath)
+            await options.beforeRename?.(pinned)
+          }
+        })
+      )
     }
   )
 }
@@ -36,7 +74,9 @@ export const setBeforeRenameHook = (next: RenameHook | undefined): void => {
   syncSpy()
 }
 
-export const setAfterRenameHook = (next: RenameHook | undefined): void => {
+export const setAfterRenameHook = (
+  next: ((target: string) => void) | undefined
+): void => {
   afterHook = next
   syncSpy()
 }

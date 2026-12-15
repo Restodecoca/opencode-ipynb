@@ -470,6 +470,7 @@ export const cleanupVirtualDocuments = async (
 
   const processedByStale = new Set<string>()
   const failedStale: Array<LoadedSidecarLease> = []
+  const restoreTracked = new Map<string, string>()
   for (const loaded of staleLeases) {
     let retry = false
     for (const entry of loaded.lease.sidecars) {
@@ -496,7 +497,7 @@ export const cleanupVirtualDocuments = async (
         file: resolved,
         expectedHash: entry.hash,
         sink,
-        tracked: new Map()
+        tracked: restoreTracked
       })
       if (result === "failed") {
         retry = true
@@ -520,6 +521,9 @@ export const cleanupVirtualDocuments = async (
         leaseTracked.set(item.file, item.hash)
       }
     }
+  }
+  for (const [file, hash] of restoreTracked) {
+    if (!leaseTracked.has(file)) leaseTracked.set(file, hash)
   }
   const remaining = leaseEntriesFromTracked(rootReal, leaseTracked)
   if (remaining.length > 0) {
