@@ -145,14 +145,13 @@ state.
 
 ## Known technical debt
 
-- The services use Effect **4.1.5**, the same version OpenCode 2's plugin SDK
-  uses. It is declared as a `peerDependency` so the host and the plugin share
-  one Effect runtime; the build marks `effect` (and `effect/*`) external and
-  never bundles it into `dist`. Keep the API usage
-  on the Effect 4 surface (`Effect.gen`, `Cause.findErrorOption`,
-  `Data.TaggedError`, etc.). Services are plain constructors returned to the
-  tool layer; they are not registered in a `Context`/`Layer` because every
-  tool call builds a context-scoped instance.
+- The services are developed and tested against Effect **4.1.5**. Effect is
+  declared as a `peerDependency` with range `^4.0.0` so the host and the plugin
+  share one Effect runtime; the build marks `effect` (and `effect/*`) external
+  and never bundles it into `dist`. Keep the API usage on the Effect 4 surface
+  (`Effect.gen`, `Cause.findErrorOption`, `Data.TaggedError`, etc.). Services
+  are plain constructors returned to the tool layer; they are not registered in
+  a `Context`/`Layer` because every tool call builds a context-scoped instance.
 - Explanatory comments are not used in `src/`; behaviour is pinned by tests,
   public types, and `docs/`. The intent behind a non-obvious branch belongs in a
   test name.

@@ -4,7 +4,8 @@ The published `dist/` bundles the following packages (and their transitive
 dependencies) into the runtime artifacts. They are all distributed under the
 MIT license; the corresponding license and copyright texts are available in
 each package's upstream repository and in each installed package directory
-under `node_modules/<package>/` (usually `LICENSE` or `license.md`).
+under `node_modules/<package>/` (most use `license`; `debug` and `zod` use
+`LICENSE`, and `ms` uses `license.md`).
 
 - `character-entities` 2.0.2 — MIT
 - `debug` 4.4.3 — MIT
