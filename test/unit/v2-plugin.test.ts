@@ -224,6 +224,28 @@ describe("V2 plugin entrypoint", () => {
     expect(disposed.value).toBe(true)
   })
 
+  it("runs plugin cleanup once when invoked concurrently", async () => {
+    const captured: CapturedTool[] = []
+    const context = makeContext(captured)
+    let disposeCalls = 0
+    context.tool.transform = async (callback) => {
+      callback({
+        add: (entry) => captured.push(entry),
+        namespace: () => {}
+      })
+      return {
+        dispose: async () => {
+          disposeCalls += 1
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      }
+    }
+    const cleanup = await plugin.setup(context as never)
+    expect(typeof cleanup).toBe("function")
+    await Promise.all([cleanup!(), cleanup!()])
+    expect(disposeCalls).toBe(1)
+  })
+
   it("rejects invalid plugin options during setup", async () => {
     const captured: CapturedTool[] = []
     await expect(
@@ -413,6 +435,37 @@ describe("V2 tool adapter", () => {
       location: { directory: "/plugin", project: { directory: "/workspace" } }
     } as never
     await expect(resolveSessionLocation(context, "ses_1")).rejects.toThrow()
+  })
+
+  it("calls the registration disposer once when disposed concurrently", async () => {
+    const context = makeContext([])
+    let disposeCalls = 0
+    context.tool.transform = async (callback) => {
+      callback({
+        add: () => {},
+        namespace: () => {}
+      })
+      return {
+        dispose: async () => {
+          disposeCalls += 1
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      }
+    }
+    const registration = await registerV2Tools(context as never, [
+      {
+        name: "concurrent_dispose_probe",
+        definition: tool({
+          description: "Concurrent dispose probe",
+          args: {},
+          async execute() {
+            return "ok"
+          }
+        })
+      }
+    ])
+    await Promise.all([registration.dispose(), registration.dispose()])
+    expect(disposeCalls).toBe(1)
   })
 
   it("refuses a captured tool executor after its registration is disposed", async () => {

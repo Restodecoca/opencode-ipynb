@@ -118,6 +118,7 @@ const plugin: Plugin.Plugin = {
     })
 
     let disposed = false
+    let disposal: Promise<void> | undefined
     const activeHooks = new Set<Promise<void>>()
     const hookRegistration = await context.tool.hook("execute.after", (event) => {
       if (disposed) return
@@ -423,45 +424,49 @@ const plugin: Plugin.Plugin = {
       return pending
     })
 
-    return async () => {
+    return () => {
+      if (disposal !== undefined) return disposal
       const sink = makeWarningSink()
       disposed = true
-      await Promise.allSettled([...activeHooks])
-      try {
-        await bestEffort(sink, "cleanup", "hook dispose", () => hookRegistration.dispose())
-        await bestEffort(sink, "cleanup", "rpc dispose", () => rpcRegistration.dispose())
-        await bestEffort(sink, "cleanup", "tool dispose", () => registration.dispose())
-        await bestEffort(sink, "sidecar-cleanup", "virtual documents", () =>
-          cleanupVirtualDocuments(context.location.directory, {
-            warningSink: sink,
-            scope: context
-          })
-        )
-        await Promise.all(
-          [...sessionDirectories]
-            .filter((directory) => directory !== context.location.directory)
-            .map((directory) =>
-              bestEffort(sink, "sidecar-cleanup", "session virtual documents", () =>
-                cleanupVirtualDocuments(directory, {
-                  warningSink: sink,
-                  scope: context
-                })
-              )
-            )
-        )
-      } finally {
-        clearPermissionAliases(context)
-        clearReadIdentities(context)
-        for (const warning of sink.drain().slice(-MAX_NOTEBOOK_WARNINGS)) {
-          console.warn(
-            `[opencode-ipynb] ${warning.source}: ${sanitizeErrorText(warning.message)}` +
-              (warning.detail === undefined
-                ? ""
-                : ` (${sanitizeErrorText(warning.detail)})`)
+      disposal = (async () => {
+        await Promise.allSettled([...activeHooks])
+        try {
+          await bestEffort(sink, "cleanup", "hook dispose", () => hookRegistration.dispose())
+          await bestEffort(sink, "cleanup", "rpc dispose", () => rpcRegistration.dispose())
+          await bestEffort(sink, "cleanup", "tool dispose", () => registration.dispose())
+          await bestEffort(sink, "sidecar-cleanup", "virtual documents", () =>
+            cleanupVirtualDocuments(context.location.directory, {
+              warningSink: sink,
+              scope: context
+            })
           )
+          await Promise.all(
+            [...sessionDirectories]
+              .filter((directory) => directory !== context.location.directory)
+              .map((directory) =>
+                bestEffort(sink, "sidecar-cleanup", "session virtual documents", () =>
+                  cleanupVirtualDocuments(directory, {
+                    warningSink: sink,
+                    scope: context
+                  })
+                )
+              )
+          )
+        } finally {
+          clearPermissionAliases(context)
+          clearReadIdentities(context)
+          for (const warning of sink.drain().slice(-MAX_NOTEBOOK_WARNINGS)) {
+            console.warn(
+              `[opencode-ipynb] ${warning.source}: ${sanitizeErrorText(warning.message)}` +
+                (warning.detail === undefined
+                  ? ""
+                  : ` (${sanitizeErrorText(warning.detail)})`)
+            )
+          }
+          await disposeSharedKernelManager(context)
         }
-        await disposeSharedKernelManager(context)
-      }
+      })()
+      return disposal
     }
   }
 }

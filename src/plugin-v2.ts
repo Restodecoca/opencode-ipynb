@@ -418,16 +418,16 @@ export const registerV2Tools = async (
     }
   })
   let disposal: Promise<void> | undefined
-  return {
-    dispose: async (): Promise<void> => {
-      if (disposal !== undefined) return disposal
-      lifecycle.disposed = true
-      resolveDispose()
-      await Promise.allSettled([...(lifecycle.active ?? [])])
-      disposal = registration.dispose()
-      await disposal
-    }
+  const dispose = (): Promise<void> => {
+    if (disposal !== undefined) return disposal
+    lifecycle.disposed = true
+    resolveDispose()
+    disposal = Promise.allSettled([...(lifecycle.active ?? [])]).then(() =>
+      registration.dispose()
+    )
+    return disposal
   }
+  return { dispose }
 }
 
 export type V2Registration = Awaited<ReturnType<typeof registerV2Tools>>
