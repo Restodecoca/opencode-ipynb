@@ -10,7 +10,6 @@ import { definitionUrlSpan, resolveImage } from "./attachments-markdown.js"
 import { htmlImageReplacements } from "./attachments-html.js"
 import {
   astCodeRanges,
-  codeRanges,
   insideCode,
   mergeCodeRanges,
   type CodeRange
@@ -128,14 +127,12 @@ export const expandMarkdownAttachments = (
   const bounded = boundedSource(source)
   if (bounded === undefined) return source
   const positionOffset = source.startsWith("\uFEFF") ? 1 : 0
-  const parseInput = bounded
-  const root = fromMarkdown(parseInput) as unknown as MarkdownNode
-  const parserCode = astCodeRanges(root).map((range) => ({
-    start: range.start + positionOffset,
-    end: range.end + positionOffset
-  }))
+  const root = fromMarkdown(bounded) as unknown as MarkdownNode
   const code = mergeCodeRanges(
-    bounded === source ? parserCode : parserCode.concat(codeRanges(source))
+    astCodeRanges(root).map((range) => ({
+      start: range.start + positionOffset,
+      end: range.end + positionOffset
+    }))
   )
   const definitions = new Map<string, Definition>()
   collectDefinitions(root, definitions, code, positionOffset, source)

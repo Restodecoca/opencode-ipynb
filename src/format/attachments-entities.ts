@@ -4,8 +4,28 @@ const HEX_PAIR = /^[0-9a-fA-F]{2}$/
 const utf8 = new TextDecoder("utf-8", { ignoreBOM: true })
 const utf8Encoder = new TextEncoder()
 
-const decodePercentEncoded = (value: string): string => {
-  if (!value.includes("%")) return value
+export type AttachmentNameDecodeError =
+  | {
+      readonly kind: "malformed-percent-escape"
+      readonly index: number
+      readonly escape: string
+    }
+  | {
+      readonly kind: "invalid-utf8"
+      readonly index: number
+      readonly bytes: ReadonlyArray<number>
+    }
+
+export interface AttachmentNameDecodeResult {
+  readonly value: string
+  readonly ok: boolean
+  readonly error?: AttachmentNameDecodeError | undefined
+}
+
+const decodePercentEncodedResult = (
+  value: string
+): { readonly value: string; readonly error?: AttachmentNameDecodeError } => {
+  if (!value.includes("%")) return { value }
   let out = ""
   let index = 0
   while (index < value.length) {
@@ -14,7 +34,16 @@ const decodePercentEncoded = (value: string): string => {
       let cursor = index
       while (cursor < value.length && value[cursor] === "%") {
         const pair = value.slice(cursor + 1, cursor + 3)
-        if (pair.length !== 2 || !HEX_PAIR.test(pair)) return value
+        if (pair.length !== 2 || !HEX_PAIR.test(pair)) {
+          return {
+            value,
+            error: {
+              kind: "malformed-percent-escape",
+              index: cursor,
+              escape: value.slice(cursor, cursor + 3)
+            }
+          }
+        }
         bytes.push(Number.parseInt(pair, 16))
         cursor += 3
       }
@@ -25,7 +54,10 @@ const decodePercentEncoded = (value: string): string => {
         roundTrip.length !== encodedBytes.length ||
         encodedBytes.some((byte, byteIndex) => byte !== roundTrip[byteIndex])
       ) {
-        return value
+        return {
+          value,
+          error: { kind: "invalid-utf8", index, bytes }
+        }
       }
       out += decoded
       index = cursor
@@ -34,18 +66,25 @@ const decodePercentEncoded = (value: string): string => {
     out += value[index]
     index += 1
   }
-  return out
+  return { value: out }
+}
+
+export const decodeAttachmentNameResult = (
+  raw: string,
+  unescapeBackslashes = true
+): AttachmentNameDecodeResult => {
+  const unescaped = unescapeBackslashes
+    ? raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
+    : raw
+  const decoded = decodePercentEncodedResult(unescaped)
+  if (decoded.error === undefined) return { ok: true, value: decoded.value }
+  return { ok: false, value: decoded.value, error: decoded.error }
 }
 
 export const decodeAttachmentName = (
   raw: string,
   unescapeBackslashes = true
-): string => {
-  const unescaped = unescapeBackslashes
-    ? raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
-    : raw
-  return decodePercentEncoded(unescaped)
-}
+): string => decodeAttachmentNameResult(raw, unescapeBackslashes).value
 
 const C1_REPLACEMENTS: ReadonlyArray<number | undefined> = (() => {
   const mapped: Array<number | undefined> = new Array(0x20).fill(undefined)

@@ -565,13 +565,48 @@ describe("CommonMark image conformance", () => {
     expect(escapedImage.alt).toBe("a\\")
   })
 
-  it("handles deeply nested blockquotes without overflowing the stack", () => {
-    const source = `${">".repeat(40_000)} ![deep](attachment:deep.png)\n`
+  it("handles moderately deeply nested blockquotes without overflowing the stack", () => {
+    const source = `${"> ".repeat(200)}![deep](attachment:deep.png)\n`
     let rendered = ""
     expect(() => {
       rendered = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
     }).not.toThrow()
     expect(rendered).toContain("resolved:deep.png")
+  })
+
+  it("skips deeply nested image brackets before micromark can go quadratic", () => {
+    const nested = "![".repeat(4_000) + "x" + "](attachment:x.png)".repeat(4_000)
+    const started = performance.now()
+    const out = expandMarkdownAttachments(nested, (name) => `resolved:${name}`)
+    expect(out).toBe(nested)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it("skips oversized image-marker runs without parsing them", () => {
+    const prefix = "*a".repeat(3_999)
+    const source = `${prefix} ${"![".repeat(5_000)} ![x](attachment:x.png)`
+    let calls = 0
+    const started = performance.now()
+    const out = expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(out).toBe(source)
+    expect(calls).toBe(0)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it("skips pathologically nested blockquotes via the guard", () => {
+    const source = `${">".repeat(40_000)} ![deep](attachment:deep.png)\n`
+    let calls = 0
+    const started = performance.now()
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(calls).toBe(0)
+    expect(rendered).toBe(source)
+    expect(performance.now() - started).toBeLessThan(2_000)
   })
 
   it("bounds parser work for deeply indented lists", () => {
@@ -700,16 +735,30 @@ describe("CommonMark image conformance", () => {
     }
   })
 
-  it("bounds repeated protected deep list lines", () => {
+  it("expands repeated deep list lines within the container budget", () => {
     const line = `${"- ".repeat(65)}![x](attachment:x.png)\n`
-    const source = line.repeat(500)
+    const source = line.repeat(200)
     const started = performance.now()
     let calls = 0
     expandMarkdownAttachments(source, (name) => {
       calls += 1
       return `resolved:${name}`
     })
-    expect(calls).toBe(500)
+    expect(calls).toBe(200)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it("bounds repeated deep list lines beyond the container budget", () => {
+    const line = `${"- ".repeat(65)}![x](attachment:x.png)\n`
+    const source = line.repeat(500)
+    const started = performance.now()
+    let calls = 0
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(calls).toBe(0)
+    expect(rendered).toBe(source)
     expect(performance.now() - started).toBeLessThan(2_000)
   })
 
@@ -874,7 +923,6 @@ describe("CommonMark image conformance", () => {
       `${prefix} <img src="attachment:x.png">`,
       `${prefix} ![unclosed\n\n![x](attachment:x.png)`,
       `${prefix}\n\n\`\`\`\n![unclosed\n\`\`\`\n\n![x](attachment:x.png)`,
-      `${prefix} ${"![".repeat(5_000)} ![x](attachment:x.png)`,
       `${prefix}\n\n![unclosed\n![x](attachment:a_b.png)\n]`,
       `${prefix}\n\n![outer\n![x](attachment:a_b.png)\n]`,
       `${prefix} ![${"a".repeat(5_000)}](attachment:a.png)\n\n![x](attachment:x.png)`

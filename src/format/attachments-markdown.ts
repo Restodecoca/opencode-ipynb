@@ -1,7 +1,7 @@
 import { sanitizeMarkdownInline } from "../utils/markdown-safe.js"
 import type { AttachmentResolver, Definition, MarkdownNode, Replacement } from "./attachments-types.js"
 import { ATTACHMENT_OMIT_PREFIX } from "./attachments-types.js"
-import { decodeAttachmentName } from "./attachments-entities.js"
+import { decodeAttachmentNameResult } from "./attachments-entities.js"
 
 const omitted = (name: string, reason: string): string =>
   `(attachment ${sanitizeMarkdownInline(name)} omitted: ${sanitizeMarkdownInline(reason)})`
@@ -164,7 +164,9 @@ export const resolveImage = (
   if (nodeStart === undefined || nodeEnd === undefined) return undefined
   const start = nodeStart + positionOffset
   const end = nodeEnd + positionOffset
-  const name = decodeAttachmentName(url.slice("attachment:".length))
+  const decoded = decodeAttachmentNameResult(url.slice("attachment:".length))
+  if (!decoded.ok) return undefined
+  const name = decoded.value
   const resolved = resolve(name)
   if (resolved === undefined) return undefined
   const omittedText = replacementText(name, resolved)

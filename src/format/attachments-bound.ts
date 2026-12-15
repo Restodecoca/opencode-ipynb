@@ -1,211 +1,148 @@
-import {
-  MAX_ATTACHMENT_SOURCE_CHARS,
-  MAX_CONTAINER_DEPTH,
-  MAX_CONTAINER_MARKERS,
-  MAX_INLINE_DELIMITERS,
-  MAX_LEADING_INDENT,
-  MAX_SOURCE_LINES
-} from "./attachments-limits.js"
-import { isPunctuation, protectAttachmentSyntax } from "./attachments-protect.js"
+const MAX_ATTACHMENT_SOURCE_CHARS = 300_000
+const MAX_SOURCE_LINES = 10_000
+const MAX_CONTAINER_MARKERS = 16_384
+const MAX_INLINE_DELIMITERS = 32_768
+const MAX_INLINE_RUN = 4_096
+const MAX_INLINE_LINKS = 1_024
+const MAX_IMAGE_MARKERS = 2_048
 
-export { findTagEnd } from "./attachments-scan.js"
+const isInlineDelimiter = (char: string): boolean =>
+  char === "*" ||
+  char === "_" ||
+  char === "`" ||
+  char === "[" ||
+  char === "]"
 
-interface BoundState {
-  remaining: number
-  markers: number
-  backticks: number
-}
+const isSpace = (char: string | undefined): boolean =>
+  char === " " || char === "\t"
 
-
-const boundLine = (
-  line: string,
-  offset: number,
-  protectedFlags: Uint8Array,
-  state: BoundState
-): string => {
-  if (line.length === 0) return line
-  let lineProtected = false
-  for (let flagIndex = offset; flagIndex < offset + line.length; flagIndex += 1) {
-    if (protectedFlags[flagIndex] === 1) {
-      lineProtected = true
-      break
-    }
-  }
-  const chars = line.split("")
-  let changed = false
-  let columns = 0
-  let index = 0
-  while (index < chars.length) {
-    const char = chars[index]!
-    if (char === " ") {
-      columns += 1
-      if (columns > MAX_LEADING_INDENT && !lineProtected) {
-        chars[index] = "\u00A0"
-        changed = true
-      }
-      index += 1
-      continue
-    }
-    if (char === "\t") {
-      const next = (Math.floor(columns / 4) + 1) * 4
-      if (next > MAX_LEADING_INDENT && !lineProtected) {
-        chars[index] = "\u00A0"
-        changed = true
-      }
-      columns = next
-      index += 1
-      continue
-    }
-    break
-  }
-  let forceAllMarkers = false
-  if (lineProtected) {
-    let blockquoteMarkers = 0
-    for (const char of chars) {
-      if (char === ">") blockquoteMarkers += 1
-    }
-    forceAllMarkers = blockquoteMarkers > 4_096
-  }
+const countContainerMarkers = (
+  source: string,
+  start: number,
+  end: number
+): number => {
   let markers = 0
-  index = 0
-  while (index < chars.length) {
-    while (chars[index] === " " || chars[index] === "\t") index += 1
-    if (chars[index] === ">") {
-      if (protectedFlags[offset + index] === 1) {
-        index += 1
-        if (chars[index] === " " || chars[index] === "\t") index += 1
-        continue
-      }
+  let index = start
+  for (;;) {
+    while (index < end && isSpace(source[index])) index += 1
+    if (index >= end) break
+    const char = source[index]!
+    if (char === ">") {
       markers += 1
-      const remaining = state.markers
-      const limit = Math.min(MAX_CONTAINER_DEPTH, remaining)
-      state.markers = Math.max(0, remaining - 1)
-      if (
-        (markers > limit && !(lineProtected && remaining > 0)) ||
-        forceAllMarkers
-      ) {
-        chars[index] = "\u00A0"
-        changed = true
-      }
       index += 1
-      if (chars[index] === " " || chars[index] === "\t") index += 1
-      continue
-    }
-    if (protectedFlags[offset + index] === 1) break
-    let end = index
-    if (chars[end] === "-" || chars[end] === "+" || chars[end] === "*") {
-      end += 1
-    } else {
-      while (chars[end] !== undefined && chars[end]! >= "0" && chars[end]! <= "9") {
-        end += 1
-      }
-      if (end === index || (chars[end] !== "." && chars[end] !== ")")) break
-      end += 1
-    }
-    if (chars[end] !== " " && chars[end] !== "\t") break
-    markers += 1
-    const remaining = state.markers
-    const limit = Math.min(MAX_CONTAINER_DEPTH, remaining)
-    state.markers = Math.max(0, remaining - 1)
-    if (markers > limit && !(lineProtected && remaining > 0)) {
-      const marker = chars[end - 1]!
-      if (marker === "." || marker === ")") {
-        chars[end - 1] = "\u00A0"
-      } else {
-        chars[index] = "\u00A0"
-      }
-      changed = true
-    }
-    while (chars[end] === " " || chars[end] === "\t") end += 1
-    index = end
-  }
-  let run = 0
-  let previous = ""
-  for (let charIndex = 0; charIndex < chars.length; charIndex += 1) {
-    const char = chars[charIndex]!
-    if (protectedFlags[offset + charIndex] === 1) {
-      previous = ""
-      run = 0
-      continue
-    }
-    const code = char.charCodeAt(0)
-    if (isPunctuation(code) && char === previous) {
-      run += 1
-    } else {
-      previous = isPunctuation(code) ? char : ""
-      run = previous === "" ? 0 : 1
-    }
-    if (run > 64) {
-      chars[charIndex] = " "
-      changed = true
-      continue
-    }
-    if (code === 96) {
-      if (state.backticks > 0) {
-        state.backticks -= 1
-        continue
-      }
-      chars[charIndex] = " "
-      changed = true
+      if (isSpace(source[index])) index += 1
       continue
     }
     if (
-      code !== 42 &&
-      code !== 60 &&
-      code !== 91 &&
-      code !== 93 &&
-      code !== 95 &&
-      code !== 126
+      (char === "-" || char === "+" || char === "*") &&
+      isSpace(source[index + 1])
     ) {
+      markers += 1
+      index += 2
       continue
     }
-    if (state.remaining > 0) {
-      state.remaining -= 1
-      continue
+    if (char >= "0" && char <= "9") {
+      let digitsEnd = index
+      while (
+        digitsEnd < end &&
+        digitsEnd - index < 9 &&
+        source[digitsEnd]! >= "0" &&
+        source[digitsEnd]! <= "9"
+      ) {
+        digitsEnd += 1
+      }
+      const delimiter = source[digitsEnd]
+      if (
+        digitsEnd > index &&
+        (delimiter === "." || delimiter === ")") &&
+        isSpace(source[digitsEnd + 1])
+      ) {
+        markers += 1
+        index = digitsEnd + 2
+        continue
+      }
     }
-    chars[charIndex] = " "
-    changed = true
+    break
   }
-  return changed ? chars.join("") : line
+  return markers
 }
 
 export const boundedSource = (source: string): string | undefined => {
   if (source.length > MAX_ATTACHMENT_SOURCE_CHARS) return undefined
-  let lines = 1
-  for (let index = 0; index < source.length; index += 1) {
-    const code = source.charCodeAt(index)
-    if (code === 10) lines += 1
-    else if (code === 13) {
-      lines += 1
-      if (source.charCodeAt(index + 1) === 10) index += 1
+  let inlineLinks = 0
+  let imageMarkers = 0
+  for (let marker = 0; marker + 1 < source.length; marker += 1) {
+    if (source[marker] === "]" && source[marker + 1] === "(") {
+      inlineLinks += 1
+      if (inlineLinks > MAX_INLINE_LINKS) return undefined
     }
-    if (lines > MAX_SOURCE_LINES) return undefined
+    if (source[marker] === "!" && source[marker + 1] === "[") {
+      imageMarkers += 1
+      if (imageMarkers > MAX_IMAGE_MARKERS) return undefined
+    }
   }
-  const state: BoundState = {
-    remaining: MAX_INLINE_DELIMITERS,
-    markers: MAX_CONTAINER_MARKERS,
-    backticks: 256
-  }
-  const protectedFlags = protectAttachmentSyntax(source)
-  let offset = 0
-  const bounded = source
-    .split(/(\r\n|\r|\n)/)
-    .map((part) => {
-      if (part === "\r\n" || part === "\r" || part === "\n") {
-        offset += part.length
-        return part
+  let lines = 1
+  let inlineDelimiters = 0
+  let containerMarkers = 0
+  let lineStart = 0
+  let index = 0
+  while (index <= source.length) {
+    if (index === source.length) {
+      if (index > lineStart) {
+        containerMarkers += countContainerMarkers(source, lineStart, index)
+        if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
       }
-      const line = boundLine(part, offset, protectedFlags, state)
-      offset += part.length
-      return line
-    })
-    .join("")
-  if (bounded === source) return source
-  let changed = 0
-  for (let index = 0; index < source.length; index += 1) {
-    if (bounded[index] !== source[index]) changed += 1
+      break
+    }
+    const char = source[index]!
+    const code = source.charCodeAt(index)
+    if (code === 10 || code === 13) {
+      containerMarkers += countContainerMarkers(source, lineStart, index)
+      if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
+      if (code === 13 && source.charCodeAt(index + 1) === 10) index += 1
+      lines += 1
+      if (lines > MAX_SOURCE_LINES) return undefined
+      index += 1
+      lineStart = index
+      continue
+    }
+    if (isInlineDelimiter(char)) {
+      inlineDelimiters += 1
+      if (inlineDelimiters > MAX_INLINE_DELIMITERS) return undefined
+      let runEnd = index + 1
+      while (
+        runEnd < source.length &&
+        source[runEnd] === char &&
+        runEnd - index < MAX_INLINE_RUN
+      ) {
+        runEnd += 1
+      }
+      if (runEnd - index >= MAX_INLINE_RUN) return undefined
+      index = runEnd
+      continue
+    }
+    index += 1
   }
-  if (changed > 131_072) return undefined
-  return bounded
+  return source
 }
 
+export const findTagEnd = (
+  raw: string,
+  start: number,
+  limit: number = raw.length
+): number => {
+  let quote: string | undefined
+  for (let index = start; index < limit; index += 1) {
+    const char = raw[index]
+    if (quote !== undefined) {
+      if (char === quote) quote = undefined
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === ">") return index + 1
+  }
+  return -1
+}

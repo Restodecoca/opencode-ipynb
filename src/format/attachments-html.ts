@@ -1,6 +1,6 @@
 import type { HtmlImageTag, MarkdownNode, Replacement, AttachmentResolver } from "./attachments-types.js"
 import { findTagEnd } from "./attachments-bound.js"
-import { decodeAttachmentName, decodeHtmlEntities } from "./attachments-entities.js"
+import { decodeAttachmentNameResult, decodeHtmlEntities } from "./attachments-entities.js"
 import { replacementText } from "./attachments-markdown.js"
 
 interface ScannedHtmlAttribute {
@@ -200,10 +200,12 @@ export const htmlImageReplacements = (
     stripped === undefined ? index : mappedOffset(stripped.map, index)
   const replacements: Replacement[] = []
   for (const image of findHtmlImages(text)) {
-    const name = decodeAttachmentName(
+    const decoded = decodeAttachmentNameResult(
       image.value.slice("attachment:".length),
       false
     )
+    if (!decoded.ok) continue
+    const name = decoded.value
     const resolved = resolve(name)
     if (resolved === undefined) continue
     const imageStart = start + mapOffset(image.start)
