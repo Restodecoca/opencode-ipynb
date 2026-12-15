@@ -33,4 +33,31 @@ describe("helper stderr warnings", () => {
     expect(second.partial.length).toBeLessThanOrEqual(8)
     expect(second.lines.every((line) => line.length <= 8)).toBe(true)
   })
+
+  it("keeps surrogate pairs intact when a line exceeds the rank limit", () => {
+    const prefix = "a".repeat(7999)
+    const withNewline = splitStderrChunk("", `${prefix}\u{1F600}\n`)
+    expect(withNewline.lines).toEqual([prefix])
+    const withoutNewline = splitStderrChunk("", `${prefix}\u{1F600}b`)
+    expect(withoutNewline.lines).toEqual([prefix])
+    expect(withoutNewline.partial).toBe("\u{1F600}b")
+    const wellFormed = (value: string): boolean => {
+      for (let index = 0; index < value.length; index += 1) {
+        const code = value.charCodeAt(index)
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = value.charCodeAt(index + 1)
+          if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+          index += 1
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return false
+        }
+      }
+      return true
+    }
+    const tiny = splitStderrChunk("", "a\u{1F600}b\n", 2)
+    for (const line of tiny.lines) {
+      expect(wellFormed(line)).toBe(true)
+    }
+    expect(wellFormed(tiny.partial)).toBe(true)
+  })
 })

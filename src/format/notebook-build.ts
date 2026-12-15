@@ -105,7 +105,9 @@ export const buildNotebook = (spec: NotebookBuildSpec): NotebookBuildResult => {
   const inferredLanguage = languageFor(kernel)
   const language = explicitKernel
     ? inferredLanguage ??
-      (requestedKernel === existingKernelName ? existingLanguage : undefined)
+      (requestedKernel?.toLowerCase() === existingKernelName.toLowerCase()
+        ? existingLanguage
+        : undefined)
     : existingLanguage ?? inferredLanguage
   const existingDisplay =
     typeof existingKernelSpec.display_name === "string" && !explicitKernel
@@ -140,7 +142,7 @@ export const buildNotebook = (spec: NotebookBuildSpec): NotebookBuildResult => {
   } else if (
     explicitKernel &&
     existingLanguageInfo !== undefined &&
-    existingLanguageInfoName !== kernel
+    existingLanguageInfoName?.toLowerCase() !== kernel.toLowerCase()
   ) {
     delete metadata.language_info
   }

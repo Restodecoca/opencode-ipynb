@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -6,6 +7,7 @@ import { formatNotebookAsPython, parsePercentNotebook } from "../../src/format/n
 import { ipynbImportTool } from "../../src/tools/import.js"
 import { ipynbExportTool } from "../../src/tools/export.js"
 import { changedNotebook, changesCode, diagnosableTools } from "../../src/notebook-hooks.js"
+import { buildServices } from "../../src/services/index.js"
 import type { ToolAskInput, ToolContext } from "../../src/tool.js"
 
 interface AskCall {
@@ -74,6 +76,53 @@ describe("Jupytext percent format", () => {
     )
     expect(() => parsePercentNotebook("# %% tags=[not-json]\nx = 1\n")).toThrow(
       "invalid percent marker metadata value"
+    )
+  })
+
+  it("ignores brackets inside quoted metadata and title brackets", () => {
+    expect(
+      parsePercentNotebook(
+        '# %% title="my [markdown] cell" name="x"\ny = 1\n'
+      )
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "y = 1",
+        metadata: { title: "my [markdown] cell", name: "x" }
+      }
+    ])
+    expect(
+      parsePercentNotebook('# %% title="my [mystery] cell"\ny = 1\n')
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "y = 1",
+        metadata: { title: "my [mystery] cell" }
+      }
+    ])
+    expect(parsePercentNotebook("# %% Model [v2]\nx = 1\n")).toEqual([
+      { cell_type: "code", source: "x = 1" }
+    ])
+    expect(parsePercentNotebook("# %% [md]\n# hi\n")).toEqual([
+      { cell_type: "markdown", source: "hi" }
+    ])
+  })
+
+  it("imports JSON object and dotted marker metadata", () => {
+    expect(
+      parsePercentNotebook(
+        '# %% [markdown] {"tags": ["x"]}\n# hi\n# %% slideshow.slide_type="slide"\nx = 1\n'
+      )
+    ).toEqual([
+      { cell_type: "markdown", source: "hi", metadata: { tags: ["x"] } },
+      {
+        cell_type: "code",
+        source: "x = 1",
+        metadata: { slideshow: { slide_type: "slide" } }
+      }
+    ])
+    expect(() => parsePercentNotebook('# %% {"tags": [}\nx = 1\n')).toThrow(
+      "invalid percent marker metadata object"
     )
   })
 
@@ -347,6 +396,18 @@ describe("ipynb_export percent style", () => {
       )
       expect(rejected.metadata?.error).toBe(true)
       expect(rejected.output).toContain("style is only supported")
+      const services = buildServices(makeContext(dir))
+      const exit = await Effect.runPromiseExit(
+        services.export.export(file, {
+          format: "markdown",
+          style: "percent",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: undefined,
+          maxExportChars: 60_000
+        })
+      )
+      expect(exit._tag).toBe("Failure")
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -357,6 +418,8 @@ describe("ipynb_export percent style", () => {
     expect(changedNotebook("ipynb_import", { filePath: "x" }, {})).toBe(true)
     expect(changesCode("ipynb_create", { hasCodeCells: true })).toBe(true)
     expect(changesCode("ipynb_import", { hasCodeCells: false })).toBe(false)
+    expect(changesCode("ipynb_create", { hasCodeCells: false, overwritten: true })).toBe(true)
+    expect(changesCode("ipynb_import", { hasCodeCells: false, overwritten: true })).toBe(true)
     expect(diagnosableTools.has("ipynb_create")).toBe(true)
     expect(diagnosableTools.has("ipynb_import")).toBe(true)
   })

@@ -371,6 +371,16 @@ describe("ipynb_create", () => {
         language: "R"
       })
       expect(rMeta.language_info).toEqual({ name: "R" })
+      const julia = buildNotebook({
+        kernel: "Julia",
+        metadata: {
+          kernelspec: { name: "julia", display_name: "Julia", language: "julia" },
+          language_info: { name: "julia", file_extension: ".jl" }
+        },
+        cells: []
+      }).notebook.metadata as Record<string, unknown>
+      expect(julia.kernelspec).toMatchObject({ display_name: "Julia", language: "julia" })
+      expect(julia.language_info).toEqual({ name: "julia", file_extension: ".jl" })
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
