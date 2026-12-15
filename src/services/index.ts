@@ -66,6 +66,7 @@ export interface NotebookServices {
 }
 
 const sharedPythonServices = new Map<string, PythonServiceShape>()
+const MAX_SHARED_PYTHON_SERVICES = 32
 
 const getOrCreatePythonService = (opts: {
   readonly pythonPath: string | undefined
@@ -83,6 +84,10 @@ const getOrCreatePythonService = (opts: {
   if (existing) return existing
   const service = makePythonService(opts)
   sharedPythonServices.set(key, service)
+  if (sharedPythonServices.size > MAX_SHARED_PYTHON_SERVICES) {
+    const oldest = sharedPythonServices.keys().next().value
+    if (oldest !== undefined) sharedPythonServices.delete(oldest)
+  }
   return service
 }
 
@@ -148,8 +153,9 @@ export const buildServices = (
   ctx: ToolContext,
   options: BuildServicesOptions = {}
 ): NotebookServices => {
-  const resolved = resolveOptionsFromEnv(ctx.pluginOptions)
-  const envOptionsErrorMessage = envOptionsError
+  const resolvedOptions = resolveOptionsWithError(ctx.pluginOptions)
+  const resolved = resolvedOptions.options
+  const envOptionsErrorMessage = resolvedOptions.error
   const warningSink = options.warningSink
   const pathSvc: PathServiceShape = makePathService({
     directory: ctx.directory,
@@ -237,14 +243,18 @@ const parseResolvedOptions = (value: unknown): PluginOptions => {
 let cachedEnvOptions: { readonly raw: string; readonly value: PluginOptions } | undefined
 const cachedInstanceOptions = new WeakMap<object, PluginOptions>()
 
-let envOptionsError: string | undefined
+export interface ResolvedPluginOptions {
+  readonly options: PluginOptions
+  readonly error?: string | undefined
+}
 
-export const resolveOptionsFromEnv = (instanceOptions?: unknown): PluginOptions => {
+export const resolveOptionsWithError = (
+  instanceOptions?: unknown
+): ResolvedPluginOptions => {
   const raw = process.env.OPENCODE_IPYNB_OPTIONS
   if (raw) {
     if (cachedEnvOptions?.raw === raw) {
-      envOptionsError = undefined
-      return cachedEnvOptions.value
+      return { options: cachedEnvOptions.value }
     }
     try {
       const parsed = JSON.parse(raw) as unknown
@@ -258,26 +268,29 @@ export const resolveOptionsFromEnv = (instanceOptions?: unknown): PluginOptions 
         )
       }
       cachedEnvOptions = { raw, value: safe.data }
-      envOptionsError = undefined
-      return safe.data
+      return { options: safe.data }
     } catch (error) {
-      envOptionsError = error instanceof Error ? error.message : String(error)
-      return instanceOptions !== undefined && instanceOptions !== null
-        ? parseResolvedOptions(instanceOptions)
-        : parsePluginOptions({})
+      const message = error instanceof Error ? error.message : String(error)
+      const options =
+        instanceOptions !== undefined && instanceOptions !== null
+          ? parseResolvedOptions(instanceOptions)
+          : parsePluginOptions({})
+      return { options, error: message }
     }
   }
-  envOptionsError = undefined
   if (instanceOptions !== undefined && instanceOptions !== null) {
     if (typeof instanceOptions === "object") {
       const cached = cachedInstanceOptions.get(instanceOptions)
-      if (cached) return cached
+      if (cached) return { options: cached }
       const value = parseResolvedOptions(instanceOptions)
       cachedInstanceOptions.set(instanceOptions, value)
-      return value
+      return { options: value }
     }
-    return parseResolvedOptions(instanceOptions)
+    return { options: parseResolvedOptions(instanceOptions) }
   }
-  return parsePluginOptions({})
+  return { options: parsePluginOptions({}) }
 }
+
+export const resolveOptionsFromEnv = (instanceOptions?: unknown): PluginOptions =>
+  resolveOptionsWithError(instanceOptions).options
 
