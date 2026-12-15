@@ -49,3 +49,5 @@ coverage/
 # Mutation testing workspaces.
 mutants/
 .stryker-tmp/
+
+native/build/

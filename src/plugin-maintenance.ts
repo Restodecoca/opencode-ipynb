@@ -1,0 +1,50 @@
+import * as os from "node:os"
+import { sanitizeErrorText } from "./utils/markdown-safe.js"
+import { bestEffort, type Warning, type WarningSink } from "./utils/warnings.js"
+import { cleanupVirtualDocuments } from "./virtual-materialize.js"
+import { scavengeStaleDiagnosticTemps } from "./diagnostic-temp.js"
+
+export const MAX_NOTEBOOK_WARNINGS = 50
+
+export const runStartupMaintenance = async (
+  directory: string,
+  scope: object,
+  sink: WarningSink
+): Promise<void> => {
+  await bestEffort(
+    sink,
+    "sidecar-cleanup",
+    "startup virtual documents",
+    () =>
+      cleanupVirtualDocuments(directory, {
+        warningSink: sink,
+        scope
+      })
+  )
+  await bestEffort(
+    sink,
+    "temp-unlink",
+    "startup stale diagnostics temp files",
+    async () => {
+      await scavengeStaleDiagnosticTemps(directory, {
+        warningSink: sink
+      })
+      await scavengeStaleDiagnosticTemps(os.tmpdir(), {
+        warningSink: sink
+      })
+    }
+  )
+}
+
+export const logPluginWarnings = (
+  warnings: ReadonlyArray<Warning>
+): void => {
+  for (const warning of warnings.slice(-MAX_NOTEBOOK_WARNINGS)) {
+    console.warn(
+      `[opencode-ipynb] ${warning.source}: ${sanitizeErrorText(warning.message)}` +
+        (warning.detail === undefined
+          ? ""
+          : ` (${sanitizeErrorText(warning.detail)})`)
+    )
+  }
+}

@@ -18,6 +18,58 @@ import type {
 import { canonicalDiagnosticPath } from "./diagnostic-temp.js"
 
 const MAX_ERRORS = 20
+const MAX_OUTPUT_DETAIL = 500
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
+const outputDetail = (value: string): string => {
+  const cleaned = sanitizeInline(value).trim()
+  return cleaned.length > MAX_OUTPUT_DETAIL
+    ? `${cleaned.slice(0, MAX_OUTPUT_DETAIL)}... (truncated)`
+    : cleaned
+}
+
+const isPyrightOutput = (value: unknown): value is PyrightOutput => {
+  if (!isRecord(value)) return false
+  const general = value.generalDiagnostics
+  if (general !== undefined) {
+    if (!Array.isArray(general)) return false
+    for (const item of general) {
+      if (!isRecord(item)) return false
+      if (typeof item.file !== "string") return false
+      if (typeof item.message !== "string") return false
+      if (item.severity !== undefined && typeof item.severity !== "string") return false
+      if (item.rule !== undefined && typeof item.rule !== "string") return false
+      if (item.range !== undefined) {
+        if (!isRecord(item.range) || !isRecord(item.range.start)) return false
+        const start = item.range.start
+        if (typeof start.line !== "number" || typeof start.character !== "number") {
+          return false
+        }
+        if (item.range.end !== undefined) {
+          if (!isRecord(item.range.end)) return false
+          if (
+            typeof item.range.end.line !== "number" ||
+            typeof item.range.end.character !== "number"
+          ) {
+            return false
+          }
+        }
+      }
+    }
+  }
+  if (value.summary !== undefined) {
+    if (!isRecord(value.summary)) return false
+    if (
+      value.summary.filesAnalyzed !== undefined &&
+      typeof value.summary.filesAnalyzed !== "number"
+    ) {
+      return false
+    }
+  }
+  return true
+}
 
 const formatDiagnostics = (
   diagnostics: ReadonlyArray<NotebookDiagnostic>,
@@ -180,15 +232,48 @@ export const runPyrightDiagnostics = async (params: {
   if (outcome.timedOut) {
     return { filePath, diagnostics: [], text: "", skipped: "timeout" }
   }
-  if (outcome.code !== null && outcome.code > 1) {
+  const invalidOutput = (
+    reason: string,
+    detail?: string
+  ): NotebookDiagnosticsResult => {
+    record({
+      source: "python-probe",
+      message: reason,
+      ...(detail === undefined ? {} : { detail })
+    })
     return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
   }
-  let parsed: PyrightOutput
+  const stderr = outputDetail(outcome.stderr)
+  if (outcome.code === null) {
+    return invalidOutput(
+      "pyright exited without a status code",
+      stderr.length === 0 ? undefined : `stderr: ${stderr}`
+    )
+  }
+  if (outcome.code !== 0 && outcome.code !== 1) {
+    return invalidOutput(
+      `pyright exited with unexpected status ${outcome.code}`,
+      stderr.length === 0 ? undefined : `stderr: ${stderr}`
+    )
+  }
+  if (stderr.length > 0) {
+    return invalidOutput("pyright wrote unexpected stderr output", stderr)
+  }
+  let parsedValue: unknown
   try {
-    parsed = JSON.parse(outcome.stdout) as PyrightOutput
-  } catch {
+    parsedValue = JSON.parse(outcome.stdout)
+  } catch (error) {
+    record({
+      source: "python-probe",
+      message: "pyright returned malformed JSON",
+      detail: error instanceof Error ? error.message : String(error)
+    })
     return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
   }
+  if (!isPyrightOutput(parsedValue)) {
+    return invalidOutput("pyright returned invalid JSON output shape")
+  }
+  const parsed = parsedValue
   const analyzed = parsed.summary?.filesAnalyzed
   if (typeof analyzed === "number" && analyzed === 0) {
     return { filePath, diagnostics: [], text: "", skipped: "not-analyzed" }
@@ -246,14 +331,6 @@ export const runPyrightDiagnostics = async (params: {
           : item.message,
       ...(item.rule === undefined ? {} : { rule: item.rule.slice(0, 200) })
     })
-  }
-  if (
-    diagnostics.length === 0 &&
-    /config[\s\S]{0,120}(error|must|invalid|unrecognized|unsupported)/i.test(
-      outcome.stderr
-    )
-  ) {
-    return { filePath, diagnostics: [], text: "", skipped: "invalid-output" }
   }
   const displayPath = options.displayPath ?? filePath
   return {

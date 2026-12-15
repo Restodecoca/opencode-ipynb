@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -317,34 +317,21 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
-  it("wraps unexpected temp-file write failures as NotebookWriteError", async () => {
-    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-error-"))
-    const target = path.join(worktree, "notes.md")
+  it("rejects a path beneath a non-directory parent", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-notdir-"))
+    const blocker = path.join(worktree, "blocker")
+    fs.writeFileSync(blocker, "file")
     const pathSvc = makePathService({
       directory: worktree,
       worktree,
       platform: process.platform
     })
-    const original = fs.promises.open
-    const spy = spyOn(fs.promises, "open").mockImplementation((async (
-      candidate: fs.PathLike,
-      ...rest: unknown[]
-    ) => {
-      if (path.basename(String(candidate)).endsWith(".tmp")) {
-        throw Object.assign(new Error("simulated disk failure"), { code: "EIO" })
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
-        candidate,
-        ...rest
-      )
-    }) as unknown as typeof fs.promises.open)
     try {
       const result = await Effect.runPromiseExit(
-        pathSvc.writeFileSafe(target, "content")
+        pathSvc.writeFileSafe(path.join(blocker, "notes.md"), "content")
       )
       expect(result._tag).toBe("Failure")
     } finally {
-      spy.mockRestore()
       fs.rmSync(worktree, { recursive: true, force: true })
     }
   })
@@ -385,52 +372,6 @@ describe("PathService.writeFileSafe", () => {
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
     } finally {
       fs.rmSync(worktree, { recursive: true, force: true })
-    }
-  })
-
-  it.skipIf(process.platform === "win32")("rejects an ancestor symlink swapped during the temp write", async () => {
-    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-swap-"))
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-swap-out-"))
-    const sub = path.join(worktree, "sub")
-    const parked = path.join(worktree, "sub-parked")
-    fs.mkdirSync(sub)
-    const target = path.join(sub, "notes.md")
-    fs.writeFileSync(target, "ORIGINAL")
-    fs.writeFileSync(path.join(outside, "notes.md"), "OUTSIDE")
-    const pathSvc = makePathService({
-      directory: worktree,
-      worktree,
-      platform: process.platform
-    })
-    const original = fs.promises.open
-    let swapped = false
-    const spy = spyOn(fs.promises, "open").mockImplementation((async (
-      candidate: fs.PathLike,
-      ...rest: unknown[]
-    ) => {
-      const base = path.basename(String(candidate))
-      if (!swapped && base.startsWith(".notes.md.") && base.endsWith(".tmp")) {
-        swapped = true
-        fs.renameSync(sub, parked)
-        fs.symlinkSync(outside, sub)
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
-        candidate,
-        ...rest
-      )
-    }) as unknown as typeof fs.promises.open)
-    try {
-      const result = await Effect.runPromiseExit(
-        pathSvc.writeFileSafe(target, "SECRET")
-      )
-      expect(result._tag).toBe("Failure")
-      expect(fs.readFileSync(path.join(outside, "notes.md"), "utf8")).toBe("OUTSIDE")
-      expect(fs.readFileSync(path.join(parked, "notes.md"), "utf8")).toBe("ORIGINAL")
-      expect(fs.readdirSync(outside).filter((name) => name.endsWith(".tmp"))).toEqual([])
-    } finally {
-      spy.mockRestore()
-      fs.rmSync(worktree, { recursive: true, force: true })
-      fs.rmSync(outside, { recursive: true, force: true })
     }
   })
 

@@ -15,8 +15,9 @@ import { samePhysicalPath } from "../helpers.js"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { DEFAULT_NOTEBOOK_FORMAT } from "../../src/utils/json.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
+import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
 
-const fsp = fs.promises
+import { sidecarCleanupOps } from "../../src/virtual-materialize-cleanup.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -387,47 +388,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("records a warning when the write-path realpath probe fails", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-write-realpath-"))
-    const file = path.join(dir, "n.ipynb")
-    fs.writeFileSync(file, JSON.stringify(notebook))
-    const original = fsp.realpath
-    const spy = spyOn(fsp, "realpath").mockImplementation(((
-      target: fs.PathLike,
-      ...rest: unknown[]
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(file)) {
-        return Promise.reject(
-          Object.assign(new Error("cannot resolve notebook"), { code: "EACCES" })
-        )
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<string>)(
-        target,
-        ...rest
-      )
-    }) as unknown as typeof fsp.realpath)
-    restore.push(() => spy.mockRestore())
-    const sink = makeWarningSink()
-    const svc = makeNotebookFileService({ worktree: dir, warningSink: sink })
-    try {
-      await Effect.runPromise(
-        svc.writeAtomic(file, {
-          ...notebook,
-          cells: [{ ...notebook.cells[0]!, source: "x = 2" }]
-        } as unknown as NotebookRaw)
-      )
-      const warnings = sink.drain()
-      const pathWarnings = warnings.filter(
-        (warning) => warning.source === "path-resolution"
-      )
-      expect(pathWarnings.length).toBeGreaterThanOrEqual(1)
-      expect(pathWarnings.some((warning) => (warning.detail ?? "").includes("n.ipynb"))).toBe(true)
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it("announces a fallback rewrite through the warning sink", async () => {
+  it("refuses to rewrite an existing malformed notebook instead of falling back", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-fallback-"))
     const file = path.join(dir, "n.ipynb")
     const broken = `{ not json`
@@ -435,7 +396,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     const sink = makeWarningSink()
     const svc = makeNotebookFileService({ worktree: dir, warningSink: sink })
     try {
-      const outcome = await Effect.runPromise(
+      const exit = await Effect.runPromiseExit(
         svc.writeAtomic(file, {
           ...notebook,
           cells: [{ ...notebook.cells[0]!, source: "x = 2" }]
@@ -444,47 +405,30 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
           previousText: broken
         })
       )
-      expect(outcome.mode).toBe("fallback")
-      expect(outcome.reason).toBe("parse-failed")
-      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toBeDefined()
-      const warnings = sink.drain()
-      expect(warnings.length).toBe(1)
-      expect(warnings[0]?.source).toBe("json-patch")
-      expect(warnings[0]?.message).toContain("rewritten from scratch")
-      expect(warnings[0]?.message).toContain("parse-failed")
+      expect(exit._tag).toBe("Failure")
+      const error = exit._tag === "Failure" ? Cause.findErrorOption(exit.cause) : undefined
+      const failure = error?._tag === "Some" ? error.value : undefined
+      expect(failure).toBeInstanceOf(NotebookValidationError)
+      expect((failure as { message?: string }).message ?? "").toContain("not valid JSON")
+      expect(fs.readFileSync(file, "utf8")).toBe(broken)
+      expect(sink.drain()).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it("records a warning when the write-path stat probe fails", async () => {
+  it("reports native write failures without rewriting the target", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-write-stat-"))
-    const file = path.join(dir, "n.ipynb")
-    const original = fsp.stat
-    const spy = spyOn(fsp, "stat").mockImplementation(((
-      target: fs.PathLike,
-      ...rest: unknown[]
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(file)) {
-        return Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" }))
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
-        target,
-        ...rest
-      )
-    }) as unknown as typeof fsp.stat)
-    restore.push(() => spy.mockRestore())
+    const target = path.join(dir, "n.ipynb")
+    fs.mkdirSync(target)
     const sink = makeWarningSink()
     const svc = makeNotebookFileService({ worktree: dir, warningSink: sink })
     try {
       const exit = await Effect.runPromiseExit(
-        svc.writeAtomic(file, notebook as unknown as NotebookRaw)
+        svc.writeAtomic(target, notebook as unknown as NotebookRaw)
       )
       expect(exit._tag).toBe("Failure")
-      const error = exit._tag === "Failure" ? Cause.findErrorOption(exit.cause) : undefined
-      const failure = error?._tag === "Some" ? error.value : undefined
-      expect(failure).toBeInstanceOf(NotebookValidationError)
-      expect((failure as { message?: string }).message).toContain("could not be read")
+      expect(fs.statSync(target).isDirectory()).toBe(true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -690,41 +634,15 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     expect(sink.drain()).toEqual([])
   })
 
-  it.skipIf(process.platform === "win32")("records a leftover sidecar temp file when the write fails", async () => {
+  it.skipIf(process.platform === "win32")("removes the sidecar temp when the rename hook fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-sidecar-tmp-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
-    const originalRm = fs.promises.rm
-    const rmSpy = spyOn(fs.promises, "rm").mockImplementation(((
-      target: fs.PathLike,
-      options?: unknown
-    ) => {
-      if (String(target).includes("opencode-ipynb-lsp-")) {
-        return Promise.reject(
-          Object.assign(new Error("busy"), { code: "EBUSY" })
-        )
-      }
-      return (originalRm as unknown as (...args: unknown[]) => Promise<void>)(
-        target,
-        options
-      )
-    }) as unknown as typeof fs.promises.rm)
-    restore.push(() => rmSpy.mockRestore())
-    const originalRename = fs.promises.rename
-    const renameSpy = spyOn(fs.promises, "rename").mockImplementation(((
-      from: fs.PathLike,
-      to: fs.PathLike
-    ) => {
-      if (String(to).includes("opencode-ipynb-lsp-")) {
-        return Promise.reject(
-          Object.assign(new Error("rename refused"), { code: "EPERM" })
-        )
-      }
-      return originalRename(from, to)
-    }) as unknown as typeof fs.promises.rename)
-    restore.push(() => renameSpy.mockRestore())
     const sink = makeWarningSink()
+    setBeforeRenameHook(() => {
+      throw new Error("rename refused")
+    })
     try {
       let message = ""
       try {
@@ -733,13 +651,9 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
         message = error instanceof Error ? error.message : String(error)
       }
       expect(message).toContain("rename refused")
-      const warnings = sink.drain()
-      expect(warnings).toHaveLength(1)
-      expect(warnings[0]?.source).toBe("temp-unlink")
-      expect(warnings[0]?.detail).toContain(".tmp")
-      const leftovers = fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))
-      expect(leftovers).toHaveLength(1)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
     } finally {
+      setBeforeRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -750,21 +664,15 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     fs.writeFileSync(file, JSON.stringify(notebook))
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     const materialized = await materializeVirtualDocument(document, dir)
-    const original = fs.promises.rm
-    const spy = spyOn(fs.promises, "rm").mockImplementation(((
-      target: fs.PathLike,
-      options?: unknown
-    ) => {
-      if (String(target).includes(path.basename(materialized.path))) {
-        return Promise.reject(
-          Object.assign(new Error("busy"), { code: "EBUSY" })
-        )
+    const original = sidecarCleanupOps.unlink
+    const spy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
+      async (dir, name) => {
+        if (name.includes(path.basename(materialized.path))) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        return original(dir, name)
       }
-      return (original as unknown as (...args: unknown[]) => Promise<void>)(
-        target,
-        options
-      )
-    }) as unknown as typeof fs.promises.rm)
+    )
     restore.push(() => spy.mockRestore())
     const sink = makeWarningSink()
     try {

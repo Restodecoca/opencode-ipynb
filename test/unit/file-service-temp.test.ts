@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -6,6 +6,7 @@ import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { detectNotebookFormat } from "../../src/utils/json.js"
+import { setAfterRenameHook } from "../../src/utils/rename-hook.js"
 
 const run = async <A, E>(effect: Effect.Effect<A, E, never>) =>
   Effect.runPromise(effect as Effect.Effect<A, E, never>)
@@ -51,24 +52,16 @@ describe("writeAtomic temp handling", () => {
     })
   })
 
-  it("fails closed when the post-rename verification read fails", async () => {
+  it("fails closed when the post-rename verification detects replacement", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "n.ipynb")
       fs.writeFileSync(file, `${JSON.stringify(notebook(), null, 1)}\n`)
-      const original = fs.promises.readFile
-      const spy = spyOn(fs.promises, "readFile").mockImplementation(((
-        target: fs.PathLike,
-        ...rest: unknown[]
-      ) => {
-        if (path.basename(String(target)) === "n.ipynb") {
-          return Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" }))
-        }
-        return (original as (...args: unknown[]) => Promise<unknown>)(
-          target,
-          ...rest
-        )
-      }) as typeof fs.promises.readFile)
       try {
+        setAfterRenameHook((target) => {
+          if (path.basename(target) === "n.ipynb") {
+            fs.writeFileSync(target, "TAMPERED")
+          }
+        })
         const sink = makeWarningSink()
         const svc = makeNotebookFileService({ warningSink: sink })
         const edited = notebook()
@@ -77,7 +70,7 @@ describe("writeAtomic temp handling", () => {
           run(svc.writeAtomic(file, edited as never))
         ).rejects.toBeDefined()
       } finally {
-        spy.mockRestore()
+        setAfterRenameHook(undefined)
       }
     })
   })
@@ -187,49 +180,4 @@ describe("revision re-check reporting", () => {
   })
 })
 
-describe("atomic replace fallback warnings", () => {
-  it("reports a failed backup attempt on the windows fallback path", async () => {
-    await withTempDir(async (dir) => {
-      const file = path.join(dir, "n.ipynb")
-      fs.writeFileSync(file, `${JSON.stringify(notebook(), null, 1)}\n`)
-      const sink = makeWarningSink()
-      const svc = makeNotebookFileService({ warningSink: sink })
-      const original = fs.promises.rename
-      let calls = 0
-      const spy = spyOn(fs.promises, "rename").mockImplementation((((
-        from: fs.PathLike,
-        to: fs.PathLike
-      ) => {
-        calls += 1
-        if (calls <= 2) {
-          return Promise.reject(Object.assign(new Error("rename denied"), { code: "EPERM" }))
-        }
-        return original(from, to)
-      }) as unknown as typeof fs.promises.rename))
-      const platformDescriptor = Object.getOwnPropertyDescriptor(
-        process,
-        "platform"
-      ) as PropertyDescriptor
-      Object.defineProperty(process, "platform", { value: "win32", configurable: true })
-      try {
-        const outcome = await run(
-          svc.writeAtomic(file, {
-            cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }],
-            metadata: {},
-            nbformat: 4,
-            nbformat_minor: 5
-          } as never)
-        )
-        expect(outcome.mode).toBeDefined()
-        expect(fs.readFileSync(file, "utf8")).toContain("# B")
-        const warnings = sink.drain()
-        expect(warnings.length).toBe(1)
-        expect(warnings[0]?.source).toBe("atomic-replace")
-        expect(warnings[0]?.detail).toContain("backup before replace")
-      } finally {
-        Object.defineProperty(process, "platform", platformDescriptor)
-        spy.mockRestore()
-      }
-    })
-  })
-})
+

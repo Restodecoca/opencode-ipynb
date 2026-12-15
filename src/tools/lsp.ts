@@ -19,7 +19,8 @@ import {
 import { loadNotebookDocument } from "../load-document.js"
 import {
   materializeVirtualDocument,
-  materializedPath
+  materializedPath,
+  sidecarLeasePath
 } from "../virtual-materialize.js"
 import { probePythonPath } from "../plugin-options.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
@@ -141,11 +142,26 @@ export const ipynbLspTool = tool({
           [context.directory, context.worktree],
           { scope: context.pluginScope }
         )
+        const leasePath = await sidecarLeasePath(context.directory, {
+          ...(context.warningSink === undefined
+            ? {}
+            : { warningSink: context.warningSink }),
+          ...(context.pluginScope === undefined
+            ? {}
+            : { scope: context.pluginScope })
+        })
+        const leasePaths =
+          leasePath === undefined
+            ? []
+            : await permissionAliases(leasePath, [context.directory, context.worktree], {
+                scope: context.pluginScope
+              })
+        const editPaths = [...new Set([...sidecarPaths, ...leasePaths])]
         try {
           await context.ask({
             permission: "edit",
-            patterns: [...sidecarPaths],
-            always: [...sidecarPaths],
+            patterns: editPaths,
+            always: editPaths,
             metadata: { filePath: absolute, operation: "materialize" }
           })
         } catch (err) {
@@ -353,7 +369,10 @@ export const ipynbLspTool = tool({
             filePath: absolute,
             notebookDiagnostics: [],
             skipped: result.skipped,
-            error: result.skipped !== "pyright-not-found"
+            error: result.skipped !== "pyright-not-found",
+            ...(result.warnings === undefined
+              ? {}
+              : { warnings: result.warnings })
           }
         }
       }

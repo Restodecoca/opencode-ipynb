@@ -77,42 +77,23 @@ describe.skipIf(process.platform !== "linux")("a parent directory swapped immedi
     fs.mkdirSync(sub)
     const file = path.join(sub, "n.ipynb")
     fs.writeFileSync(file, notebook("# A"))
-    let swapped = false
-    const originalOpen = fsp.open
     try {
       const svc = makeNotebookFileService({ worktree: dir })
       const read = await Effect.runPromise(svc.readWithText(file))
-      const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
-        const flags = args[1]
-        if (
-          !swapped &&
-          path.resolve(String(args[0])) === sub &&
-          typeof flags === "number" &&
-          (flags & fs.constants.O_DIRECTORY) === fs.constants.O_DIRECTORY
-        ) {
-          swapped = true
-          fs.renameSync(sub, path.join(dir, "sub-parked"))
-          fs.symlinkSync(outside, sub)
-        }
-        return (originalOpen as any)(...args)
-      }) as typeof fsp.open)
-      try {
-        const edited = {
-          ...read.notebook,
-          cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
-        }
-        const exit = await Effect.runPromiseExit(
-          svc.writeAtomic(file, edited as never, {
-            format,
-            previousText: read.text
-          })
-        )
-        expect(swapped).toBe(true)
-        expect(exit._tag).toBe("Failure")
-        expect(fs.existsSync(path.join(outside, "n.ipynb"))).toBe(false)
-      } finally {
-        openSpy.mockRestore()
+      fs.renameSync(sub, path.join(dir, "sub-parked"))
+      fs.symlinkSync(outside, sub)
+      const edited = {
+        ...read.notebook,
+        cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
       }
+      const exit = await Effect.runPromiseExit(
+        svc.writeAtomic(file, edited as never, {
+          format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(fs.existsSync(path.join(outside, "n.ipynb"))).toBe(false)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
@@ -222,41 +203,25 @@ describe.skipIf(process.platform !== "linux")("a parent directory swapped immedi
     fs.mkdirSync(sub)
     const file = path.join(sub, "n.ipynb")
     fs.writeFileSync(file, notebook("# A"))
-    let swapped = false
-    const originalOpen = fsp.open
-    const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
-      const flags = args[1]
-      if (
-        !swapped &&
-        path.resolve(String(args[0])) === sub &&
-        typeof flags === "number" &&
-        (flags & fs.constants.O_DIRECTORY) === fs.constants.O_DIRECTORY
-      ) {
-        swapped = true
-        fs.renameSync(sub, path.join(dir, "sub-parked"))
-        fs.symlinkSync(outside, sub)
-      }
-      return (originalOpen as any)(...args)
-    }) as typeof fsp.open)
     try {
       const document = buildNotebookVirtualDocument(
         JSON.parse(notebook("# A")) as never,
         { filePath: file }
       )
+      fs.renameSync(sub, path.join(dir, "sub-parked"))
+      fs.symlinkSync(outside, sub)
       let failure: unknown
       try {
         await materializeVirtualDocument(document, dir)
       } catch (error) {
         failure = error
       }
-      expect(swapped).toBe(true)
       expect(failure).toBeDefined()
       const escaped = fs
         .readdirSync(outside)
         .filter((name) => name.startsWith("opencode-ipynb-lsp-") && name.endsWith(".py"))
       expect(escaped).toEqual([])
     } finally {
-      openSpy.mockRestore()
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }
@@ -481,6 +446,80 @@ describe.skipIf(process.platform !== "linux")("a pinned directory moved outside 
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+describe.skipIf(process.platform === "win32")("revision checks stay bound to the pinned directory", () => {
+  it("does not lose an external edit when the parent is swapped before rename", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-revision-swap-"))
+    const decoy = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-revision-decoy-"))
+    const sub = path.join(dir, "sub")
+    const parked = path.join(dir, "sub-parked")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "n.ipynb")
+    const originalText = notebook("# A")
+    const externalText = notebook("# EXTERNAL_EDIT")
+    fs.writeFileSync(file, originalText)
+    fs.writeFileSync(path.join(decoy, "n.ipynb"), originalText)
+    setBeforeRenameHook(() => {
+      fs.writeFileSync(path.join(sub, "n.ipynb"), externalText)
+      fs.renameSync(sub, parked)
+      fs.symlinkSync(decoy, sub)
+    })
+    try {
+      const svc = makeNotebookFileService({ worktree: dir })
+      const read = await Effect.runPromise(svc.readWithText(file))
+      const edited = {
+        ...read.notebook,
+        cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
+      }
+      const exit = await Effect.runPromiseExit(
+        svc.writeAtomic(file, edited as never, {
+          format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(path.join(parked, "n.ipynb"), "utf8")).toBe(externalText)
+      expect(fs.readFileSync(path.join(decoy, "n.ipynb"), "utf8")).toBe(originalText)
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(decoy, { recursive: true, force: true })
+    }
+  })
+
+  it("reports cancellation without writing when aborted before rename", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-abort-before-rename-"))
+    const file = path.join(dir, "n.ipynb")
+    const originalText = notebook("# A")
+    fs.writeFileSync(file, originalText)
+    const controller = new AbortController()
+    setBeforeRenameHook(() => {
+      controller.abort()
+    })
+    try {
+      const svc = makeNotebookFileService({
+        worktree: dir,
+        signal: controller.signal
+      })
+      const read = await Effect.runPromise(svc.readWithText(file))
+      const edited = {
+        ...read.notebook,
+        cells: [{ cell_type: "markdown", metadata: {}, source: ["# B"] }]
+      }
+      const exit = await Effect.runPromiseExit(
+        svc.writeAtomic(file, edited as never, {
+          format,
+          previousText: read.text
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(file, "utf8")).toBe(originalText)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })

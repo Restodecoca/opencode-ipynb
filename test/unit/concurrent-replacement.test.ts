@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import { Cause, Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -6,7 +6,6 @@ import * as path from "node:path"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { setAfterRenameHook } from "../../src/utils/rename-hook.js"
-import { samePhysicalPath } from "../helpers.js"
 
 const notebook = (source: string): string =>
   `${JSON.stringify(
@@ -71,30 +70,15 @@ describe("concurrent replacement detection", () => {
       ensureAscii: false,
       trailingNewline: true
     }
-    const original = fs.promises.rename
-    let injected = false
     let inodeBefore: number | undefined
     let inodeAfter: number | undefined
-    const spy = spyOn(fs.promises, "rename").mockImplementation(((
-      from: fs.PathLike,
-      to: fs.PathLike
-    ) => {
-      return original(from, to).then((result) => {
-        // The implementation renames to the realpath-resolved target: on
-        // macOS the temp dir is a symlink and on Windows it is an 8.3 short
-        // name, so the resolved spelling differs from the lexical one. Match
-        // what the target denotes instead of how it is spelled. The temp's
-        // own move (to a not-yet-existing name) fails the stat check and is
-        // skipped, so only the final rename can inject.
-        if (!injected && samePhysicalPath(String(to), file)) {
-          injected = true
-          inodeBefore = fs.statSync(file).ino
-          fs.writeFileSync(file, notebook("# IN-PLACE"))
-          inodeAfter = fs.statSync(file).ino
-        }
-        return result
-      })
-    }) as unknown as typeof fs.promises.rename)
+    setAfterRenameHook((target) => {
+      if (target === file) {
+        inodeBefore = fs.statSync(file).ino
+        fs.writeFileSync(file, notebook("# IN-PLACE"))
+        inodeAfter = fs.statSync(file).ino
+      }
+    })
     try {
       const svc = makeNotebookFileService({ worktree: dir })
       const exit = await Effect.runPromiseExit(
@@ -113,7 +97,7 @@ describe("concurrent replacement detection", () => {
       }
       expect(fs.readFileSync(file, "utf8")).toBe(notebook("# IN-PLACE"))
     } finally {
-      spy.mockRestore()
+      setAfterRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -131,23 +115,13 @@ describe("concurrent replacement detection", () => {
       ensureAscii: false,
       trailingNewline: true
     }
-    const original = fs.promises.rename
-    let injected = false
-    const spy = spyOn(fs.promises, "rename").mockImplementation(((
-      from: fs.PathLike,
-      to: fs.PathLike
-    ) => {
-      return original(from, to).then((result) => {
-        // Same as above: match the resolved target physically, not lexically.
-        if (!injected && samePhysicalPath(String(to), file)) {
-          injected = true
-          const competitor = path.join(dir, "competitor.tmp")
-          fs.writeFileSync(competitor, notebook("# COMPETITOR"))
-          return original(competitor, to).then(() => result)
-        }
-        return result
-      })
-    }) as unknown as typeof fs.promises.rename)
+    setAfterRenameHook((target) => {
+      if (target === file) {
+        const competitor = path.join(dir, "competitor.tmp")
+        fs.writeFileSync(competitor, notebook("# COMPETITOR"))
+        fs.renameSync(competitor, file)
+      }
+    })
     try {
       const svc = makeNotebookFileService({ worktree: dir })
       const exit = await Effect.runPromiseExit(
@@ -166,8 +140,9 @@ describe("concurrent replacement detection", () => {
       }
       expect(fs.readFileSync(file, "utf8")).toBe(notebook("# COMPETITOR"))
     } finally {
-      spy.mockRestore()
+      setAfterRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
 })

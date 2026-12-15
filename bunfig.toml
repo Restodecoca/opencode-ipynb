@@ -1,4 +1,5 @@
 [test]
+preload = ["./scripts/test-preload.ts"]
 pathIgnorePatterns = [
   "mutants/**",
   ".stryker-tmp/**"

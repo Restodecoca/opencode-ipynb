@@ -24,7 +24,8 @@ import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
   materializedPath,
-  refreshMaterializedDocument
+  refreshMaterializedDocument,
+  sidecarLeasePath
 } from "./virtual-materialize.js"
 import { NotebookRpc } from "./rpc.js"
 import {
@@ -34,6 +35,11 @@ import {
   type Warning,
   type WarningSink
 } from "./utils/warnings.js"
+import {
+  MAX_NOTEBOOK_WARNINGS,
+  logPluginWarnings,
+  runStartupMaintenance
+} from "./plugin-maintenance.js"
 import { v2ToolRegistrations } from "./registrations.js"
 import {
   appendResultText,
@@ -43,8 +49,6 @@ import {
   toolName,
   type MutableResult
 } from "./notebook-hooks.js"
-
-const MAX_NOTEBOOK_WARNINGS = 50
 
 const attachNotebookWarnings = (
   result: MutableResult | undefined,
@@ -74,6 +78,13 @@ const plugin: Plugin.Plugin = {
       effectiveOptions,
       rememberSessionLocation
     )
+    const startupSink = makeWarningSink()
+    await runStartupMaintenance(
+      context.location.directory,
+      context,
+      startupSink
+    )
+    logPluginWarnings(startupSink.drain())
 
     const pluginLocation: { directory: string; worktree: string } = {
       directory: context.location.directory,
@@ -194,6 +205,19 @@ const plugin: Plugin.Plugin = {
             [location.directory, location.worktree],
             { scope: context }
           )
+          const leasePath = await sidecarLeasePath(location.directory, {
+            warningSink: sink,
+            scope: context
+          })
+          const leasePaths =
+            leasePath === undefined
+              ? []
+              : await permissionAliases(
+                  leasePath,
+                  [location.directory, location.worktree],
+                  { scope: context }
+                )
+          const editPaths = [...new Set([...sidecarPaths, ...leasePaths])]
           await context.permission.assert({
             sessionID: event.sessionID,
             agent: event.agent,
@@ -203,8 +227,8 @@ const plugin: Plugin.Plugin = {
               id: event.id
             },
             action: "edit",
-            resources: [...sidecarPaths],
-            save: [...sidecarPaths],
+            resources: editPaths,
+            save: editPaths,
             metadata: {
               filePath: document.filePath,
               operation: "materialize-refresh"
@@ -454,14 +478,7 @@ const plugin: Plugin.Plugin = {
         } finally {
           clearPermissionAliases(context)
           clearReadIdentities(context)
-          for (const warning of sink.drain().slice(-MAX_NOTEBOOK_WARNINGS)) {
-            console.warn(
-              `[opencode-ipynb] ${warning.source}: ${sanitizeErrorText(warning.message)}` +
-                (warning.detail === undefined
-                  ? ""
-                  : ` (${sanitizeErrorText(warning.detail)})`)
-            )
-          }
+          logPluginWarnings(sink.drain())
           await disposeSharedKernelManager(context)
         }
       })()

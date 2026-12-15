@@ -10,6 +10,10 @@ import {
   diagnosticTempPath,
   sanitizeNotebookText
 } from "../../src/notebook-diagnostics.js"
+import {
+  MAX_DIAGNOSTIC_TEMP_AGE_MS,
+  scavengeStaleDiagnosticTemps
+} from "../../src/diagnostic-temp.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const notebook = {
@@ -440,6 +444,39 @@ sys.stdout.buffer.flush()
     }
   })
 
+  it.skipIf(process.platform === "win32")("scavenges old safe diagnostics temp files without deleting fresh or unsafe ones", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-scavenge-"))
+    const stale = path.join(dir, "opencode-ipynb-diag-0123456789abcdef.py")
+    const fresh = path.join(dir, "opencode-ipynb-diag-fedcba9876543210.py")
+    const loose = path.join(dir, "opencode-ipynb-diag-aaaaaaaaaaaaaaaa.py")
+    const target = path.join(dir, "victim.txt")
+    const link = path.join(dir, "opencode-ipynb-diag-bbbbbbbbbbbbbbbb.py")
+    fs.writeFileSync(stale, "stale")
+    fs.writeFileSync(fresh, "fresh")
+    fs.writeFileSync(loose, "loose")
+    fs.writeFileSync(target, "keep")
+    fs.symlinkSync(target, link)
+    fs.chmodSync(stale, 0o600)
+    fs.chmodSync(fresh, 0o600)
+    fs.chmodSync(loose, 0o644)
+    const old = new Date(Date.now() - MAX_DIAGNOSTIC_TEMP_AGE_MS - 60_000)
+    fs.utimesSync(stale, old, old)
+    fs.utimesSync(loose, old, old)
+    fs.utimesSync(link, old, old)
+    const sink = makeWarningSink()
+    try {
+      await scavengeStaleDiagnosticTemps(dir, { warningSink: sink })
+      expect(fs.existsSync(stale)).toBe(false)
+      expect(fs.existsSync(fresh)).toBe(true)
+      expect(fs.existsSync(loose)).toBe(true)
+      expect(fs.readFileSync(target, "utf8")).toBe("keep")
+      expect(fs.existsSync(link)).toBe(true)
+      expect(sink.drain()).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("never deletes a caller-supplied temp path it did not create", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-existing-"))
     const file = path.join(dir, "notebook.ipynb")
@@ -491,6 +528,65 @@ sys.stdout.buffer.flush()
       "utf8"
     )
     fs.chmodSync(script, 0o755)
+    fs.writeFileSync(file, "{}")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const sink = makeWarningSink()
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        pyrightPath: script,
+        warningSink: sink
+      })
+      expect(result.skipped).toBe("invalid-output")
+      expect(result.text).toBe("")
+      const warnings = sink.drain()
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]?.source).toBe("python-probe")
+      expect(warnings[0]?.detail).toContain("Config \"include\" entry must contain an array.")
+      expect(result.warnings).toEqual(warnings)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("reports unexpected stderr without guessing a config category", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-stderr-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const script = path.join(dir, "stderr-pyright")
+    fs.writeFileSync(
+      script,
+      '#!/bin/sh\necho \'unexpected diagnostic warning\' >&2\necho \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'\nexit 0\n',
+      "utf8"
+    )
+    fs.chmodSync(script, 0o755)
+    fs.writeFileSync(file, "{}")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        pyrightPath: script
+      })
+      expect(result.skipped).toBe("invalid-output")
+      expect(result.warnings?.[0]?.message).toContain("stderr")
+      expect(result.warnings?.[0]?.detail).toContain("unexpected diagnostic warning")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("reports malformed JSON as invalid output with a warning", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-malformed-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const script = path.join(dir, "malformed-pyright")
+    fs.writeFileSync(
+      script,
+      '#!/bin/sh\necho \'{"generalDiagnostics": [\'\nexit 0\n',
+      "utf8"
+    )
+    fs.chmodSync(script, 0o755)
+    fs.writeFileSync(file, "{}")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       const result = await diagnoseNotebook({
@@ -500,6 +596,33 @@ sys.stdout.buffer.flush()
       })
       expect(result.skipped).toBe("invalid-output")
       expect(result.text).toBe("")
+      expect(result.warnings?.[0]?.source).toBe("python-probe")
+      expect(result.warnings?.[0]?.message).toContain("malformed JSON")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("reports malformed JSON shapes as invalid output", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-shape-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const script = path.join(dir, "shape-pyright")
+    fs.writeFileSync(
+      script,
+      '#!/bin/sh\necho \'{"generalDiagnostics":"not-an-array"}\'\nexit 0\n',
+      "utf8"
+    )
+    fs.chmodSync(script, 0o755)
+    fs.writeFileSync(file, "{}")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        pyrightPath: script
+      })
+      expect(result.skipped).toBe("invalid-output")
+      expect(result.warnings?.[0]?.message).toContain("invalid JSON output shape")
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

@@ -35,6 +35,9 @@ export interface CleanupOptions {
 export const SIDECAR_PREFIX = "opencode-ipynb-lsp-"
 export const LEGACY_DIRECTORY = ".opencode/ipynb-lsp"
 export const LEGACY_FILE = /\.[0-9a-f]{16}\.py$/
+export const SIDECAR_FILE = /^opencode-ipynb-lsp-[0-9a-f]{16}\.py$/
+export const QUARANTINE_FILE =
+  /^\.opencode-ipynb-lsp-[0-9a-f]{16}\.py\.[0-9a-f]{12}\.tmp$/
 export const MAX_AGE_MS = 60 * 60 * 1000
 
 const realPath = (filePath: string): string => {
@@ -55,11 +58,14 @@ export const materializedPath = (filePath: string, root?: string): string => {
   const realFile = realPath(filePath)
   if (root !== undefined) {
     const rootReal = realPath(root)
-    if (pathInside(rootReal, realFile)) {
-      const lexicalRoot = path.resolve(root)
-      const relative = path.relative(rootReal, realFile)
-      return path.join(lexicalRoot, path.dirname(relative), fileNameFor(filePath))
+    if (!pathInside(rootReal, realFile)) {
+      throw new Error(
+        `Refusing to materialize a notebook outside the session directory: ${filePath}`
+      )
     }
+    const lexicalRoot = path.resolve(root)
+    const relative = path.relative(rootReal, realFile)
+    return path.join(lexicalRoot, path.dirname(relative), fileNameFor(filePath))
   }
   const lexicalDir = path.dirname(path.resolve(filePath))
   const realDir = path.dirname(realFile)

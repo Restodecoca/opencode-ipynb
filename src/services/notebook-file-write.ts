@@ -1,8 +1,6 @@
 import { Effect } from "effect"
-import { randomUUID } from "node:crypto"
-import { promises as fsp } from "node:fs"
 import * as path from "node:path"
-import { openStableDir } from "../utils/stable-dir.js"
+import { promises as fsp } from "node:fs"
 import {
   NotebookParseError,
   NotebookValidationError,
@@ -11,20 +9,17 @@ import {
 } from "../domain/errors.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import { isMissingPathError } from "../utils/fs-errors.js"
-import { pathInside } from "../utils/paths.js"
-import { realpathWithRetry } from "../utils/realpath.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 import {
   DEFAULT_NOTEBOOK_FORMAT,
   detectNotebookFormat,
   type NotebookFormat
 } from "../utils/json.js"
-import { afterRenameHook, beforeRenameHook } from "../utils/rename-hook.js"
 import type { WriteOutcome } from "./NotebookFileService.js"
 import {
-  probeRealpath,
-  probeStat,
-  readTextBounded
+  readTextBounded,
+  readTextFromPinnedSource,
+  type BoundedRead
 } from "./notebook-file-read.js"
 import {
   parseAndValidateNotebook,
@@ -32,11 +27,97 @@ import {
 } from "./notebook-validation.js"
 import { serializeNotebookForWrite } from "./notebook-file-serialize.js"
 import {
-  placeTempFile,
-  removeFailedWriteTemps,
-  syncWrittenDirectory,
-  verifyWrittenFile
-} from "./notebook-file-placement.js"
+  nativeErrorCode,
+  resolveNativeRoot,
+  resolveNativeTarget,
+  writeFileAtRootNative
+} from "../utils/native-fs.js"
+
+type DomainWriteError =
+  | NotebookParseError
+  | NotebookValidationError
+  | NotebookWriteError
+  | PathOutsideWorktreeError
+
+const isDomainError = (error: unknown): error is DomainWriteError =>
+  error instanceof NotebookParseError ||
+  error instanceof NotebookValidationError ||
+  error instanceof NotebookWriteError ||
+  error instanceof PathOutsideWorktreeError
+
+const mapWriteError = (
+  error: unknown,
+  filePath: string,
+  worktree: string | undefined,
+  rootPath: string,
+  createOnly: boolean
+): DomainWriteError => {
+  if (isDomainError(error)) return error
+  const code = nativeErrorCode(error)
+  if (code === "EEXIST" && createOnly) {
+    return new NotebookValidationError({
+      message: "notebook already exists",
+      filePath,
+      issues: [
+        "another process created the notebook while it was being written",
+        "set overwrite=true to replace the existing notebook"
+      ]
+    })
+  }
+  if (code === "EXDEV" || code === "ELOOP" || code === "ENOTDIR") {
+    return new PathOutsideWorktreeError({
+      message: "path resolves outside of the worktree (symlink)",
+      filePath,
+      worktree: worktree ?? rootPath
+    })
+  }
+  if (code === "EMLINK") {
+    return new NotebookValidationError({
+      message: "refusing to write a notebook with multiple hard links",
+      filePath,
+      issues: [
+        "the target inode is linked from more than one path; remove the extra link first"
+      ]
+    })
+  }
+  if (code === "EISDIR") {
+    return new NotebookWriteError({
+      message: `cannot overwrite a directory: ${filePath}`,
+      filePath
+    })
+  }
+  if (code === "EIO" && error instanceof Error && error.message.includes("verified")) {
+    return new NotebookValidationError({
+      message: "another process rewrote the notebook right after the write",
+      filePath,
+      issues: [
+        "the notebook was written concurrently; re-read it and retry the edit"
+      ]
+    })
+  }
+  if (code === "EIO" && error instanceof Error && error.message.includes("inode")) {
+    return new NotebookValidationError({
+      message: "another process replaced the notebook right after the write",
+      filePath,
+      issues: [
+        "the notebook was written concurrently; re-read it and retry the edit"
+      ]
+    })
+  }
+  if (code === "EIO" && error instanceof Error && error.message.includes("disappeared")) {
+    return new NotebookValidationError({
+      message: "the notebook disappeared right after the write",
+      filePath,
+      issues: [
+        "another process removed the file; re-create it and retry the edit"
+      ]
+    })
+  }
+  return new NotebookWriteError({
+    message: error instanceof Error ? error.message : String(error),
+    filePath
+  })
+}
 
 export const makeNotebookWriteOperations = (options: {
   readonly worktree?: string | undefined
@@ -89,10 +170,58 @@ export const makeNotebookWriteOperations = (options: {
       return outcome.text
     })
 
+  const checkRevision = (
+    revision: BoundedRead,
+    filePath: string,
+    expected: string
+  ): string | undefined => {
+    if (revision.kind === "parse") {
+      throw new NotebookParseError({
+        message: "the notebook is not valid UTF-8",
+        filePath
+      })
+    }
+    if (revision.kind === "unreadable") {
+      warningSink?.add(
+        warningFrom(
+          "revision-check",
+          new Error(revision.detail),
+          "could not verify the notebook revision before writing"
+        )
+      )
+      throw new NotebookValidationError({
+        message:
+          "the notebook revision could not be verified before the write",
+        filePath,
+        issues: [
+          "the file could not be read; fix its permissions or remove it explicitly"
+        ]
+      })
+    }
+    const current = revision.kind === "read" ? revision.text : undefined
+    if (current !== undefined && current !== expected) {
+      throw new NotebookValidationError({
+        message: "notebook changed while the tool was editing it",
+        filePath,
+        issues: [
+          "the notebook was modified externally; re-read it and retry the edit"
+        ]
+      })
+    }
+    return current
+  }
+
+  const readRevision = async (
+    targetPath: string,
+    filePath: string,
+    expected: string
+  ): Promise<string | undefined> =>
+    checkRevision(await readTextBounded(targetPath, warningSink), filePath, expected)
+
   const writeAtomic = (
     filePath: string,
     notebook: NotebookRaw,
-    options?: {
+    writeOptions?: {
       readonly noFollowFinal?: boolean
       readonly format?: NotebookFormat
       readonly previousText?: string
@@ -108,14 +237,12 @@ export const makeNotebookWriteOperations = (options: {
   > =>
     Effect.gen(function* () {
       const stored =
-        options?.format !== undefined && options?.previousText !== undefined
+        writeOptions?.format !== undefined && writeOptions?.previousText !== undefined
           ? undefined
           : yield* readExistingText(filePath)
-      if (options?.createOnly === true) {
+      if (writeOptions?.createOnly === true) {
         const existing =
-          stored !== undefined
-            ? stored
-            : yield* readExistingText(filePath)
+          stored !== undefined ? stored : yield* readExistingText(filePath)
         if (existing !== undefined) {
           return yield* new NotebookValidationError({
             message: "notebook already exists",
@@ -124,8 +251,10 @@ export const makeNotebookWriteOperations = (options: {
           })
         }
       }
-      const format = options?.format ?? (stored === undefined ? DEFAULT_NOTEBOOK_FORMAT : detectNotebookFormat(stored))
-      const previousText = options?.previousText ?? stored
+      const format =
+        writeOptions?.format ??
+        (stored === undefined ? DEFAULT_NOTEBOOK_FORMAT : detectNotebookFormat(stored))
+      const previousText = writeOptions?.previousText ?? stored
       const rewrite = yield* serializeNotebookForWrite(
         notebook,
         filePath,
@@ -133,326 +262,78 @@ export const makeNotebookWriteOperations = (options: {
         previousText
       )
       const serialized = rewrite.text
-      if (options?.trusted !== true) {
+      if (writeOptions?.trusted !== true) {
         yield* validateNotebookShape(notebook, filePath)
       }
       if (
-        options?.previousText === undefined &&
+        writeOptions?.previousText === undefined &&
         previousText !== undefined &&
         serialized === previousText
       ) {
         return rewrite
       }
+      let rootPathForError = worktree ?? path.dirname(path.resolve(filePath))
       return yield* Effect.uninterruptible(
         Effect.tryPromise({
           try: async () => {
-            const dir = path.dirname(filePath)
-            const root =
+            assertNotAborted()
+            const rootPath =
               worktree === undefined
-                ? undefined
-                : (await probeRealpath(warningSink, worktree)) ?? worktree
-            if (root !== undefined) {
-              let probe = dir
-              let ancestorReal: string | undefined
-              for (let depth = 0; depth < 128; depth += 1) {
-                ancestorReal = await probeRealpath(warningSink, probe)
-                if (ancestorReal !== undefined) break
-                const next = path.dirname(probe)
-                if (next === probe) break
-                probe = next
-              }
-              if (ancestorReal === undefined || !pathInside(root, ancestorReal)) {
-                throw new PathOutsideWorktreeError({
-                  message: "path resolves outside of the worktree (symlink)",
-                  filePath,
-                  worktree: root
-                })
-              }
-            }
-            await fsp.mkdir(dir, { recursive: true })
-            const dirReal =
-              worktree === undefined
-                ? (await probeRealpath(warningSink, dir)) ?? dir
-                : await (async () => {
-                    const real = await realpathWithRetry(dir)
-                    if (!pathInside(root!, real)) {
-                      throw new PathOutsideWorktreeError({
-                        message: "path resolves outside of the worktree (symlink)",
-                        filePath,
-                        worktree: root!
-                      })
-                    }
-                    return real
-                  })()
-            const fileReal =
-              options?.noFollowFinal === true
-                ? undefined
-                : await probeRealpath(warningSink, filePath)
-            if (root !== undefined && fileReal !== undefined && !pathInside(root, fileReal)) {
-              throw new PathOutsideWorktreeError({
-                message: "path resolves outside of the worktree (symlink)",
-                filePath,
-                worktree: root
-              })
-            }
-            const target = fileReal ?? path.join(dirReal, path.basename(filePath))
-            const targetDir = path.dirname(target)
-            const targetStat = await probeStat(warningSink, target)
-            if (targetStat === undefined) {
-              try {
-                await fsp.stat(target)
-              } catch (error) {
-                if (!isMissingPathError(error)) {
-                  throw new NotebookValidationError({
-                    message:
-                      "the notebook could not be read; refusing to overwrite it",
-                    filePath,
-                    issues: [
-                      (error as NodeJS.ErrnoException).code ??
-                        (error instanceof Error ? error.message : String(error)),
-                      "fix the file permissions or remove the file explicitly"
-                    ]
+                ? await resolveNativeRoot(filePath)
+                : await fsp.realpath(worktree).catch((error: unknown) => {
+                    if (isMissingPathError(error)) return path.resolve(worktree)
+                    throw error
                   })
-                }
-              }
-            }
-            if (targetStat?.isDirectory()) {
-              throw new NotebookWriteError({
-                message: `cannot overwrite a directory: ${target}`,
-                filePath
-              })
-            }
-            const existingMode = targetStat?.mode !== undefined
-              ? targetStat.mode & 0o777
-              : undefined
-            if (targetStat !== undefined && targetStat.nlink > 1) {
-              throw new NotebookValidationError({
-                message: "refusing to write a notebook with multiple hard links",
-                filePath,
-                issues: [
-                  "the target inode is linked from more than one path; remove the extra link first"
-                ]
-              })
-            }
-            const stableResult = await openStableDir(targetDir, warningSink)
-            if (stableResult.kind === "changed") {
-              throw new PathOutsideWorktreeError({
-                message: "the notebook directory changed while it was being opened",
-                filePath,
-                worktree: root ?? ""
-              })
-            }
-            const stable =
-              stableResult.kind === "stable" ? stableResult.dir : undefined
-            const writeDir = stable?.path ?? targetDir
-            const targetPath = path.join(writeDir, path.basename(target))
-            const tmp = path.join(
-              writeDir,
-              `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`
+            rootPathForError = rootPath
+            const resolvedTarget = await resolveNativeTarget(
+              rootPath,
+              filePath,
+              writeOptions?.noFollowFinal !== true
             )
-            let liveTmp = tmp
-            const extraCleanup: string[] = []
-            try {
-              if (options?.previousText !== undefined) {
-                let current: string | undefined
-                const revision = await readTextBounded(targetPath, warningSink)
-                if (revision.kind === "parse") {
-                  throw new NotebookParseError({
-                    message: "the notebook is not valid UTF-8",
-                    filePath
-                  })
-                }
-                if (revision.kind === "unreadable") {
-                  warningSink?.add(
-                    warningFrom(
-                      "revision-check",
-                      new Error(revision.detail),
-                      "could not verify the notebook revision before writing"
-                    )
-                  )
-                  throw new NotebookValidationError({
-                    message:
-                      "the notebook revision could not be verified before the write",
-                    filePath,
-                    issues: [
-                      "the file could not be read; fix its permissions or remove it explicitly"
-                    ]
-                  })
-                }
-                if (revision.kind === "read") current = revision.text
-                if (current !== undefined && current !== options.previousText) {
-                  throw new NotebookValidationError({
-                    message: "notebook changed while the tool was editing it",
-                    filePath,
-                    issues: [
-                      "the notebook was modified externally; re-read it and retry the edit"
-                    ]
-                  })
-                }
-                if (current === options.previousText && serialized === previousText) {
-                  return rewrite
-                }
-              }
-              assertNotAborted()
-              const handle = await fsp.open(tmp, "wx", existingMode ?? 0o600)
-              try {
-                if (stable === undefined && root !== undefined) {
-                  const preDir = await probeRealpath(warningSink, path.dirname(target))
-                  const preTmp = await probeRealpath(warningSink, tmp)
-                  const preTarget = await probeRealpath(warningSink, target)
-                  if (
-                    preDir === undefined ||
-                    preTmp === undefined ||
-                    preDir !== dirReal ||
-                    !pathInside(root, preDir) ||
-                    !pathInside(root, preTmp) ||
-                    (preTarget !== undefined && !pathInside(root, preTarget))
-                  ) {
-                    throw new PathOutsideWorktreeError({
-                      message: "path resolves outside of the worktree (symlink swap)",
-                      filePath,
-                      worktree: root
-                    })
-                  }
-                }
-                await handle.writeFile(serialized, "utf8")
-                await handle.sync()
-              } finally {
-                await handle.close()
-              }
-              if (existingMode !== undefined) await fsp.chmod(tmp, existingMode)
-              const tempStat = await fsp.stat(tmp).catch((error: unknown) => {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-                  warningSink?.add(
-                    warningFrom("revision-check", error, `inspecting ${tmp}`)
-                  )
-                }
-                return undefined
-              })
-              await beforeRenameHook(targetPath)
-              let freshTarget: string
-              if (stable !== undefined) {
-                await placeTempFile({
-                  source: tmp,
-                  destination: targetPath,
-                  createOnly: options?.createOnly === true,
-                  filePath,
-                  warningSink
-                })
-                freshTarget = targetPath
-                if (root !== undefined) {
-                  const landedDir = await stable.readPath().catch((error: unknown) => {
-                    warningSink?.add(
-                      warningFrom("revision-check", error, `inspecting ${targetDir}`)
-                    )
-                    return undefined
-                  })
-                  if (landedDir === undefined || !pathInside(root, landedDir)) {
-                    throw new PathOutsideWorktreeError({
-                      message: "the notebook directory moved outside the worktree",
-                      filePath,
-                      worktree: root
-                    })
-                  }
-                }
-              } else {
-                const freshDir = await probeRealpath(warningSink, path.dirname(target))
-                if (freshDir === undefined) {
-                  throw new NotebookWriteError({
-                    message: "the notebook directory disappeared before the write",
-                    filePath
-                  })
-                }
-                if (root !== undefined && !pathInside(root, freshDir)) {
-                  throw new PathOutsideWorktreeError({
-                    message: "path resolves outside of the worktree (symlink swap)",
-                    filePath,
-                    worktree: root
-                  })
-                }
-                const rechecked = await probeRealpath(warningSink, path.dirname(target))
-                if (rechecked === undefined || (root !== undefined && !pathInside(root, rechecked))) {
-                  throw new PathOutsideWorktreeError({
-                    message: "path resolves outside of the worktree (symlink swap)",
-                    filePath,
-                    worktree: root ?? ""
-                  })
-                }
-                freshTarget = path.join(rechecked, path.basename(target))
-                if (freshTarget !== target) {
-                  const besideFresh = path.join(freshDir, path.basename(tmp))
-                  const moved = await fsp.rename(tmp, besideFresh).then(
-                    () => {
-                      liveTmp = besideFresh
-                      return besideFresh
-                    },
-                    () => tmp
-                  )
-                  extraCleanup.push(path.join(path.dirname(target), path.basename(tmp)))
-                  await placeTempFile({
-                    source: moved,
-                    destination: freshTarget,
-                    createOnly: options?.createOnly === true,
-                    filePath,
-                    warningSink
-                  })
-                } else {
-                  await placeTempFile({
-                    source: tmp,
-                    destination: target,
-                    createOnly: options?.createOnly === true,
-                    filePath,
-                    warningSink
-                  })
-                }
-              }
-              await afterRenameHook(freshTarget)
-              await syncWrittenDirectory({ freshTarget, stable, warningSink })
-              await verifyWrittenFile({
-                freshTarget,
+            if (previousText !== undefined) {
+              const current = await readRevision(
+                resolvedTarget,
                 filePath,
-                tempStat,
-                serialized,
-                warningSink
-              })
-              if (previousText !== undefined && rewrite.mode !== "patched") {
-                warningSink?.add(
-                  warningFrom(
-                    "json-patch",
-                    new Error(
-                      `the notebook was rewritten from scratch instead of patched (${rewrite.reason ?? "fallback"})`
-                    ),
-                    `reformatted ${filePath}`
-                  )
-                )
+                previousText
+              )
+              if (current === previousText && serialized === previousText) {
+                return rewrite
               }
-            } catch (err) {
-              await removeFailedWriteTemps({
-                targetTmp: tmp,
-                liveTmp,
-                extraCleanup,
-                root,
-                warningSink
-              })
-              throw err
-            } finally {
-              await stable?.close().catch((error: unknown) => {
-                warningSink?.add(
-                  warningFrom("cleanup", error, `closing ${targetDir}`)
-                )
-              })
             }
+            await writeFileAtRootNative({
+              rootPath,
+              targetPath: resolvedTarget,
+              content: serialized,
+              createOnly: writeOptions?.createOnly === true,
+              noFollowFinal: writeOptions?.noFollowFinal,
+              notify: (context, error) => {
+                warningSink?.add(warningFrom("atomic-replace", error, context))
+              },
+              beforeRename: async (pinned) => {
+                assertNotAborted()
+                if (writeOptions?.previousText !== undefined) {
+                  checkRevision(
+                    readTextFromPinnedSource({
+                      stat: () => pinned.statExisting(),
+                      read: (expectedSize) => pinned.readExisting(expectedSize)
+                    }),
+                    filePath,
+                    writeOptions.previousText
+                  )
+                }
+                assertNotAborted()
+              }
+            })
             return rewrite
           },
           catch: (err) =>
-            err instanceof PathOutsideWorktreeError
-              ? err
-              : err instanceof NotebookValidationError
-                ? err
-                : new NotebookWriteError({
-                    message: err instanceof Error ? err.message : String(err),
-                    filePath
-                  })
+            mapWriteError(
+              err,
+              filePath,
+              worktree,
+              rootPathForError,
+              writeOptions?.createOnly === true
+            )
         })
       )
     })

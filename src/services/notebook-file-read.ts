@@ -1,5 +1,4 @@
-import { constants as fsConstants, promises as fsp, type Stats } from "node:fs"
-import * as path from "node:path"
+import { constants as fsConstants, promises as fsp } from "node:fs"
 import { Effect } from "effect"
 import {
   NotebookNotFoundError,
@@ -14,47 +13,6 @@ import { realpathOrUndefined, realpathWithRetry } from "../utils/realpath.js"
 import { consumeReadIdentity } from "../utils/read-identity.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 
-export const locateTemp = async (
-  known: string,
-  base: string,
-  sink: WarningSink | undefined,
-  allowedRoot?: string
-): Promise<string | undefined> => {
-  const allowed = (candidate: string): boolean =>
-    allowedRoot === undefined || pathInside(allowedRoot, candidate)
-  const exists = (candidate: string): Promise<boolean> =>
-    allowed(candidate)
-      ? fsp.stat(candidate).then(
-          (stat) => stat.isFile(),
-          () => false
-        )
-      : Promise.resolve(false)
-  if (await exists(known)) return known
-  const parent = path.dirname(known)
-  const grandParent = path.dirname(parent)
-  const candidates = [path.join(grandParent, base)].filter(allowed)
-  const siblings = await fsp.readdir(grandParent, { withFileTypes: true }).catch((error: unknown) => {
-    sink?.add(
-      warningFrom(
-        "temp-unlink",
-        error,
-        `could not list ${grandParent} while looking for ${base}`
-      )
-    )
-    return []
-  })
-  for (const entry of siblings) {
-    if (entry.isDirectory()) {
-      const candidate = path.join(grandParent, entry.name, base)
-      if (allowed(candidate)) candidates.push(candidate)
-    }
-  }
-  for (const candidate of candidates) {
-    if (await exists(candidate)) return candidate
-  }
-  return undefined
-}
-
 export const reportLockFailure = (
   sink: WarningSink | undefined,
   context: string,
@@ -63,37 +21,9 @@ export const reportLockFailure = (
   if (!isMissingPathError(error)) sink?.add(warningFrom("lock", error, context))
 }
 
-export const probeRealpath = async (
-  sink: WarningSink | undefined,
-  target: string
-): Promise<string | undefined> => {
-  try {
-    return await realpathWithRetry(target)
-  } catch (error) {
-    if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("path-resolution", error, `resolving ${target}`))
-    }
-    return undefined
-  }
-}
-
-export const probeStat = async (
-  sink: WarningSink | undefined,
-  target: string
-): Promise<Stats | undefined> => {
-  try {
-    return await fsp.stat(target)
-  } catch (error) {
-    if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("path-resolution", error, `inspecting ${target}`))
-    }
-    return undefined
-  }
-}
-
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
-type BoundedRead =
+export type BoundedRead =
   | { readonly kind: "read"; readonly text: string }
   | { readonly kind: "absent" }
   | { readonly kind: "parse" }
@@ -134,6 +64,56 @@ const readHandleBounded = async (
     })
   }
   return buffer.subarray(0, total)
+}
+
+export interface PinnedReadSource {
+  readonly stat: () => { readonly isFile: boolean; readonly nlink: number; readonly size: number } | undefined
+  readonly read: (expectedSize: number) => Buffer | undefined
+}
+
+export const readTextFromPinnedSource = (
+  source: PinnedReadSource
+): BoundedRead => {
+  let stat: { readonly isFile: boolean; readonly nlink: number; readonly size: number } | undefined
+  try {
+    stat = source.stat()
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (isMissingPathError(error)) return { kind: "absent" }
+    return {
+      kind: "unreadable",
+      detail: code ?? (error instanceof Error ? error.message : String(error))
+    }
+  }
+  if (stat === undefined) return { kind: "absent" }
+  if (!stat.isFile) return { kind: "unreadable", detail: "not a regular file" }
+  if (stat.nlink > 1) return { kind: "unreadable", detail: "multiple hard links" }
+  if (stat.size > MAX_NOTEBOOK_BYTES) {
+    return {
+      kind: "unreadable",
+      detail: `size=${stat.size} exceeds the ${MAX_NOTEBOOK_BYTES} byte limit`
+    }
+  }
+  let bytes: Buffer | undefined
+  try {
+    bytes = source.read(stat.size)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (isMissingPathError(error)) return { kind: "absent" }
+    return {
+      kind: "unreadable",
+      detail: code ?? (error instanceof Error ? error.message : String(error))
+    }
+  }
+  if (bytes === undefined) return { kind: "absent" }
+  if (bytes.length !== stat.size) {
+    return { kind: "unreadable", detail: "changed while it was being read" }
+  }
+  try {
+    return { kind: "read", text: utf8Decoder.decode(bytes) }
+  } catch {
+    return { kind: "parse" }
+  }
 }
 
 export const readTextBounded = async (filePath: string, sink?: WarningSink): Promise<BoundedRead> => {

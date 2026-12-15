@@ -158,7 +158,13 @@ describe("ipynb_create", () => {
   it("refuses to overwrite by default and allows overwrite=true", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-create-overwrite-"))
     const file = path.join(dir, "existing.ipynb")
-    fs.writeFileSync(file, "ORIGINAL")
+    const original = JSON.stringify({
+      cells: [],
+      metadata: {},
+      nbformat: 4,
+      nbformat_minor: 5
+    })
+    fs.writeFileSync(file, original)
     try {
       const denied = await resultOf(
         ipynbCreateTool.execute(
@@ -168,7 +174,7 @@ describe("ipynb_create", () => {
       )
       expect(denied.metadata?.error).toBe(true)
       expect(denied.output).toContain("already exists")
-      expect(fs.readFileSync(file, "utf8")).toBe("ORIGINAL")
+      expect(fs.readFileSync(file, "utf8")).toBe(original)
       const replaced = await resultOf(
         ipynbCreateTool.execute(
           {

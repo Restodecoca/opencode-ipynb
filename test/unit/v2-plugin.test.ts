@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { createHash } from "node:crypto"
 import { z } from "zod"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -260,6 +261,46 @@ describe("V2 plugin entrypoint", () => {
         }) as never
       )
     ).rejects.toThrow()
+  })
+
+  it.skipIf(process.platform === "win32")("scavenges stale sidecars and diagnostics temps on startup", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-startup-scavenge-"))
+    const sidecar = path.join(dir, "opencode-ipynb-lsp-0123456789abcdef.py")
+    const content = "x = 1"
+    fs.writeFileSync(sidecar, content)
+    const hash = createHash("sha256").update(content).digest("hex")
+    const token = `2147483647-s0-${"a".repeat(16)}`
+    const owners = path.join(dir, ".opencode", "ipynb-lsp", "owners")
+    fs.mkdirSync(owners, { recursive: true })
+    fs.writeFileSync(
+      path.join(owners, `${token}.json`),
+      JSON.stringify({
+        version: 1,
+        token,
+        pid: 2147483647,
+        start: "s0",
+        sidecars: [{ path: path.basename(sidecar), hash }]
+      })
+    )
+    const staleDiag = path.join(dir, "opencode-ipynb-diag-0123456789abcdef.py")
+    fs.writeFileSync(staleDiag, "stale diagnostics")
+    fs.chmodSync(staleDiag, 0o600)
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    fs.utimesSync(staleDiag, old, old)
+    const captured: CapturedTool[] = []
+    const context = {
+      ...makeContext(captured, [], { value: false }, { lspDiagnostics: false }),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      expect(fs.existsSync(sidecar)).toBe(false)
+      expect(fs.existsSync(staleDiag)).toBe(false)
+      expect(fs.existsSync(owners)).toBe(false)
+    } finally {
+      await cleanup?.()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -1343,6 +1384,54 @@ EOF
       ])
     } finally {
       if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps a shared-root sidecar until the last plugin instance unloads", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-shared-root-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [{ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: "x = 1" }]
+      })
+    )
+    const contextA = {
+      ...makeContext([], [], { value: false }, { lspDiagnostics: false }),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const contextB = {
+      ...makeContext([], [], { value: false }, { lspDiagnostics: false }),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanupA = await plugin.setup(contextA as never)
+    const cleanupB = await plugin.setup(contextB as never)
+    try {
+      const document = buildNotebookVirtualDocument(
+        JSON.parse(fs.readFileSync(file, "utf8")) as never,
+        { filePath: file }
+      )
+      const sidecarA = await materializeVirtualDocument(document, dir, {
+        scope: contextA
+      })
+      const sidecarB = await materializeVirtualDocument(document, dir, {
+        scope: contextB
+      })
+      expect(sidecarB.path).toBe(sidecarA.path)
+      await cleanupA?.()
+      expect(fs.existsSync(sidecarA.path)).toBe(true)
+      await cleanupB?.()
+      expect(fs.existsSync(sidecarA.path)).toBe(false)
+    } finally {
+      await cleanupA?.()
+      await cleanupB?.()
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

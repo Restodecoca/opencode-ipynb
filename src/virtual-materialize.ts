@@ -15,6 +15,7 @@ import {
   type MaterializeOptions,
   type MaterializedDocument
 } from "./virtual-materialize-sidecar.js"
+import { ownerIdentityFor, leaseFileForToken } from "./virtual-materialize-lease.js"
 import { writeSidecar } from "./virtual-materialize-write.js"
 
 export { cleanupVirtualDocuments } from "./virtual-materialize-cleanup.js"
@@ -64,6 +65,24 @@ export const materializeVirtualDocument = async (
   }
 }
 
+export const sidecarLeasePath = async (
+  worktree: string,
+  options?: MaterializeOptions
+): Promise<string | undefined> => {
+  const rootReal = await fsp.realpath(worktree).catch((error: unknown) => {
+    options?.warningSink?.add(
+      warningFrom("sidecar-cleanup", error, `resolving ${worktree}`)
+    )
+    return undefined
+  })
+  if (rootReal === undefined) return undefined
+  const identity = await ownerIdentityFor(
+    options?.scope ?? defaultSidecarScope,
+    options?.warningSink
+  )
+  return leaseFileForToken(rootReal, identity.token)
+}
+
 export const refreshMaterializedDocument = async (
   document: NotebookVirtualDocument,
   worktree: string,
@@ -107,7 +126,19 @@ export const hasMaterializedDocument = async (
     return undefined
   })
   if (rootReal === undefined) return false
-  const target = materializedPath(filePath, worktree)
+  let target: string
+  try {
+    target = materializedPath(filePath, worktree)
+  } catch (error) {
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        error,
+        `resolving the sidecar path for ${filePath}`
+      )
+    )
+    return false
+  }
   const targetDirReal = await fsp
     .realpath(path.dirname(target))
     .catch((error: unknown) => {
