@@ -31,7 +31,8 @@ describe("notebook percent metadata setters", () => {
     expect(() =>
       setMetadataPath(metadata, "safe", { nested: [{ constructor: 1 }] })
     ).toThrow("forbidden percent marker metadata key")
-    expect(Object.prototype.hasOwnProperty.call({}, "polluted")).toBe(false)
+    expect("polluted" in {}).toBe(false)
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined()
   })
 
   it("reuses nested objects and replaces scalar or array intermediates", () => {

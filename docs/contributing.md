@@ -167,8 +167,10 @@ read `process.env` for options inside tools/services.
   guards (out-of-range cell filtering and a number/undefined comparison that is
   false in JavaScript).
 - `pyproject.toml` configures `mutmut` for the Python helper's pure output,
-  protocol, and validation modules and reruns on dependency changes
-  (`on_dependency_change = "rerun"`); `python/tests/test_ipynb_helper.py` is the
+  protocol, and validation modules and reruns on dependency and Python helper
+  source changes (`on_dependency_change = "rerun"` plus
+  `cache_invalidation_files` for the runner/helper modules);
+  `python/tests/test_ipynb_helper.py` is the
   pytest oracle. `python/requirements-mutation.txt` pins `mutmut`/`pytest`.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
   below the 75% threshold or when any mutant has no covering test.

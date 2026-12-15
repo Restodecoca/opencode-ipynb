@@ -179,6 +179,22 @@ describe("coverage gate", () => {
     expect(String(result.stdout)).toContain("src functions 90.00%, lines 90.00%")
   })
 
+  it("rejects duplicate source records instead of letting a later row overwrite an earlier one", () => {
+    const rows = sourceRows()
+    const duplicate = rows[0]!
+    const result = check(
+      lcov([
+        { ...duplicate, lf: 100, lh: 0 },
+        ...rows,
+        { ...duplicate, lf: 100, lh: 100 }
+      ])
+    )
+    expect(result.status).not.toBe(0)
+    expect(String(result.stdout) + String(result.stderr)).toContain(
+      "duplicate lcov coverage records"
+    )
+  })
+
   it("rejects a missing or malformed source record", () => {
     const valid = lcov(sourceRows())
     const withoutOne = valid.replace(
@@ -607,6 +623,14 @@ describe("CI release gates", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("reruns Python mutation results when non-mutated helper modules change", () => {
+    const pyproject = read("pyproject.toml")
+    expect(pyproject).toContain('on_dependency_change = "rerun"')
+    expect(pyproject).toContain("cache_invalidation_files = [")
+    expect(pyproject).toContain('"python/ipynb_runner.py"')
+    expect(pyproject).toContain('"python/ipynb_helper/*.py"')
   })
 
   it("audits dependencies and configures Dependabot", () => {

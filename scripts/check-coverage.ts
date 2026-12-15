@@ -109,6 +109,10 @@ for (const record of records) {
     failures.push(`${file} has an incomplete lcov coverage record`)
     continue
   }
+  if (parsedFiles.has(file)) {
+    failures.push(`${file} has duplicate lcov coverage records`)
+    continue
+  }
   parsedFiles.set(file, record)
 }
 if (parsedFiles.size === 0) {

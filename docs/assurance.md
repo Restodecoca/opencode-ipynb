@@ -21,7 +21,7 @@ of truth; the tests and gates below are the evidence.
 | Engine and parser conformance | UTF-16, `Object.keys`, and Temporal behavior are compared with Node/V8 and Bun; attachment handling is checked against `markdown-it-py` and the CommonMark 0.31.2 corpus | `test/unit/engine-conformance.test.ts`, `test/unit/commonmark-conformance.test.ts`, `test/unit/commonmark-spec-corpus.test.ts`, `test/unit/attachments.test.ts` |
 | Failure and lint hygiene | No silent catches in `src/`; no explanatory comments; ast-grep rules reject synchronous child processes, console logging, shell escape hazards, and unsafe casts | `test/unit/silence-allowlist.test.ts`, `test/unit/swallowed-failures.test.ts`, `test/unit/release-tooling.test.ts`, `rules/`, `bun run lint:ast-grep`, `bun run test:ast-grep` |
 | Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files, excludes internal directories, imports the addon and export map, and typechecks a consumer; publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `.github/workflows/publish.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
-| Performance and mutation | Write scaling, hot-path, and allocation budgets are asserted by budgeted scripts; Stryker mutates four pure utility modules (75% threshold) and mutmut reruns on dependency changes (75% threshold) | `scripts/bench-writes.ts`, `scripts/bench-hotpaths.ts`, `scripts/bench-alloc.ts`, `scripts/check-mutation.py`, `stryker.config.json`, `pyproject.toml` |
+| Performance and mutation | Write scaling, hot-path, and allocation budgets are asserted by budgeted scripts; Stryker mutates four pure utility modules (75% threshold) and mutmut reruns on dependency and Python helper source changes (75% threshold) | `scripts/bench-writes.ts`, `scripts/bench-hotpaths.ts`, `scripts/bench-alloc.ts`, `scripts/check-mutation.py`, `stryker.config.json`, `pyproject.toml` |
 
 `./scripts-verify.sh` runs the local evidence suite: typecheck, typecheck for
 tests, ast-grep lint and rule tests, `bun test --coverage` plus the coverage
@@ -172,5 +172,6 @@ job, or a documented disposition.
   functions/lines over `src/` records only, enforces a per-source-file line
   floor, and fails when a `src/` file is absent from the report because no test
   loaded it. Branch coverage is not available from this runner.
-- The macOS job runs the same suite but does not add case-insensitive path
-  aliasing scenarios beyond the existing unit tests.
+- The macOS job runs the same suite plus conditional case-insensitive path
+  alias coverage (when the temp filesystem is case-insensitive); Windows runs
+  the suite plus conditional NTFS junction confinement coverage.

@@ -58,6 +58,8 @@ describe("isAbsolutePath", () => {
     expect(isAbsolutePath("C:relative.ipynb")).toBe(false)
     expect(isAbsolutePath("\\work\\notebook.ipynb")).toBe(false)
     expect(isAbsolutePath("notes/notebook.ipynb")).toBe(false)
+    expect(isAbsolutePath("notes/C:/notebook.ipynb")).toBe(false)
+    expect(isAbsolutePath("notes/a\\b/notebook.ipynb")).toBe(false)
     expect(isAbsolutePath("./notebook.ipynb")).toBe(false)
     expect(isAbsolutePath("..\\notebook.ipynb")).toBe(false)
   })

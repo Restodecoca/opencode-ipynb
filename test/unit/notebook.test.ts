@@ -117,7 +117,7 @@ describe("NotebookSchema validation", () => {
     } finally {
       fs.closeSync(descriptor)
     }
-    const started = process.cpuUsage()
+    const started = performance.now()
     try {
       const result = await Effect.runPromise(
         fileSvc.read(file).pipe(Effect.flip)
@@ -126,7 +126,7 @@ describe("NotebookSchema validation", () => {
       expect(String((result as { message?: string }).message)).toContain(
         "byte read limit"
       )
-      expect(cpuMsSince(started)).toBeLessThan(2_000)
+      expect(performance.now() - started).toBeLessThan(2_000)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
