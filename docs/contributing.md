@@ -12,6 +12,7 @@ and the non-obvious file-safety/LSP rules.
 bun install
 python3 -m venv .venv
 .venv/bin/pip install -r python/requirements-test.txt
+.venv/bin/pip install -r python/requirements-mutation.txt
 ```
 
 Pyright is only needed for `ipynb_lsp` diagnostics and the post-edit hook;
@@ -33,17 +34,19 @@ npm pack --dry-run
 ./scripts-verify.sh
 ```
 
-- `bun run build:native` builds `native/build/opencode_ipynb_native.node`; `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately).
+- `bun run build:native` builds `native/build/<platform-tag>/opencode_ipynb_native.node` (`linux-x64`/`linux-arm64`, `darwin` universal or host thin locally, `win32-x64`); `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately, and the loader does not use an untagged root addon).
 - `bun test` runs all unit/integration suites. Some execution tests are
-  skipped when the venv is missing.
+  skipped when the venv is missing. Multi-step filesystem tests that perform
+  several tool calls set an explicit 20 s timeout so coverage overhead cannot
+  trip Bun's 5 s default.
 - `./scripts-verify.sh` is the local evidence runner: typecheck, ast-grep lint
   and rule tests, `bun test --coverage` with the coverage gate, Python pytest,
   benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a
   faster pass without mutation. `docs/assurance.md` maps each guarantee to its
   executable evidence and states the remaining boundaries.
-- `python -m pytest python/tests -q` runs the Python helper mutation-test
-  suite; `python -m pip install -r python/requirements-mutation.txt` installs
-  `mutmut` and `pytest`.
+- `python -m pytest python/tests -q` runs the Python helper tests. The setup
+  above installs `pytest` and mutation dependencies (`requirements-test.txt`
+  includes `pytest`; `requirements-mutation.txt` adds `mutmut`).
 - `bun run test:mutation:ts` runs Stryker on `src/utils/execution-order.ts`.
 - `bun run test:mutation:python` runs mutmut on the selected helper modules and
   enforces the 75% mutation-score gate through `scripts/check-mutation.py`.
@@ -134,7 +137,8 @@ read `process.env` for options inside tools/services.
   output-only clears, failed tools, `save: false`).
 - POSIX-only and root-only tests must use `skipIf`; an early `return` would be
   reported as a pass on Windows or root and hide the gap.
-- The CI coverage gate enforces 90 % aggregate functions/lines and a 70 % line
+- The CI coverage gate consumes Bun's `lcov` output and enforces a 90 %
+  aggregate functions/lines threshold over `src/` records only plus a 70 % line
   floor for every `src/` file.
 - `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`,
   checks the release/CI/branch-protection policy, enforces the evidence-runner
@@ -144,9 +148,10 @@ read `process.env` for options inside tools/services.
 
 - `bun run typecheck && bun run typecheck:tests && bun test && bun run build`
 - `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
-  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the native
-  addon, and `CHANGELOG.md`; the release workflow verifies all supported
-  platform addons before publishing.
+  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the tagged
+  native addon path for the host platform, and `CHANGELOG.md`; the release
+  workflow verifies all supported platform addons' format/architecture/load
+  before publishing.
 - Remove stale `dist/` artifacts before packing; the build script does this.
 - Update README/docs for any option, permission, or tool change; keep
   `docs/assurance.md` guarantees and boundaries current.
@@ -287,11 +292,6 @@ The cases below announce themselves explicitly rather than staying silent:
   no fd, child-process or listener growth, so this is a policy gap rather than
   a leak. Bounding it would need an idle-kernel reaper, which changes when a
   warm kernel disappears and is deliberately not done here.
-- **Unreproduced suite failure.** One full-suite run on this branch reported a
-  single failure that was never named. The CI now runs the suite once and
-  preserves the failing log without retrying, so the next occurrence is
-  captured instead of hidden. Locally, capture with
-  `bun test 2>&1 | tee run.log`.
 - **Write-path memory.** A one-cell edit in a 17 MB / 64k-cell notebook
   measured 91-231 MB RSS and 421-585 ms over eighteen runs on this machine.
   Array nodes store item spans and only materialize the child nodes for the

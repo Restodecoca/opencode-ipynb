@@ -162,7 +162,7 @@ ERROR [cell 0, line 1:10] Type "Literal['no']" is not assignable to declared typ
 </diagnostics>
 ```
 
-The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `metadata.diagnostics` is not emitted for custom tools because OpenCode 2 only feeds that field to its native edit renderer. `ipynb_lsp` runs the same check on demand and reports whether it was skipped (timeout, missing pyright, invalid output, not-analyzed, temp-unwritable, aborted, unsupported-language) instead of claiming a clean result.
+The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `metadata.diagnostics` is not emitted for custom tools because OpenCode 2 only feeds that field to its native edit renderer. `ipynb_lsp` runs the same check on demand and reports whether it was skipped (timeout, missing pyright, pyright-not-executable, invalid output, not-analyzed, temp-unwritable, aborted, unsafe-shell-command, unsupported-language) instead of claiming a clean result.
 
 ## Safety and permissions
 
@@ -352,7 +352,7 @@ It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missin
 
 ## Known limitations
 
-- The package ships prebuilt native N-API filesystem addons for Linux x64/arm64 (manylinux-compatible), macOS (universal x64/arm64), and Windows x64 (built per platform in the publish workflow); if the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
+- The package ships prebuilt native N-API filesystem addons only under platform-tagged paths: Linux x64/arm64 (manylinux_2_28-compatible), macOS 11.0+ universal x64/arm64, and Windows x64. Windows arm64 and other platforms are intentionally unsupported; the loader resolves only the matching platform-tagged path (no untagged root fallback) and reports unsupported platforms clearly. If the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
 - Python execution depends on the user's local Python/Jupyter environment. The plugin diagnoses missing packages but never installs them.
 - Attachment expansion skips cells over 300,000 characters/10,000 lines or with extreme delimiter/link markers and returns them unchanged rather than risking unbounded parser work.
 - Warm kernels are intentionally limited to `ipynb_run mode=all` and `mode=cell`; `range`, `from`, and `env` use one-shot helper processes.
@@ -376,7 +376,7 @@ expected output.
 
 ## Release
 
-The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the native addon binaries under `native/build/` (`linux-x64`, `linux-arm64`, `darwin` universal, `win32-x64`), `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the tagged native addon binaries at `native/build/linux-x64/`, `native/build/linux-arm64/`, `native/build/darwin/` (universal x86_64+arm64, macOS 11.0 minimum), and `native/build/win32-x64/`, plus `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
 
 Verification is executable: unit/integration tests, Python pytest, ast-grep, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite.
 
@@ -386,7 +386,7 @@ Cut a release by tagging the commit and pushing the tag, then publish it on GitH
 git tag vX.Y.Z && git push --tags
 ```
 
-Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64, macOS (universal), and Windows x64 and uploads each artifact. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all platform addons under `native/build/`, runs `bun run prepack` (which builds the host addon and verifies the packed tarball), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `bun run build` before `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
+Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64 (in pinned `manylinux_2_28` images with checksum-verified Node headers), macOS (universal x86_64+arm64 targeting macOS 11.0), and Windows x64; each build job verifies the binary architecture/format and loads the host artifact before uploading it. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all four tagged platform addons under `native/build/`, runs `bun run build`, then `bun run scripts/prepack-check.ts` (which verifies each artifact's architecture/universal slices/deployment target and the packed tarball without rebuilding the host addon), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
 
 Before publishing, run a local package check:
 
@@ -482,7 +482,7 @@ python/
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
   tests/                  # pytest oracle for the Python mutation suite
   requirements.txt        # runtime execution deps
-  requirements-test.txt   # CI/test deps (numpy, matplotlib, scikit-learn)
+  requirements-test.txt   # CI/test deps (pytest, numpy, matplotlib, scikit-learn)
   requirements-mutation.txt # mutmut + pytest for mutation testing
 test/
   fixtures/               # simple, outputs, error, images

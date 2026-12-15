@@ -69,6 +69,9 @@ jobs:
           OPENCODE_IPYNB_MACOS_UNIVERSAL: ${{ matrix.universal }}
         run: node scripts/build-native.mjs --stage native-dist
 
+      - name: Verify native addon
+        run: node scripts/verify-native.mjs native-dist/opencode_ipynb_native.node "${{ matrix.tag }}"
+
       - name: Upload native addon
         uses: actions/upload-artifact@v4
         with:
@@ -142,8 +145,11 @@ jobs:
             cp "$artifact/opencode_ipynb_native.node" "native/build/$tag/opencode_ipynb_native.node"
           done
 
+      - name: Build
+        run: bun run build
+
       - name: Verify release package
-        run: bun run prepack
+        run: bun run scripts/prepack-check.ts
 
       - name: Typecheck
         run: bun run typecheck
@@ -160,9 +166,6 @@ jobs:
         env:
           SKIP_LOCK_BENCH: "1"
         run: bun test
-
-      - name: Build
-        run: bun run build
 
       - name: Setup Node.js for publish
         uses: actions/setup-node@v4

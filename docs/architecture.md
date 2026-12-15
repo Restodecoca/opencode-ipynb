@@ -54,8 +54,9 @@ per-call instances but shares module-level state where required:
 - `PathService`: resolves paths and rejects traversal/symlink escapes.
 - `NotebookFileService`: validates notebooks, serializes writes by **real
   path** (so symlink aliases share a lock), and pins the real path inside the
-  worktree before reading/writing. Temp files are written with `wx` and renamed.
-  The zod schemas are **validation-only**: reads return the raw `JSON.parse`
+  worktree before reading/writing. Writes use the native pinned-directory addon
+  (exclusive temp, fsync, inode/content verification, atomic rename/replace)
+  and fail closed when the platform primitive is unavailable. The zod schemas are **validation-only**: reads return the raw `JSON.parse`
   object, and `src/utils/json-patch.ts` splices only the changed values into the
   stored text, so untouched bytes keep their layout (indentation, inline arrays,
   escapes, number literals, line endings). Do not write `parsed.data`;
@@ -90,7 +91,7 @@ modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}
 (`kernel-{process,execution,types}` and `utils/process-tree`), `PythonService`
 (`python-{probe,runtime}`), `virtual-materialize`
 (`virtual-materialize-{sidecar,write,cleanup,lease}`), `json-patch`
-(`json-patch-{model,parse,equal,format}`), notebook formatting
+(`json-patch-{model,parse,equal,format,failure}`), notebook formatting
 (`notebook-{markdown,percent,percent-meta}`), attachment parsing
 (`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
@@ -155,7 +156,10 @@ state.
   emits declarations. `server.js`, `dist/lsp.js`, and `dist/rpc.js` are part of
   the package contract. `scripts/prepack-check.ts` and
   `scripts/tarball-smoke.mjs` derive the shipped helper manifest from
-  `python/ipynb_helper/*.py` and smoke-test the installed tarball.
+  `python/ipynb_helper/*.py` and smoke-test the installed tarball. `scripts/native-binary.mjs`
+  validates ELF/PE platform machines and Mach-O universal slices plus the
+  macOS 11.0 deployment target; `scripts/verify-native.mjs` also loads the host
+  artifact in each release build job before upload.
 
 ## Known technical debt
 

@@ -70,11 +70,14 @@ jobs:
           SKIP_LOCK_BENCH: "1"
         run: |
           set -o pipefail
-          bun test --coverage 2>&1 | tee test-run.log
+          bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage 2>&1 | tee test-run.log
 
       - name: Check coverage thresholds
         if: always()
-        run: bun run scripts/check-coverage.ts test-run.log
+        run: bun run scripts/check-coverage.ts coverage/lcov.info
+
+      - name: Python helper tests
+        run: python -m pytest python/tests -q
 
       - name: Annotate failing tests
         if: failure()
@@ -88,6 +91,7 @@ jobs:
           name: coverage
           path: |
             test-run.log
+            coverage/lcov.info
           if-no-files-found: warn
 
       - name: Write scaling benchmark

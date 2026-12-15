@@ -3,6 +3,11 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import {
+  NATIVE_PLATFORMS,
+  hostNativeTag,
+  verifyNativeFile
+} from "./native-binary.mjs"
 
 const root = path.resolve(import.meta.dir, "..")
 const helperDir = path.join(root, "python", "ipynb_helper")
@@ -11,21 +16,18 @@ const helperFiles = fs
   .filter((entry) => entry.isFile() && entry.name.endsWith(".py"))
   .map((entry) => `python/ipynb_helper/${entry.name}`)
   .sort()
-const releaseBinaries: ReadonlyArray<{ readonly path: string; readonly magic: ReadonlyArray<number> }> = [
-  {
-    path: "native/build/linux-x64/opencode_ipynb_native.node",
-    magic: [0x7f, 0x45, 0x4c, 0x46]
-  },
-  {
-    path: "native/build/linux-arm64/opencode_ipynb_native.node",
-    magic: [0x7f, 0x45, 0x4c, 0x46]
-  },
-  {
-    path: "native/build/win32-x64/opencode_ipynb_native.node",
-    magic: [0x4d, 0x5a]
-  }
-]
 const requireAllNative = process.env.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE === "1"
+const hostTag = hostNativeTag()
+if (hostTag === undefined) {
+  console.error(`prepack: unsupported host platform ${process.platform}-${process.arch}`)
+  process.exit(1)
+}
+const hostBinary = NATIVE_PLATFORMS.find((entry) => entry.tag === hostTag)
+if (hostBinary === undefined) {
+  console.error(`prepack: missing native platform definition for ${hostTag}`)
+  process.exit(1)
+}
+const allowedNativeFiles = new Set(NATIVE_PLATFORMS.map((entry) => entry.path))
 const required = [
   "dist/index.js",
   "dist/index.d.ts",
@@ -38,13 +40,8 @@ const required = [
   "python/ipynb_runner.py",
   ...helperFiles,
   "python/requirements.txt",
-  "native/build/opencode_ipynb_native.node",
-  ...(requireAllNative
-    ? [
-        ...releaseBinaries.map((entry) => entry.path),
-        "native/build/darwin/opencode_ipynb_native.node"
-      ]
-    : []),
+  hostBinary.path,
+  ...(requireAllNative ? NATIVE_PLATFORMS.map((entry) => entry.path) : []),
   "README.md",
   "CHANGELOG.md",
   "LICENSE",
@@ -57,24 +54,15 @@ for (const entry of required) {
     failures.push(`${entry} is missing from the repository; run: bun run build`)
   }
 }
-if (requireAllNative) {
-  for (const entry of releaseBinaries) {
-    const file = path.join(root, entry.path)
-    if (!fs.existsSync(file)) continue
-    const header = fs.readFileSync(file).subarray(0, entry.magic.length)
-    if (!header.equals(Buffer.from(entry.magic))) {
-      failures.push(`${entry.path} does not match the expected binary format`)
-    }
-  }
-  const darwin = path.join(root, "native/build/darwin/opencode_ipynb_native.node")
-  if (fs.existsSync(darwin)) {
-    const header = fs.readFileSync(darwin).subarray(0, 4)
-    const thinMachO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe])
-    const fatMachO = Buffer.from([0xca, 0xfe, 0xba, 0xbe])
-    if (!header.equals(thinMachO) && !header.equals(fatMachO)) {
-      failures.push("native/build/darwin/opencode_ipynb_native.node does not match the expected binary format")
-    }
-  }
+for (const platform of NATIVE_PLATFORMS) {
+  const file = path.join(root, platform.path)
+  if (!fs.existsSync(file)) continue
+  if (!requireAllNative && platform.tag !== hostTag) continue
+  failures.push(
+    ...verifyNativeFile(file, platform.tag, {
+      requireUniversal: platform.tag === "darwin" && requireAllNative
+    })
+  )
 }
 if (failures.length > 0) {
   for (const failure of failures) console.error(`prepack: ${failure}`)
@@ -101,6 +89,12 @@ try {
     if (filename === undefined) throw new Error("npm pack did not return a tarball filename")
     for (const entry of required) {
       if (!packed.includes(entry)) failures.push(`${entry} is not in the packed file set`)
+    }
+    for (const entry of packed) {
+      if (!entry.startsWith("native/build/")) continue
+      if (!allowedNativeFiles.has(entry)) {
+        failures.push(`${entry} is an unexpected native artifact in the packed file set`)
+      }
     }
     for (const forbidden of [".github/", "scripts/", "test/", "docs/"]) {
       if (packed.some((entry) => entry.startsWith(forbidden))) {

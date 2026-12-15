@@ -6,3 +6,4 @@ matplotlib
 scikit-learn
 
 markdown-it-py>=3
+pytest==9.2.0

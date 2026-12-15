@@ -8,7 +8,10 @@
   lease, diagnostics-temp, and legacy-cleanup writes to pinned directory handles
   with atomic `renameat2`/`renameatx_np`/Windows relative
   `NtCreateFile`+`NtSetInformationFile` replacement and no-replace creation;
-  removed the backup/restore, revalidation, and path-based fallback writers.
+  lease-registry reads/listings/removals/rmdir and diagnostics temp grooming use
+  pinned handles too, and native reads reject non-regular/FIFO targets, hard
+  links, and oversized files from the opened descriptor; removed the
+  backup/restore, revalidation, and path-based fallback writers.
 - Added process containment for helper/kernel trees: Linux user/PID namespace
   with parent-death signal, Windows kill-on-close Job Object, bounded cancel IDs,
   and explicit containment mode in `ipynb_doctor`; macOS remains documented
@@ -43,8 +46,13 @@
   pinned directory handles, strips `\\?\` from directory paths, maps
   NTSTATUS/Win32 errors and stat attributes, rejects reparse points and escaping
   handle paths, and supports nested directory creation and directory listing.
-  Publish builds native addons on Linux x64/arm64 in `manylinux_2_28` (glibc
-  2.28 compatibility), macOS universal, and Windows x64 before packing.
+  Publish builds native addons on Linux x64/arm64 in digest-pinned
+  `manylinux_2_28` images with checksum-verified Node headers, macOS 11.0+
+  universal x64/arm64, and Windows x64; each build job verifies architecture and
+  loads the host artifact, prepack validates ELF/PE machines and Mach-O
+  universal slices plus deployment target, and the tarball ships only tagged
+  platform paths (no untagged root addon; the loader rejects unsupported
+  platforms clearly). Windows arm64 is intentionally unsupported.
 
 ### Tooling and assurance
 
@@ -59,7 +67,11 @@
 - Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from
   disk instead of a hardcoded list while keeping the required Python runner and
   requirements entries; the release workflow stages per-platform native binaries
-  and rejects a package missing any supported platform build.
+  and rejects a package missing any supported platform build or containing an
+  unexpected native artifact. Coverage gates parse Bun `lcov` output and compute
+  aggregates over `src/` only; diagnostics scavenge stale temps in nested
+  notebook directories on the next diagnostic run; one-shot helper exits sweep
+  the process group as best-effort cleanup.
 
 ## 3.1.0 - 2026-12-14
 

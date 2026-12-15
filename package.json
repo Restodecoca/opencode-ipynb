@@ -38,14 +38,16 @@
     "server.js",
     "python/ipynb_runner.py",
     "python/ipynb_helper/*.py",
-    "native/build/*.node",
-    "native/build/**/*.node",
     "python/requirements.txt",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
     "server.d.ts",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "native/build/linux-x64/opencode_ipynb_native.node",
+    "native/build/linux-arm64/opencode_ipynb_native.node",
+    "native/build/darwin/opencode_ipynb_native.node",
+    "native/build/win32-x64/opencode_ipynb_native.node"
   ],
   "publishConfig": {
     "access": "public"
@@ -62,8 +64,8 @@
     "lint:effect": "tsc --noEmit",
     "prepare:effect-lsp": "effect-language-service patch",
     "prepack": "bun run build:native && bun run build && bun run scripts/prepack-check.ts",
-    "test:coverage": "bun test --coverage",
-    "check:coverage": "bun run scripts/check-coverage.ts",
+    "test:coverage": "bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage",
+    "check:coverage": "bun run scripts/check-coverage.ts coverage/lcov.info",
     "test:python": "python -m pytest python/tests -q",
     "test:mutation:ts": "stryker run",
     "test:mutation:python": "python -m pytest python/tests -q && mutmut run --max-children 2 && mutmut export-cicd-stats && python scripts/check-mutation.py",

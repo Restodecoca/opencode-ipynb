@@ -29,8 +29,9 @@ describe("release dependency policy", () => {
       scripts: Record<string, string>
       devDependencies: Record<string, string>
     }
-    expect(pkg.scripts.prepack).toContain("bun run build")
-    expect(pkg.scripts.prepack).toContain("scripts/prepack-check.ts")
+    expect(pkg.scripts.prepack).toBe(
+      "bun run build:native && bun run build && bun run scripts/prepack-check.ts"
+    )
     expect(pkg.devDependencies["node-gyp"]).toBe("12.4.0")
     expect(read("scripts/prepack-check.ts")).toContain("tarball-smoke.mjs")
     expect(read("scripts/prepack-check.ts")).not.toContain("staleMarkers")
@@ -78,29 +79,48 @@ describe("source hygiene", () => {
 })
 
 describe("coverage gate", () => {
-  const sourceRows = (): string[] => {
-    const rows: string[] = []
+  const sourceFiles = (): string[] => {
+    const files: string[] = []
     const walk = (directory: string): void => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
         const absolute = path.join(directory, entry.name)
         if (entry.isDirectory()) walk(absolute)
         else if (entry.isFile() && entry.name.endsWith(".ts")) {
-          rows.push(
-            `${path.relative(root, absolute).replace(/\\/g, "/")} | 100.00 | 100.00 |`
-          )
+          files.push(path.relative(root, absolute).replace(/\\/g, "/"))
         }
       }
     }
     walk(path.join(root, "src"))
-    return rows
+    return files.sort()
   }
-  const report = (all: string, extra: ReadonlyArray<string> = []): string =>
-    ["File | % Funcs | % Lines", all, ...sourceRows(), ...extra].join("\n")
-
+  type CoverageRow = {
+    readonly file: string
+    readonly fnf?: number
+    readonly fnh?: number
+    readonly lf?: number
+    readonly lh?: number
+  }
+  const lcov = (rows: ReadonlyArray<CoverageRow>): string =>
+    rows
+      .map((row) =>
+        [
+          `SF:${row.file}`,
+          `FNF:${row.fnf ?? 10}`,
+          `FNH:${row.fnh ?? row.fnf ?? 10}`,
+          `LF:${row.lf ?? 100}`,
+          `LH:${row.lh ?? row.lf ?? 100}`,
+          "end_of_record"
+        ].join("\n")
+      )
+      .join("\n") + "\n"
+  const sourceRows = (
+    overrides?: (file: string) => Partial<CoverageRow>
+  ): CoverageRow[] =>
+    sourceFiles().map((file) => ({ file, ...(overrides?.(file) ?? {}) }))
   const check = (contents: string): ReturnType<typeof spawnSync> => {
     const dir = temporaryRoot()
     try {
-      const report = path.join(dir, "coverage.txt")
+      const report = path.join(dir, "lcov.info")
       fs.writeFileSync(report, contents)
       return spawnSync(bun, [path.join(root, "scripts", "check-coverage.ts"), report], {
         cwd: root,
@@ -111,34 +131,36 @@ describe("coverage gate", () => {
     }
   }
 
-  it("rejects a report whose function coverage is below the threshold", () => {
+  it("rejects a report whose source function coverage is below the threshold", () => {
     const result = check(
-      "File | % Funcs | % Lines\nAll files | 79.99 | 95.00\n"
+      lcov(sourceRows(() => ({ fnf: 100, fnh: 79, lf: 100, lh: 95 })))
     )
     expect(result.status).not.toBe(0)
     expect(String(result.stdout) + String(result.stderr)).toContain("function coverage")
   })
 
   it("accepts a report meeting both thresholds", () => {
-    const result = check(report("All files | 90.00 | 90.00"))
+    const result = check(lcov(sourceRows()))
     expect(result.status).toBe(0)
   })
 
   it("rejects a report with no src rows", () => {
     const result = check(
-      "File | % Funcs | % Lines\nAll files | 100.00 | 100.00\n"
+      lcov([{ file: "test/helpers.ts", fnf: 10, fnh: 10, lf: 100, lh: 100 }])
     )
     expect(result.status).not.toBe(0)
     expect(String(result.stdout) + String(result.stderr)).toContain(
-      "was never loaded by a test"
+      "no src/ coverage records found"
     )
   })
 
   it("rejects a source file below the per-file floor even when the aggregate passes", () => {
     const result = check(
-      report("All files | 95.00 | 95.00", [
-        "src/services/untested.ts | 100.00 | 12.00 |"
-      ])
+      lcov(
+        sourceRows((file) =>
+          file === "src/services/PathService.ts" ? { lf: 100, lh: 12 } : {}
+        )
+      )
     )
     expect(result.status).not.toBe(0)
     expect(String(result.stdout) + String(result.stderr)).toContain(
@@ -146,15 +168,145 @@ describe("coverage gate", () => {
     )
   })
 
-  it("does not apply the per-file floor to test helpers", () => {
+  it("computes the aggregate over src rows and ignores test helpers", () => {
     const result = check(
-      report("All files | 95.00 | 95.00", ["test/helpers.ts | 100.00 | 10.00 |"])
+      lcov([
+        ...sourceRows(() => ({ fnf: 100, fnh: 90, lf: 100, lh: 90 })),
+        { file: "test/helpers.ts", fnf: 100, fnh: 0, lf: 100, lh: 0 }
+      ])
     )
     expect(result.status).toBe(0)
+    expect(String(result.stdout)).toContain("src functions 90.00%, lines 90.00%")
   })
 
-  it("rejects a missing or malformed summary", () => {
-    expect(check("no summary here\n").status).not.toBe(0)
+  it("rejects a missing or malformed source record", () => {
+    const valid = lcov(sourceRows())
+    const withoutOne = valid.replace(
+      "SF:" + sourceFiles()[0] + "\n",
+      "SF:src/missing-file.ts\n"
+    )
+    const missing = check(withoutOne)
+    expect(missing.status).not.toBe(0)
+    expect(String(missing.stdout) + String(missing.stderr)).toContain(
+      "was never loaded by a test"
+    )
+    const malformed = check(
+      lcov(sourceRows()).replace("LF:100\nLH:100\n", "")
+    )
+    expect(malformed.status).not.toBe(0)
+    expect(String(malformed.stdout) + String(malformed.stderr)).toContain(
+      "incomplete lcov coverage record"
+    )
+  })
+})
+
+describe("native binary validation", () => {
+  const elf = (machine: number): Buffer => {
+    const buffer = Buffer.alloc(64)
+    buffer.set([0x7f, 0x45, 0x4c, 0x46], 0)
+    buffer[4] = 2
+    buffer[5] = 1
+    buffer.writeUInt16LE(3, 16)
+    buffer.writeUInt16LE(machine, 18)
+    return buffer
+  }
+  const pe = (machine: number, optionalMagic = 0x20b): Buffer => {
+    const buffer = Buffer.alloc(0x80)
+    buffer.writeUInt16LE(0x5a4d, 0)
+    buffer.writeUInt32LE(0x40, 0x3c)
+    buffer.writeUInt32LE(0x00004550, 0x40)
+    buffer.writeUInt16LE(machine, 0x44)
+    buffer.writeUInt16LE(optionalMagic, 0x58)
+    return buffer
+  }
+  const machoSlice = (cpu: number, minVersion: number): Buffer => {
+    const buffer = Buffer.alloc(64)
+    buffer.writeUInt32LE(0xfeedfacf, 0)
+    buffer.writeUInt32LE(cpu, 4)
+    buffer.writeUInt32LE(0, 8)
+    buffer.writeUInt32LE(6, 12)
+    buffer.writeUInt32LE(1, 16)
+    buffer.writeUInt32LE(24, 20)
+    buffer.writeUInt32LE(0x32, 32)
+    buffer.writeUInt32LE(24, 36)
+    buffer.writeUInt32LE(1, 40)
+    buffer.writeUInt32LE(minVersion, 44)
+    buffer.writeUInt32LE(0, 48)
+    buffer.writeUInt32LE(0, 52)
+    return buffer
+  }
+  const version = (major: number, minor = 0): number =>
+    (major << 16) | (minor << 8)
+  const universal = (minVersion = version(11)): Buffer => {
+    const x64 = machoSlice(0x01000007, minVersion)
+    const arm64 = machoSlice(0x0100000c, minVersion)
+    const header = Buffer.alloc(8 + 2 * 20)
+    header.writeUInt32BE(0xcafebabe, 0)
+    header.writeUInt32BE(2, 4)
+    const entries = [x64, arm64]
+    const cpus = [0x01000007, 0x0100000c]
+    let offset = header.length
+    for (let index = 0; index < entries.length; index += 1) {
+      const base = 8 + index * 20
+      header.writeUInt32BE(cpus[index]!, base)
+      header.writeUInt32BE(0, base + 4)
+      header.writeUInt32BE(offset, base + 8)
+      header.writeUInt32BE(entries[index]!.length, base + 12)
+      header.writeUInt32BE(0, base + 16)
+      offset += entries[index]!.length
+    }
+    return Buffer.concat([header, x64, arm64])
+  }
+
+  it("validates architecture, fat slices and deployment target", async () => {
+    const { validateNativeBuffer, MACOS_DEPLOYMENT_TARGET } = await import(
+      "../../scripts/native-binary.mjs"
+    )
+    expect(MACOS_DEPLOYMENT_TARGET).toBe("11.0")
+    expect(validateNativeBuffer(elf(62), "linux-x64")).toEqual([])
+    expect(validateNativeBuffer(elf(183), "linux-arm64")).toEqual([])
+    expect(validateNativeBuffer(elf(62), "linux-arm64").join(" ")).toContain(
+      "does not match"
+    )
+    expect(validateNativeBuffer(pe(0x8664), "win32-x64")).toEqual([])
+    expect(validateNativeBuffer(pe(0xaa64), "win32-x64").join(" ")).toContain(
+      "does not match"
+    )
+    expect(validateNativeBuffer(pe(0x8664, 0x10b), "win32-x64").join(" ")).toContain(
+      "not PE32+"
+    )
+    expect(
+      validateNativeBuffer(universal(), "darwin", { requireUniversal: true })
+    ).toEqual([])
+    expect(
+      validateNativeBuffer(universal(version(12)), "darwin", {
+        requireUniversal: true
+      }).join(" ")
+    ).toContain("exceeds 11.0")
+    expect(
+      validateNativeBuffer(machoSlice(0x01000007, version(11)), "darwin", {
+        requireUniversal: false
+      })
+    ).toEqual([])
+    expect(
+      validateNativeBuffer(machoSlice(0x01000007, version(11)), "darwin", {
+        requireUniversal: true
+      }).join(" ")
+    ).toContain("must be a universal")
+    const missingArm64 = Buffer.alloc(8 + 20 + 64)
+    missingArm64.writeUInt32BE(0xcafebabe, 0)
+    missingArm64.writeUInt32BE(1, 4)
+    missingArm64.writeUInt32BE(0x01000007, 8)
+    missingArm64.writeUInt32BE(0, 12)
+    missingArm64.writeUInt32BE(28, 16)
+    missingArm64.writeUInt32BE(64, 20)
+    missingArm64.writeUInt32BE(0, 24)
+    machoSlice(0x01000007, version(11)).copy(missingArm64, 28)
+    expect(
+      validateNativeBuffer(missingArm64, "darwin", { requireUniversal: true }).join(
+        " "
+      )
+    ).toContain("missing arm64 slice")
   })
 })
 
@@ -360,14 +512,14 @@ describe("CI release gates", () => {
     const publish = yaml(".github/workflows/publish.yml")
     const nativeJob = publish.jobs["build-native"] as {
       strategy?: { matrix?: { include?: Array<{ tag?: string }> } }
-      steps?: Array<{ run?: string; uses?: string }>
+      steps?: Array<{ name?: string; run?: string; uses?: string }>
     }
     expect(nativeJob).toBeDefined()
     expect(
-      (nativeJob.strategy?.matrix?.include ?? []).map((entry) => entry.tag)
-    ).toEqual(
-      expect.arrayContaining(["linux-x64", "linux-arm64", "darwin", "win32-x64"])
-    )
+      (nativeJob.strategy?.matrix?.include ?? [])
+        .map((entry) => entry.tag)
+        .sort()
+    ).toEqual(["darwin", "linux-arm64", "linux-x64", "win32-x64"])
     expect(
       nativeJob.steps?.some((step) => step.run?.includes("build-native.mjs --stage"))
     ).toBe(true)
@@ -376,11 +528,20 @@ describe("CI release gates", () => {
         step.run?.includes("build-native-linux-container.sh")
       )
     ).toBe(true)
+    expect(
+      nativeJob.steps?.some(
+        (step) =>
+          step.run?.includes("verify-native.mjs") &&
+          step.run?.includes("matrix.tag")
+      )
+    ).toBe(true)
     expect(read("scripts/build-native-linux-container.sh")).toContain("manylinux_2_28")
+    expect(read("scripts/build-native-linux-container.sh")).toContain("@sha256:")
+    expect(read("scripts/build-native-linux-container.sh")).toContain("sha256sum -c -")
     const publishJob = publish.jobs.publish as {
       needs?: string | string[]
       env?: Record<string, string>
-      steps?: Array<{ run?: string; uses?: string }>
+      steps?: Array<{ name?: string; run?: string; uses?: string }>
     }
     expect(publishJob.needs).toBe("build-native")
     expect(publishJob.env?.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE).toBe("1")
@@ -389,12 +550,26 @@ describe("CI release gates", () => {
     expect(
       publishJob.steps?.some((step) => step.uses?.startsWith("actions/download-artifact@"))
     ).toBe(true)
-    expect(publishJob.steps?.some((step) => step.run?.includes("bun run prepack"))).toBe(true)
+    expect(
+      publishJob.steps?.some((step) => step.run?.includes("scripts/prepack-check.ts"))
+    ).toBe(true)
+    expect(
+      publishJob.steps?.some((step) => step.run?.includes("bun run prepack"))
+    ).toBe(false)
     const pkg = JSON.parse(read("package.json")) as { files: string[] }
-    expect(pkg.files).toContain("native/build/*.node")
-    expect(pkg.files).toContain("native/build/**/*.node")
+    for (const pathEntry of [
+      "native/build/linux-x64/opencode_ipynb_native.node",
+      "native/build/linux-arm64/opencode_ipynb_native.node",
+      "native/build/darwin/opencode_ipynb_native.node",
+      "native/build/win32-x64/opencode_ipynb_native.node"
+    ]) {
+      expect(pkg.files).toContain(pathEntry)
+    }
+    expect(pkg.files).not.toContain("native/build/*.node")
+    expect(pkg.files).not.toContain("native/build/**/*.node")
     expect(read("scripts/prepack-check.ts")).toContain("OPENCODE_IPYNB_REQUIRE_ALL_NATIVE")
-    expect(read("src/utils/native-fs.ts")).toContain('`${process.platform}-${process.arch}`')
+    expect(read("scripts/build-native.mjs")).toContain("MACOS_DEPLOYMENT_TARGET")
+    expect(read("scripts/build-native.mjs")).toContain("-mmacosx-version-min=")
   })
 
   it("audits dependencies and configures Dependabot", () => {

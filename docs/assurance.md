@@ -32,7 +32,7 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
 
 - Existing-notebook writes go through the native addon, which opens the pinned target directory relative to the worktree root, creates/writes/fsyncs a uniquely named temp file with the exact mode, calls the pre-rename hooks and revision re-check against the pinned directory handle, atomically replaces or atomically refuses (`RENAME_NOREPLACE`/`RENAME_EXCL`) the target, re-opens and reads back the target to verify inode/content, checks that the pinned directory still belongs to the worktree, and fsyncs the directory.
 - Linux/macOS/Windows differ in the OS primitive: Linux uses `renameat2`, macOS `renameatx_np`, Windows opens every child relative to the pinned directory handle with `NtCreateFile`, renames with `NtSetInformationFile(FileRenameInformation)` and `RootDirectory`, normalizes handle paths without the `\\?\` prefix, rejects reparse points/escaping handle paths, and maps NTSTATUS/Win32 errors to POSIX-style codes; network/redirector filesystems that do not support rooted operations or a required flag fail explicitly rather than falling back to a path-based rename. FAT/old filesystems without `RENAME_NOREPLACE`/`RENAME_EXCL` likewise fail explicitly.
-- The `beforeRename` revision check reads existing bytes through the pinned directory handle (not the mutable path) and runs immediately before rename; abort is rechecked before rename and there is no post-rename cancellation failure. Sidecar quarantine/remove and legacy cleanup also operate on native pinned directory handles, and temp cleanup trims only names this call created.
+- The `beforeRename` revision check reads existing bytes through the pinned directory handle (not the mutable path) and runs immediately before rename; abort is rechecked before rename and there is no post-rename cancellation failure. Sidecar quarantine/remove, lease-registry reads/listings/removals/rmdir, diagnostics-temp cleanup, and legacy cleanup operate on native pinned directory handles, and temp cleanup trims only names this call created. Native reads reject non-regular entries (including FIFO swap attempts, with `O_NONBLOCK` on POSIX), multiple hard links, and files over the read limit from the opened descriptor; OS error codes such as `EROFS`/`ENAMETOOLONG` are preserved for diagnostics fallback and error classification.
 - A process crash after rename but before directory `fsync` is outside the executable guarantees; the implementation records a warning when `fsync` fails and does not claim durability after a crash.
 - Reads and writes refuse a target with `nlink > 1`, so a hard link placed inside the worktree cannot alias an outside inode. Creating a link after the check remains outside the kernel rename operation's scope.
 - `allowOutsideWorktree` explicitly opens the target’s existing ancestor as the write root; with it disabled the target directory must remain under the resolved worktree root. Bare `python`/`pyright` names are resolved to absolute PATH entries before spawning.
@@ -69,10 +69,14 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
   byte-identical; `-0`, non-finite values, sparse arrays, BigInt/undefined/cycles,
   and malformed existing JSON fail explicitly; there is no whole-file fallback
   rewrite for existing notebooks.
+- Diagnostics-temp scavenging runs for the session directory and OS temp
+  directory at startup and for the notebook's directory on each diagnostic
+  run, so stale temps in nested notebook directories are removed on the next
+  diagnostic run there.
 - `includeFullTraceback` bypasses the traceback cap and the outer Markdown
   truncation, but per-stream and per-display `maxOutputChars` limits still
   apply; it is not a general disable for output limits.
-- Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files serialized per lease file with PID/start identity and startup scavenging; quarantine removal and legacy `.opencode/ipynb-lsp` cleanup use native pinned-directory handles for listing/stat/rename/unlink/rmdir. Diagnostics temp creation validates existing owner/mode/link-count under the pinned directory before atomic replacement, cleanup unlinks through the pinned directory handle, and stale temp scavenging uses pinned list/stat/unlink.
+- Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files serialized per lease file with PID/start identity and startup scavenging; lease-registry reads/removals, quarantine removal, and legacy `.opencode/ipynb-lsp` cleanup use native pinned-directory handles for listing/stat/read/rename/unlink/rmdir. Diagnostics temp creation validates existing owner/mode/link-count under the pinned directory before atomic replacement, cleanup unlinks through the pinned directory handle, and stale temp scavenging uses pinned list/stat/unlink.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
@@ -82,8 +86,8 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
 
 ## Accepted verification boundaries
 
-No known open P0/P1/P2 findings from the independent reviews remain in the
-audited scope. The boundaries below require an external environment or are
+The executable checks above cover the findings from the independent audits in
+this scope. The boundaries below require an external environment or are
 explicitly outside the product contract; each has an executable check, a CI
 job, or a documented disposition.
 
@@ -106,9 +110,13 @@ job, or a documented disposition.
   presence, runtime imports through the `server.js` export map, and a TypeScript
   consumer compile with `tsc --noEmit`.
 - Cross-platform native release binaries are built on each platform in the
-  publish workflow (Linux in `manylinux_2_28`, macOS universal, Windows x64)
-  and verified by magic bytes before packing; the local Linux prepack path
-  builds and exercises the host addon.
+  publish workflow (Linux in digest-pinned `manylinux_2_28` images with
+  checksum-verified Node headers, macOS universal targeting macOS 11.0, Windows
+  x64). Each build job verifies the binary format/architecture and loads the
+  host artifact; prepack validates ELF/PE machines and Mach-O universal slices
+  plus deployment targets, checks the packed file set excludes untagged addons,
+  and the tarball smoke test loads the installed host platform-tagged addon. The
+  local prepack path validates and exercises the host addon.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the
@@ -155,9 +163,10 @@ job, or a documented disposition.
   typecheck and the platform-neutral subset, not POSIX symlink semantics.
 - Root-only permission-denial tests use `skipIf` as well; they run on the
   non-root Linux CI jobs.
-- Bun's coverage report exposes functions and lines only. The CI gate enforces
-  aggregate functions/lines, a per-source-file line floor, and fails when a
-  `src/` file is absent from the report because no test loaded it; branch
-  coverage is not available from this runner.
+- Bun's coverage reporter exposes functions and lines only. CI and
+  `scripts-verify.sh` generate `lcov` data; the gate computes aggregate
+  functions/lines over `src/` records only, enforces a per-source-file line
+  floor, and fails when a `src/` file is absent from the report because no test
+  loaded it. Branch coverage is not available from this runner.
 - The macOS job runs the same suite but does not add case-insensitive path
   aliasing scenarios beyond the existing unit tests.

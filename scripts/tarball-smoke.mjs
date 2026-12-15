@@ -5,6 +5,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
+import { NATIVE_PLATFORMS, hostNativeTag } from "./native-binary.mjs"
 
 const tarball = process.argv[2]
 if (tarball === undefined || !fs.existsSync(tarball)) {
@@ -25,6 +26,15 @@ try {
   )
 
   const root = path.resolve(import.meta.dir, "..")
+  const hostTag = hostNativeTag()
+  if (hostTag === undefined) {
+    throw new Error(`tarball-smoke: unsupported host platform ${process.platform}-${process.arch}`)
+  }
+  const hostNative = NATIVE_PLATFORMS.find((entry) => entry.tag === hostTag)
+  if (hostNative === undefined) {
+    throw new Error(`tarball-smoke: missing native definition for ${hostTag}`)
+  }
+  const requireAll = process.env.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE === "1"
   const helperFiles = fs
     .readdirSync(path.join(root, "python", "ipynb_helper"), { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".py"))
@@ -41,15 +51,8 @@ try {
     "python/ipynb_runner.py",
     ...helperFiles,
     "python/requirements.txt",
-    "native/build/opencode_ipynb_native.node",
-    ...(process.env.OPENCODE_IPYNB_REQUIRE_ALL_NATIVE === "1"
-      ? [
-          "native/build/linux-x64/opencode_ipynb_native.node",
-          "native/build/linux-arm64/opencode_ipynb_native.node",
-          "native/build/darwin/opencode_ipynb_native.node",
-          "native/build/win32-x64/opencode_ipynb_native.node"
-        ]
-      : []),
+    hostNative.path,
+    ...(requireAll ? NATIVE_PLATFORMS.map((entry) => entry.path) : []),
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -60,6 +63,19 @@ try {
   for (const forbidden of [".github", "scripts", "test", "docs", "src"]) {
     assert.ok(!fs.existsSync(path.join(installed, forbidden)), `installed tarball contains ${forbidden}`)
   }
+  assert.ok(
+    !fs.existsSync(path.join(installed, "native", "build", "opencode_ipynb_native.node")),
+    "installed tarball contains an untagged root native addon"
+  )
+  const nativeTagDir = path.join(installed, "native", "build")
+  const installedNativeTags = fs
+    .readdirSync(nativeTagDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+  assert.deepEqual(
+    installedNativeTags.sort(),
+    (requireAll ? NATIVE_PLATFORMS : [hostNative]).map((entry) => entry.tag).sort()
+  )
 
   fs.writeFileSync(
     path.join(consumer, "smoke.mjs"),
@@ -77,7 +93,7 @@ import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
 import { createRequire } from "node:module"
 const nativeRequire = createRequire(import.meta.url)
-const nativeAddon = nativeRequire(${JSON.stringify(path.join(installed, "native", "build", "opencode_ipynb_native.node"))})
+const nativeAddon = nativeRequire(${JSON.stringify(path.join(installed, hostNative.path))})
 assert.equal(typeof nativeAddon.openDir, "function")
 assert.equal(typeof nativeAddon.renameAt, "function")
 

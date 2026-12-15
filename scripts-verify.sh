@@ -55,8 +55,10 @@ echo "== test ast-grep =="
 bun run test:ast-grep
 
 echo "== tests with coverage =="
-SKIP_LOCK_BENCH=1 bun test --coverage 2>&1 | tee "$work/test-run.log"
-bun run scripts/check-coverage.ts "$work/test-run.log"
+coverage_dir="$work/coverage"
+mkdir -p "$coverage_dir"
+SKIP_LOCK_BENCH=1 bun test --coverage --coverage-reporter=lcov --coverage-dir="$coverage_dir" 2>&1 | tee "$work/test-run.log"
+bun run scripts/check-coverage.ts "$coverage_dir/lcov.info"
 
 echo "== python tests =="
 "$python_bin" -m pytest python/tests -q
