@@ -3,7 +3,9 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { ToolContext } from "../../src/tool.js"
-import { ipynbKernelTool } from "../../src/tools/kernel.js"
+import { ipynbKernelTool, run as runKernelEffect } from "../../src/tools/kernel.js"
+import { Effect } from "effect"
+import { buildServices } from "../../src/services/index.js"
 
 const notebook = JSON.stringify({
   nbformat: 4,
@@ -65,6 +67,51 @@ describe("ipynb_kernel tool", () => {
       expect(shutdown.output).toContain("Shut down warm kernel")
       expect(asks.filter((ask) => ask.permission === "shell")).toHaveLength(2)
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("formats live kernels with stderr tails and asks read permission per kernel", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-list-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, notebook)
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    const ctx = context(dir, asks)
+    const services = buildServices(ctx, {
+      warningSink: ctx.warningSink
+    })
+    const originalList = services.kernel.list
+    const originalStats = services.kernel.stats
+    ;(services.kernel as unknown as { list: typeof originalList }).list = () => [
+      {
+        filePath: file,
+        pid: 4242,
+        lastUsedAt: Date.now() - 25,
+        requestsHandled: 3,
+        stderrTail: "line one\nline two\nline three\nline four"
+      }
+    ]
+    ;(services.kernel as unknown as { stats: typeof originalStats }).stats = () => ({
+      liveKernels: 1,
+      totalRequests: 3
+    })
+    try {
+      const result = await Effect.runPromise(
+        runKernelEffect(services, { action: "list" }, ctx)
+      )
+      expect(result.output).toContain("pid=4242")
+      expect(result.output).toContain("requests=3")
+      expect(result.output).toContain("stderr (last 3 lines):")
+      expect(result.output).toContain("line two")
+      expect(result.output).toContain("line four")
+      expect(asks.some((ask) => ask.permission === "read")).toBe(true)
+
+      const status = await Effect.runPromise(
+        runKernelEffect(services, { action: "status" }, ctx)
+      )
+      expect(status.output).toContain("liveKernels: 1")
+    } finally {
+      await services.kernel.disposeAll().pipe(Effect.runPromise)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

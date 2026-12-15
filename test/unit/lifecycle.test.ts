@@ -96,6 +96,25 @@ describe("kernel manager lifecycle", () => {
     }
   })
 
+  it("retire disposes a manager and rejects later execution", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-retire-"))
+    const manager = buildServices(contextFor({})).kernel
+    try {
+      expect(typeof manager.retire).toBe("function")
+      await Effect.runPromise(manager.retire!())
+      const exit = await Effect.runPromiseExit(
+        manager.execute(path.join(dir, "n.ipynb"), {
+          mode: "all",
+          timeoutMs: 1_000
+        } as never)
+      )
+      expect(exit._tag).toBe("Failure")
+    } finally {
+      await disposeSharedKernelManager()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("disposing an unknown scope is a no-op", async () => {
     const manager = buildServices(contextFor({})).kernel
     await disposeSharedKernelManager({})

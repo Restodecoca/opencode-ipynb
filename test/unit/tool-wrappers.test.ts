@@ -384,6 +384,23 @@ describe("tool wrappers > error paths", () => {
       expect(result.output.startsWith("Error:")).toBe(true)
     })
   }
+  it("ipynb_run reports schema validation errors before touching the filesystem", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-run-invalid-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.copyFileSync(path.join(FIXTURES, "simple.ipynb"), file)
+    try {
+      const result = await execute(
+        ipynbRunTool,
+        { filePath: file, mode: "range", start: 2, end: 1 },
+        makeContext(dir)
+      )
+      expect(result.metadata?.["error"]).toBe(true)
+      expect(result.output).toContain("start (2) must be &lt;= end (1)")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("ipynb_run refuses an invalid pythonPath instead of falling back", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-run-badpy-"))
     const file = path.join(dir, "n.ipynb")

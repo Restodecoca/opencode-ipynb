@@ -112,6 +112,34 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(ok({ filePath: "n.ipynb", mode: "range", start: 2, end: 1 })).toBe(false)
   })
 
+  it("reports actionable validation messages for invalid run combinations", () => {
+    const messages = (value: Record<string, unknown>): string[] => {
+      const parsed = runArgsSchema.safeParse(value)
+      if (parsed.success) return []
+      return parsed.error.issues.map((issue) => issue.message)
+    }
+    expect(messages({ filePath: "n.ipynb", mode: "cell" })).toContain(
+      "mode='cell' requires cellIndex"
+    )
+    expect(
+      messages({ filePath: "n.ipynb", mode: "from", cellIndex: 0, start: 0 })
+    ).toContain("mode='from' cannot be combined with start or end")
+    expect(messages({ filePath: "n.ipynb", mode: "range", start: 0 })).toContain(
+      "mode='range' requires both start and end"
+    )
+    expect(
+      messages({ filePath: "n.ipynb", mode: "range", start: 0, end: 1, cellIndex: 0 })
+    ).toContain("mode='range' cannot be combined with cellIndex")
+    expect(
+      messages({ filePath: "n.ipynb", mode: "range", start: 2, end: 1 })
+    ).toContain("start (2) must be <= end (1)")
+    expect(
+      messages({ filePath: "n.ipynb", mode: "all", cellIndex: 0 })
+    ).toContain(
+      "mode='all' executes every code cell and cannot take cellIndex, start, or end"
+    )
+  })
+
   it("does not emit JSON Schema keywords the host cannot compile", () => {
     for (const name of ["ipynb_read", "ipynb_run", "ipynb_outputs", "ipynb_kernel"]) {
       expect(JSON.stringify(schemaFor(name))).not.toContain('"not"')

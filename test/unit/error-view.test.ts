@@ -139,6 +139,95 @@ describe("formatCellMarkdownDetailed > error view", () => {
   })
 })
 
+describe("formatCellMarkdown > outputs and text cells", () => {
+  it("renders code outputs when includeOutputs is true and omits empty output sections", () => {
+    const cell: CodeCellRaw = {
+      cell_type: "code",
+      execution_count: 2,
+      metadata: { tags: ["demo"] },
+      outputs: [
+        { output_type: "stream", name: "stdout", text: "hello\n" },
+        { output_type: "error", ename: "ValueError", evalue: "bad", traceback: [] }
+      ],
+      source: "print('hello')"
+    }
+    const rendered = formatCellMarkdown(cell, 1, {
+      includeOutputs: true,
+      includeErrors: true,
+      includeMetadata: true
+    })
+    expect(rendered).toContain("Execution: 2")
+    expect(rendered).toContain("Metadata:")
+    expect(rendered).toContain("Outputs:")
+    expect(rendered).toContain("hello")
+    expect(rendered).toContain("ValueError")
+    const noErrorOutputs = formatCellMarkdown(cell, 1, {
+      includeOutputs: true,
+      includeErrors: false
+    })
+    expect(noErrorOutputs).not.toContain("ValueError")
+    const empty: CodeCellRaw = { ...cell, outputs: [] }
+    const noOutputs = formatCellMarkdown(empty, 1, { includeOutputs: true })
+    expect(noOutputs).not.toContain("Outputs:")
+  })
+
+  it("renders markdown and raw cells with metadata and fences", () => {
+    const markdown = formatCellMarkdown(
+      {
+        cell_type: "markdown",
+        metadata: { collapsed: true },
+        source: "# Title"
+      },
+      0,
+      { includeMetadata: true }
+    )
+    expect(markdown).toContain("Type: markdown")
+    expect(markdown).toContain("Metadata:")
+    expect(markdown).toContain("# Title")
+
+    const raw = formatCellMarkdown(
+      { cell_type: "raw", metadata: {}, source: "raw text" },
+      1
+    )
+    expect(raw).toContain("Type: raw")
+    expect(raw).toContain("```\nraw text\n```")
+  })
+
+  it("collects attachment images from text cells in detailed mode", async () => {
+    const tinyPng =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII="
+    const markdown = await formatCellMarkdownDetailed(
+      {
+        cell_type: "markdown",
+        metadata: {},
+        source: "![plot](attachment:plot.png) [other](attachment:data.txt)",
+        attachments: {
+          "plot.png": { "image/png": tinyPng },
+          "data.txt": { "text/plain": "data" },
+          invalid: null as unknown as Record<string, string>
+        }
+      } as never,
+      0,
+      { saveImages: true }
+    )
+    expect(markdown.attachments).toHaveLength(1)
+    expect(markdown.attachments[0]?.mime).toBe("image/png")
+
+    const raw = await formatCellMarkdownDetailed(
+      {
+        cell_type: "raw",
+        metadata: {},
+        source: "raw",
+        attachments: { "plot.png": { "image/png": tinyPng } }
+      } as never,
+      1,
+      { saveImages: false }
+    )
+    expect(raw.attachments).toHaveLength(0)
+    expect(raw.rendered).toContain("```\nraw\n```")
+  })
+})
+
 describe("formatOutputsDetailed > error view", () => {
   it("returns rendered + attachments, strips ANSI", async () => {
     const cell = makeErrorCell(["\u001b[31merr\u001b[0m"])

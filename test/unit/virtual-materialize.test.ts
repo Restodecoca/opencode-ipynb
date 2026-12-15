@@ -382,6 +382,33 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("resolves a sidecar path for a notebook whose directory does not exist yet", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-missing-"))
+    try {
+      const target = materializedPath(path.join(dir, "missing", "nav.ipynb"))
+      expect(path.dirname(target)).toBe(path.join(dir, "missing"))
+      expect(path.basename(target)).toMatch(/^opencode-ipynb-lsp-[0-9a-f]{16}\.py$/)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("places a symlinked notebook sidecar beside its real target", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-linkfile-"))
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-target-"))
+    const target = path.join(targetDir, "real.ipynb")
+    const link = path.join(dir, "link.ipynb")
+    fs.writeFileSync(target, "{}")
+    fs.symlinkSync(target, link)
+    try {
+      const sidecar = materializedPath(link)
+      expect(path.dirname(sidecar)).toBe(fs.realpathSync(targetDir))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(targetDir, { recursive: true, force: true })
+    }
+  })
+
   it("refuses a directory at the sidecar path without creating a temp file", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-"))
     const file = path.join(dir, "nav.ipynb")

@@ -356,7 +356,6 @@ const writeSidecar = async (
       sink?.add(warningFrom("sidecar-cleanup", error, `closing ${directoryReal}`))
     })
   }
-  return trackSidecar(rootReal, safeTarget, target, text)
 }
 
 const cleanupLegacyDirectory = async (
