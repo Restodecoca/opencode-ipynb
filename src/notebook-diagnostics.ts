@@ -1,11 +1,7 @@
-import { spawn } from "node:child_process"
-import { killWindowsTree } from "./utils/windows.js"
-import { StringDecoder } from "node:string_decoder"
 import { sanitizeInline } from "./utils/markdown-safe.js"
 import { createHash } from "node:crypto"
 import { constants as fsConstants, realpathSync, type Stats } from "node:fs"
 import * as os from "node:os"
-import * as fs from "node:fs"
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import {
@@ -15,6 +11,23 @@ import {
 } from "./lsp.js"
 import { PermissionDeniedError } from "./domain/errors.js"
 import { type Warning, type WarningSink, warningFrom } from "./utils/warnings.js"
+import { sanitizeNotebookText } from "./notebook-sanitize.js"
+import {
+  ShellCommandError,
+  resolvePyrightCommand,
+  runPyright,
+  type PyrightOutput
+} from "./notebook-pyright.js"
+
+export {
+  ShellCommandError,
+  hasShellMetacharacters,
+  isPyrightAvailable,
+  resolvePyrightCommand,
+  shellCommandRefusal,
+  type PyrightAvailabilityOptions
+} from "./notebook-pyright.js"
+export { sanitizeNotebookText } from "./notebook-sanitize.js"
 
 const MAX_ERRORS = 20
 
@@ -63,31 +76,6 @@ export interface NotebookDiagnosticsResult {
 
 class TempFileError extends Error {}
 
-export class ShellCommandError extends Error {}
-
-export const hasShellMetacharacters = (value: string): boolean =>
-  /["%&|<>^\r\n]/.test(value)
-
-export const shellCommandRefusal = (
-  command: string,
-  args: ReadonlyArray<string>,
-  shell: boolean
-): ShellCommandError | undefined => {
-  if (!shell) return undefined
-  if (hasShellMetacharacters(command)) {
-    return new ShellCommandError(
-      `the pyright command ${JSON.stringify(command)} contains shell metacharacters`
-    )
-  }
-  const index = args.findIndex(hasShellMetacharacters)
-  if (index >= 0) {
-    return new ShellCommandError(
-      `pyright argument ${JSON.stringify(args[index])} contains shell metacharacters`
-    )
-  }
-  return undefined
-}
-
 export const diagnosticsSkipReason = (
   error: unknown
 ): NonNullable<NotebookDiagnosticsResult["skipped"]> => {
@@ -95,7 +83,9 @@ export const diagnosticsSkipReason = (
   if (error instanceof ShellCommandError) return "unsafe-shell-command"
   const code = (error as NodeJS.ErrnoException).code
   if (code === "ENOENT") return "pyright-not-found"
-  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "pyright-not-executable"
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+    return "pyright-not-executable"
+  }
   return "invalid-output"
 }
 
@@ -103,311 +93,6 @@ const isMissingPath = (error: unknown): boolean => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   return code === "ENOENT" || code === "ENOTDIR"
 }
-
-interface PyrightDiagnostic {
-  readonly file: string
-  readonly severity?: string
-  readonly message: string
-  readonly rule?: string
-  readonly range: {
-    readonly start: { readonly line: number; readonly character: number }
-    readonly end?: { readonly line: number; readonly character: number }
-  }
-}
-
-interface PyrightOutput {
-  readonly generalDiagnostics?: ReadonlyArray<PyrightDiagnostic>
-  readonly summary?: {
-    readonly filesAnalyzed?: number
-    readonly errorCount?: number
-  }
-}
-
-const PYTHON_CELL_MAGICS = new Set([
-  "time",
-  "capture",
-  "prun",
-  "timeit",
-  "debug",
-  "python",
-  "python3",
-  "py"
-])
-
-type PythonStringState =
-  | { readonly kind: "triple"; readonly quote: string }
-  | { readonly kind: "continued"; readonly quote: '"' | "'" }
-
-interface PythonLineScan {
-  readonly next: PythonStringState | undefined
-  readonly outside: string
-  readonly continued: boolean
-}
-
-const scanPythonLine = (
-  line: string,
-  initial: PythonStringState | undefined
-): PythonLineScan => {
-  let state = initial
-  let outside = ""
-  let index = 0
-  let stringContinued = false
-  while (index < line.length) {
-    const char = line[index]!
-    if (state?.kind === "triple") {
-      if (char === "\\") {
-        const step = index + 1 < line.length ? 2 : 1
-        outside += " ".repeat(step)
-        index += step
-        continue
-      }
-      if (line.startsWith(state.quote, index)) {
-        outside += "   "
-        index += 3
-        state = undefined
-        continue
-      }
-      outside += " "
-      index += 1
-      continue
-    }
-    if (state?.kind === "continued") {
-      if (char === "\\") {
-        if (index + 1 < line.length) {
-          outside += "  "
-          index += 2
-          continue
-        }
-        outside += " "
-        index += 1
-        stringContinued = true
-        continue
-      }
-      outside += " "
-      if (char === state.quote) state = undefined
-      index += 1
-      continue
-    }
-    if (char === "#") {
-      outside += " ".repeat(line.length - index)
-      index = line.length
-      continue
-    }
-    if (char === '"' || char === "'") {
-      const triple = char.repeat(3)
-      if (line.startsWith(triple, index)) {
-        outside += "   "
-        index += 3
-        state = { kind: "triple", quote: triple }
-        continue
-      }
-      outside += " "
-      index += 1
-      state = { kind: "continued", quote: char }
-      continue
-    }
-    outside += char
-    index += 1
-  }
-  if (state?.kind === "continued" && !stringContinued) state = undefined
-  const code = outside.endsWith("\r") ? outside.slice(0, -1) : outside
-  return {
-    next: state,
-    outside,
-    continued: state === undefined && code.endsWith("\\")
-  }
-}
-
-export const sanitizeNotebookText = (document: NotebookVirtualDocument): string => {
-  if (document.languageId !== "python") return document.text
-  const lines = document.text.split("\n")
-  for (const cell of document.cells) {
-    if (cell.cellType !== "code") continue
-    const first = lines[cell.startLine] ?? ""
-    const magic = /^\s*%%([A-Za-z_][\w-]*)/.exec(first)?.[1]?.toLowerCase()
-    const blankWhole = magic !== undefined && !PYTHON_CELL_MAGICS.has(magic)
-    const replaceWithPass = (current: string): string => {
-      const indent = /^\s*/.exec(current)?.[0] ?? ""
-      return (indent + "pass").padEnd(current.length, " ")
-    }
-    let state: PythonStringState | undefined
-    let continuedLine = false
-    for (let line = cell.startLine; line < cell.endLine; line++) {
-      const current = lines[line]
-      if (current === undefined) continue
-      if (blankWhole) {
-        lines[line] = "pass".padEnd(current.length, " ")
-        continue
-      }
-      const startedInString = state !== undefined
-      const scan = scanPythonLine(current, state)
-      if (startedInString || continuedLine) {
-        state = scan.next
-        continuedLine = scan.continued
-        continue
-      }
-      if (/^\s*[%!]/.test(current) || /^\s*[^=#]+=\s*[%!]/.test(current)) {
-        lines[line] = replaceWithPass(current)
-        state = undefined
-        continuedLine = false
-        continue
-      }
-      const code = scan.outside
-      const suffix = /\?{1,2}\s*$/.exec(code)
-      const suffixAtRawEnd =
-        suffix !== null &&
-        /^\s*(?:#.*)?$/.test(
-          current.slice(suffix.index + suffix[0].trimEnd().length)
-        )
-      if (/^(\s*)\?{1,2}/.test(code) || suffixAtRawEnd) {
-        lines[line] = replaceWithPass(current)
-        state = undefined
-        continuedLine = false
-        continue
-      }
-      state = scan.next
-      continuedLine = scan.continued
-    }
-  }
-  return lines.join("\n")
-}
-
-const runPyright = (
-  command: string,
-  args: ReadonlyArray<string>,
-  cwd: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-  shell = false,
-  warningSink?: WarningSink
-): Promise<{
-  stdout: string
-  stderr: string
-  code: number | null
-  timedOut: boolean
-  aborted: boolean
-}> =>
-  new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      resolve({ stdout: "", stderr: "", code: null, timedOut: false, aborted: true })
-      return
-    }
-    const refusal = shellCommandRefusal(command, args, shell)
-    if (refusal !== undefined) {
-      reject(refusal)
-      return
-    }
-    const detached = process.platform !== "win32"
-    let spawnCommand = command
-    let spawnArgs: string[] = [...args]
-    let useShell = shell
-    let verbatim = false
-    if (shell && process.platform === "win32") {
-      const quote = (value: string): string => `"${value.replace(/"/g, '""')}"`
-      spawnCommand = process.env.ComSpec ?? "cmd.exe"
-      spawnArgs = [
-        "/d",
-        "/s",
-        "/c",
-        `"${[command, ...args].map(quote).join(" ")}"`
-      ]
-      useShell = false
-      verbatim = true
-    }
-    const child = spawn(spawnCommand, spawnArgs, {
-      cwd,
-      windowsHide: true,
-      detached,
-      shell: useShell,
-      windowsVerbatimArguments: verbatim,
-      stdio: ["ignore", "pipe", "pipe"]
-    })
-    let stdoutBytes = 0
-    let stderrBytes = 0
-    const stdoutParts: string[] = []
-    const stderrParts: string[] = []
-    const decoder = new StringDecoder("utf8")
-    const stderrDecoder = new StringDecoder("utf8")
-    let timedOut = false
-    let aborted = false
-    let settled = false
-    let exitCode: number | null = null
-    let timer: NodeJS.Timeout | undefined
-    let graceTimer: NodeJS.Timeout | undefined
-    const finish = () => {
-      if (settled) return
-      settled = true
-      if (timer !== undefined) clearTimeout(timer)
-      if (graceTimer !== undefined) clearTimeout(graceTimer)
-      signal?.removeEventListener("abort", onAbort)
-      resolve({
-        stdout: stdoutParts.join("") + decoder.end(),
-        stderr: stderrParts.join("") + stderrDecoder.end(),
-        code: exitCode,
-        timedOut,
-        aborted
-      })
-    }
-    const scheduleFinish = (delayMs: number): void => {
-      if (settled || graceTimer !== undefined) return
-      graceTimer = setTimeout(() => {
-        graceTimer = undefined
-        finish()
-      }, delayMs)
-      graceTimer.unref?.()
-    }
-    const killTree = () => {
-      if (child.pid === undefined) return
-      if (process.platform === "win32") {
-        killWindowsTree(child.pid, warningSink)
-      } else {
-        try {
-          process.kill(-child.pid, "SIGKILL")
-        } catch {
-          child.kill("SIGKILL")
-        }
-      }
-    }
-    timer = setTimeout(() => {
-      timedOut = true
-      killTree()
-      scheduleFinish(1_000)
-    }, timeoutMs)
-    const onAbort = () => {
-      aborted = true
-      killTree()
-      scheduleFinish(1_000)
-    }
-    signal?.addEventListener("abort", onAbort, { once: true })
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (settled || stdoutBytes >= 8 * 1024 * 1024) return
-      const take = chunk.subarray(0, 8 * 1024 * 1024 - stdoutBytes)
-      stdoutBytes += take.length
-      stdoutParts.push(decoder.write(take))
-    })
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (settled || stderrBytes >= 4_000) return
-      const take = chunk.subarray(0, 4_000 - stderrBytes)
-      stderrBytes += take.length
-      stderrParts.push(stderrDecoder.write(take))
-    })
-    child.on("error", (error) => {
-      if (settled) return
-      settled = true
-      if (timer !== undefined) clearTimeout(timer)
-      if (graceTimer !== undefined) clearTimeout(graceTimer)
-      signal?.removeEventListener("abort", onAbort)
-      reject(error)
-    })
-    child.on("exit", (code) => {
-      exitCode = code
-      scheduleFinish(2_000)
-    })
-    child.on("close", (code) => {
-      exitCode = code
-      finish()
-    })
-  })
 
 const formatDiagnostics = (
   diagnostics: ReadonlyArray<NotebookDiagnostic>,
@@ -436,159 +121,6 @@ const formatDiagnostics = (
 }
 
 
-
-const findOnPath = (name: string): string | undefined => {
-  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
-  const names =
-    process.platform === "win32" && !/\.[a-z0-9]+$/i.test(name)
-      ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`, name]
-      : [name]
-  for (const dir of dirs) {
-    if (!path.isAbsolute(dir)) continue
-    const dirAbs = dir
-    for (const candidateName of names) {
-      const candidate = path.join(dirAbs, candidateName)
-      try {
-        if (!fs.statSync(candidate).isFile()) continue
-        if (process.platform !== "win32") {
-          fs.accessSync(candidate, fsConstants.X_OK)
-        }
-        return candidate
-      } catch {
-        continue
-      }
-    }
-  }
-  return undefined
-}
-
-export const resolvePyrightCommand = (
-  configured: string | undefined
-): { readonly command: string; readonly shell: boolean } => {
-  const defaultName = configured === undefined || configured === "pyright"
-  const requested = defaultName
-    ? process.platform === "win32"
-      ? "pyright.cmd"
-      : "pyright"
-    : configured
-  if (!path.isAbsolute(requested) && /[\\/]/.test(requested)) {
-    throw new Error(
-      "pyrightPath must be absolute or a bare command name resolved through PATH"
-    )
-  }
-  const resolved = path.isAbsolute(requested)
-    ? requested
-    : findOnPath(defaultName ? "pyright" : requested)
-  if (resolved === undefined) {
-    throw new Error(
-      `pyright executable "${requested}" was not found on an absolute PATH entry`
-    )
-  }
-  const command = resolved
-  return {
-    command,
-    shell:
-      process.platform === "win32" &&
-      resolved !== undefined &&
-      /\.(cmd|bat)$/i.test(command)
-  }
-}
-
-const pyrightAvailability = new Map<string, { at: number; ok: boolean }>()
-const PYRIGHT_AVAILABILITY_TTL_MS = 60_000
-const PYRIGHT_AVAILABILITY_MAX = 32
-
-const rememberPyrightAvailability = (key: string, ok: boolean): void => {
-  pyrightAvailability.set(key, { at: Date.now(), ok })
-  if (pyrightAvailability.size > PYRIGHT_AVAILABILITY_MAX) {
-    let oldestKey: string | undefined
-    let oldestAt = Number.POSITIVE_INFINITY
-    for (const [candidate, entry] of pyrightAvailability) {
-      if (entry.at < oldestAt) {
-        oldestAt = entry.at
-        oldestKey = candidate
-      }
-    }
-    if (oldestKey !== undefined) pyrightAvailability.delete(oldestKey)
-  }
-}
-
-export interface PyrightAvailabilityOptions {
-  readonly warningSink?: WarningSink | undefined
-}
-
-export const isPyrightAvailable = async (
-  configured: string | undefined,
-  timeoutMs = 5_000,
-  signal?: AbortSignal,
-  options?: PyrightAvailabilityOptions
-): Promise<boolean> => {
-  const sink = options?.warningSink
-  if (configured !== undefined && path.isAbsolute(configured)) {
-    try {
-      if (!fs.statSync(configured).isFile()) {
-        sink?.add(
-          warningFrom(
-            "python-probe",
-            new Error("the configured pyright path is not a file"),
-            `pyrightPath=${configured}`
-          )
-        )
-        return false
-      }
-      if (process.platform !== "win32") {
-        fs.accessSync(configured, fsConstants.X_OK)
-      }
-      return true
-    } catch (error) {
-      sink?.add(
-        warningFrom("python-probe", error, `pyrightPath=${configured}`)
-      )
-      return false
-    }
-  }
-  let command: string
-  let shell: boolean
-  try {
-    const resolved = resolvePyrightCommand(configured)
-    command = resolved.command
-    shell = resolved.shell
-  } catch (error) {
-    if (configured !== undefined && configured !== "pyright") {
-      sink?.add(
-        warningFrom("python-probe", error, `pyrightPath=${configured}`)
-      )
-    }
-    return false
-  }
-  const key = `${command}:${shell ? "shell" : "direct"}`
-  const cached = pyrightAvailability.get(key)
-  if (cached !== undefined && Date.now() - cached.at < PYRIGHT_AVAILABILITY_TTL_MS) {
-    return cached.ok
-  }
-  let ok = false
-  let cacheable = true
-  try {
-    const outcome = await runPyright(
-      command,
-      ["--version"],
-      process.cwd(),
-      timeoutMs,
-      signal,
-      shell,
-      sink
-    )
-    ok = outcome.code === 0 && !outcome.timedOut && !outcome.aborted
-    if (outcome.timedOut || outcome.aborted) cacheable = false
-  } catch (error) {
-    ok = false
-    if (error instanceof ShellCommandError) {
-      sink?.add(warningFrom("python-probe", error, "checking pyright availability"))
-    }
-  }
-  if (cacheable) rememberPyrightAvailability(key, ok)
-  return ok
-}
 
 const diagnosticHash = (filePath: string): string => {
   let real = path.resolve(filePath)
