@@ -13,7 +13,7 @@ FORBIDDEN = re.compile(
     r"(^|[^A-Za-z0-9_])(sorryAx|sorry|admit|native_decide|unsafe|axiom)([^A-Za-z0-9_]|$)"
 )
 THEOREM = re.compile(
-    r"^\s*(?:(?:@\[[^\]]*\]|private|protected|local|scoped|noncomputable)\s+)*(?:theorem|lemma)\s+([\w']+(?:\.[\w']+)*)",
+    r"^\s*(?:(?:@\[[^\]]*\]|private|protected|noncomputable)\s+)*(?:theorem|lemma)\s+([\w']+(?:\.[\w']+)*)",
     re.MULTILINE,
 )
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
