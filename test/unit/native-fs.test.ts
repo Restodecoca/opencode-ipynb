@@ -8,6 +8,7 @@ import {
   resolveNativeTarget,
   writeFileAtRootNative
 } from "../../src/utils/native-fs.js"
+import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 
 const withTemp = async (fn: (dir: string) => Promise<void>): Promise<void> => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-native-fs-"))
@@ -30,6 +31,21 @@ describe("native filesystem writes", () => {
       expect(fs.readFileSync(target, "utf8")).toBe("hello")
       expect(result.size).toBe(5)
       expect(fs.readdirSync(path.dirname(target)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+    })
+  })
+
+  it("verifies writes larger than the notebook read cap without failing after rename", async () => {
+    await withTemp(async (dir) => {
+      const target = path.join(dir, "large-export.md")
+      const content = Buffer.alloc(MAX_NOTEBOOK_BYTES + 1, 0x61)
+      const result = await writeFileAtRootNative({
+        rootPath: dir,
+        targetPath: target,
+        content
+      })
+      expect(result.size).toBe(content.length)
+      expect(fs.statSync(target).size).toBe(content.length)
+      expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([])
     })
   })
 

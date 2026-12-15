@@ -167,6 +167,16 @@ static int get_handle(napi_env env, napi_value value, intptr_t *out) {
   return 1;
 }
 
+static int get_uint32(napi_env env, napi_value value, uint32_t *out) {
+  double raw = 0;
+  if (napi_get_value_double(env, value, &raw) != napi_ok) return 0;
+  if (!(raw >= 0.0 && raw <= 4294967295.0)) return 0;
+  uint32_t converted = (uint32_t)raw;
+  if ((double)converted != raw) return 0;
+  *out = converted;
+  return 1;
+}
+
 static napi_value make_handle(napi_env env, intptr_t handle) {
   napi_value value;
   napi_create_bigint_int64(env, (int64_t)handle, &value);
@@ -263,7 +273,7 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
   uint32_t mode = 0755;
-  if (argc >= 4 && napi_get_value_uint32(env, argv[3], &mode) != napi_ok) {
+  if (argc >= 4 && !get_uint32(env, argv[3], &mode)) {
     free(relative);
     return js_throw(env, "EINVAL", "openDirAt mode must be a non-negative integer");
   }
@@ -443,7 +453,7 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
   uint32_t max_bytes = 0xFFFFFFFFu;
-  if (argc >= 2 && napi_get_value_uint32(env, argv[1], &max_bytes) != napi_ok) {
+  if (argc >= 2 && !get_uint32(env, argv[1], &max_bytes)) {
     return js_throw(env, "EINVAL", "maxBytes must be a non-negative integer");
   }
   struct stat st;
@@ -837,6 +847,12 @@ static wchar_t *utf8_to_wide(const char *text) {
 #define WIN_STATUS_NOT_A_DIRECTORY ((NTSTATUS)0xC0000103L)
 #define WIN_STATUS_CANNOT_DELETE ((NTSTATUS)0xC0000121L)
 #define WIN_STATUS_MEDIA_WRITE_PROTECTED ((NTSTATUS)0xC00000A2L)
+#define WIN_STATUS_QUOTA_EXCEEDED ((NTSTATUS)0xC0000044L)
+#define WIN_STATUS_DISK_FULL ((NTSTATUS)0xC000007FL)
+#define WIN_STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
+#define WIN_STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106L)
+#define WIN_STATUS_TOO_MANY_OPENED_FILES ((NTSTATUS)0xC000011FL)
+#define WIN_STATUS_FILE_TOO_LARGE ((NTSTATUS)0xC0000904L)
 #define WIN_STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
 #define WIN_STATUS_NO_MORE_FILES ((NTSTATUS)0x80000006L)
 #define WIN_FILE_DIRECTORY_INFORMATION_CLASS 1UL
@@ -947,6 +963,17 @@ static const char *win_ntstatus_code(NTSTATUS status) {
       return "ENOTEMPTY";
     case 0xC0000103UL:
       return "ENOTDIR";
+    case 0xC0000106UL:
+      return "ENAMETOOLONG";
+    case 0xC0000044UL:
+    case 0xC000007FUL:
+      return "ENOSPC";
+    case 0xC000009AUL:
+      return "ENOMEM";
+    case 0xC000011FUL:
+      return "EMFILE";
+    case 0xC0000904UL:
+      return "EFBIG";
     case 0xC0000002UL:
     case 0xC00000BBUL:
       return "ENOSYS";
@@ -974,7 +1001,8 @@ static NTSTATUS win_open_relative(
 ) {
   if (!win_load_ntdll()) return WIN_STATUS_NOT_IMPLEMENTED;
   size_t length = wcslen(name);
-  if (length == 0 || length > 0x7FFE) return WIN_STATUS_OBJECT_NAME_INVALID;
+  if (length == 0) return WIN_STATUS_OBJECT_NAME_INVALID;
+  if (length > 255) return WIN_STATUS_NAME_TOO_LONG;
   UNICODE_STRING unicode;
   memset(&unicode, 0, sizeof(unicode));
   unicode.Buffer = (PWSTR)name;
@@ -1088,7 +1116,7 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
   uint32_t mode = 0755;
-  if (argc >= 4 && napi_get_value_uint32(env, argv[3], &mode) != napi_ok) {
+  if (argc >= 4 && !get_uint32(env, argv[3], &mode)) {
     free(relative);
     return js_throw(env, "EINVAL", "openDirAt mode must be a non-negative integer");
   }
@@ -1274,7 +1302,7 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
   uint32_t max_bytes = 0xFFFFFFFFu;
-  if (argc >= 2 && napi_get_value_uint32(env, argv[1], &max_bytes) != napi_ok) {
+  if (argc >= 2 && !get_uint32(env, argv[1], &max_bytes)) {
     return js_throw(env, "EINVAL", "maxBytes must be a non-negative integer");
   }
   if (GetFileType((HANDLE)handle) != FILE_TYPE_DISK) {
@@ -1287,6 +1315,9 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
   }
   if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
     return js_throw(env, "EISDIR", "readAll requires a regular file");
+  }
+  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return js_throw(env, "EINVAL", "readAll requires a regular file");
   }
   if (file_info.nNumberOfLinks > 1) {
     return js_throw(env, "EMLINK", "refusing to read a file with multiple hard links");

@@ -209,7 +209,18 @@ export const writeFileAtRootNative = async (
               { code: "EIO" }
             )
           }
-          const bytesRead = nativeApi.readAll(fileHandle, MAX_NOTEBOOK_BYTES)
+          let bytesRead: Buffer
+          try {
+            bytesRead = nativeApi.readAll(fileHandle, expectedSize)
+          } catch (readError) {
+            if (isNativeErrorCode(readError, "EFBIG")) {
+              throw Object.assign(
+                new Error("the existing file changed while it was being verified"),
+                { code: "EIO" }
+              )
+            }
+            throw readError
+          }
           if (bytesRead.length !== opened.size) {
             throw Object.assign(
               new Error("the existing file changed while it was being verified"),
@@ -250,7 +261,17 @@ export const writeFileAtRootNative = async (
           code: "EIO"
         })
       }
-      const landed = nativeApi.readAll(finalHandle, MAX_NOTEBOOK_BYTES)
+      let landed: Buffer
+      try {
+        landed = nativeApi.readAll(finalHandle, bytes.length)
+      } catch (readError) {
+        if (isNativeErrorCode(readError, "EFBIG")) {
+          throw Object.assign(new Error("the written content could not be verified"), {
+            code: "EIO"
+          })
+        }
+        throw readError
+      }
       if (landed.length !== bytes.length || !landed.equals(bytes)) {
         throw Object.assign(new Error("the written content could not be verified"), {
           code: "EIO"

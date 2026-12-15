@@ -339,7 +339,7 @@ export const readOwnerLeases = async (
   try {
     let entries: ReadonlyArray<string>
     try {
-      entries = dir.list()
+      entries = await dir.list()
     } catch (error) {
       sink?.add(
         warningFrom(
@@ -356,7 +356,7 @@ export const readOwnerLeases = async (
       const file = path.join(registryDirectoryPath(rootReal), name)
       let stat: NativeStat
       try {
-        stat = dir.stat(name)
+        stat = await dir.stat(name)
       } catch (error) {
         if (!isMissingPathError(error)) {
           sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
@@ -385,7 +385,7 @@ export const readOwnerLeases = async (
       }
       let bytes: Buffer
       try {
-        bytes = dir.read(name, MAX_LEASE_BYTES)
+        bytes = await dir.read(name, MAX_LEASE_BYTES)
       } catch (error) {
         if (!isMissingPathError(error)) {
           sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
@@ -440,7 +440,7 @@ const removeLeaseFileInRoot = async (
   const dir = registry.dir
   try {
     try {
-      dir.unlink(name)
+      await dir.unlink(name)
       return true
     } catch (error) {
       if (isMissingPathError(error)) return true
@@ -588,7 +588,7 @@ export const removeEmptyLeaseRegistry = async (
   }
   try {
     try {
-      parent.removeDir("owners")
+      await parent.removeDir("owners")
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       if (code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOENT") return

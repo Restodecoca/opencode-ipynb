@@ -14,6 +14,7 @@ import {
   refreshMaterializedDocument
 } from "../../src/virtual-materialize.js"
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 import { contentHash } from "../../src/virtual-materialize-sidecar.js"
 
 const notebook = {
@@ -1112,6 +1113,62 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
       expect(fs.existsSync(leaseFile)).toBe(true)
     } finally {
       setPinnedDirHooks(undefined)
+    }
+    await cleanupVirtualDocuments(dir)
+    expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    expect(fs.existsSync(leaseFile)).toBe(false)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("retains restored quarantine tracking when the own lease write fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-stale-lease-fail-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const sidecar = path.join(dir, sidecarName)
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      dir,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(sidecar, "stale body")
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [{ path: sidecarName, hash: contentHash("stale body") }]
+      })
+    )
+    setPinnedDirHooks({
+      unlink: async (pinned, name) => {
+        if (name.endsWith(".tmp")) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        pinned.unlink(name)
+      },
+      rename: async (pinned, from, to, replace) => {
+        if (from.endsWith(".tmp")) {
+          throw Object.assign(new Error("restore refused"), { code: "EPERM" })
+        }
+        pinned.rename(from, to, replace)
+      }
+    })
+    setBeforeRenameHook((target) => {
+      if (target.includes("owners")) {
+        throw Object.assign(new Error("lease write failed"), { code: "EIO" })
+      }
+    })
+    try {
+      await cleanupVirtualDocuments(dir)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toHaveLength(1)
+    } finally {
+      setPinnedDirHooks(undefined)
+      setBeforeRenameHook(undefined)
     }
     await cleanupVirtualDocuments(dir)
     expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])

@@ -95,9 +95,10 @@ modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}
 (`notebook-{markdown,percent,percent-meta}`), attachment parsing
 (`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
-storage/containment (`native/src/`, `utils/native-fs`, `utils/process-containment`
-and per-OS helpers), and the Python helper (`python/ipynb_helper/*`). Keep
-original module re-exports intact for callers and tests.
+storage/containment (`native/src/`, `utils/native-fs`, `utils/native-fs-addon`,
+`utils/process-containment` and per-OS helpers), plugin maintenance
+(`plugin-maintenance.ts`), and the Python helper (`python/ipynb_helper/*`).
+Keep original module re-exports intact for callers and tests.
 
 Path checks happen before work, and existing-notebook/export/sidecar writes
 use the native N-API addon to pin the target directory (dirfd on POSIX, directory
@@ -207,7 +208,10 @@ These are boundary conventions, not conflicting values; conversions happen in
 - A crash during an active write can still leave a hidden temp file until the
   next startup/diagnostic cleanup or manual removal; diagnostics temp files under
   nested notebook directories are scavenged on the next diagnostic run rather
-  than only by the top-level startup scan.
+  than only by the top-level startup scan. A crash during sidecar cleanup between
+  the quarantine rename and persisting the lease can leave an unregistered hidden
+  `.tmp` sidecar for manual removal; ordinary restore or lease-write failures
+  retain tracking in the lease or the in-process registry.
 - Linux process containment requires `unshare` and `setpriv` to be present and
   usable (probed; reported as `containment: none` otherwise); Windows uses a
   helper Job Object (`windows-job`), and macOS descendant cleanup is

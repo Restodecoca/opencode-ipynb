@@ -527,7 +527,22 @@ export const cleanupVirtualDocuments = async (
   }
   const remaining = leaseEntriesFromTracked(rootReal, leaseTracked)
   if (remaining.length > 0) {
-    await writeOwnedLease(rootReal, identity, remaining, sink)
+    const wroteLease = await writeOwnedLease(rootReal, identity, remaining, sink)
+    if (!wroteLease && restoreTracked.size > 0) {
+      let ownedTracked = activeSidecars.get(scope)
+      if (ownedTracked === undefined) {
+        ownedTracked = new Map()
+        activeSidecars.set(scope, ownedTracked)
+      }
+      let rootTracked = ownedTracked.get(rootReal)
+      if (rootTracked === undefined) {
+        rootTracked = new Map()
+        ownedTracked.set(rootReal, rootTracked)
+      }
+      for (const [file, hash] of restoreTracked) {
+        rootTracked.set(file, hash)
+      }
+    }
   } else if (ownLeasePresent) {
     await removeLeaseFile(leaseFileForToken(rootReal, ownToken), sink)
   }
