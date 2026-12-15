@@ -480,11 +480,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         const e = m.error as { ename?: unknown; evalue?: unknown; traceback?: unknown }
         const ename = typeof e.ename === "string" ? e.ename : "Error"
         const evalue = typeof e.evalue === "string" ? e.evalue : ""
-        if (
-          ename === "KernelRestartRequired" ||
-          ename === "DeadKernelError" ||
-          (ename === "PythonRunnerError" && evalue.includes("kernel"))
-        ) {
+        if (ename === "KernelRestartRequired" || ename === "DeadKernelError") {
           state.alive = false
           if (states.get(state.filePath) === state) forgetState(state.filePath)
           handler.reject(
