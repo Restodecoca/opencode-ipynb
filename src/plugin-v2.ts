@@ -338,9 +338,13 @@ export const toV2Tool = (
       if (abortWatch !== undefined) {
         waits.push(abortWatch.promise)
       }
-      const raced =
-        waits.length === 1 ? await pendingContext : await Promise.race(waits)
-      abortWatch?.cleanup()
+      let raced: ToolContext | undefined | typeof ABORTED
+      try {
+        raced =
+          waits.length === 1 ? await pendingContext : await Promise.race(waits)
+      } finally {
+        abortWatch?.cleanup()
+      }
       if (raced === ABORTED || context.signal?.aborted) {
         const message = "the request was cancelled; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }

@@ -508,6 +508,45 @@ describe("V2 tool adapter", () => {
     expect(String(result.content)).toContain("cancelled")
   })
 
+  it("removes the abort listener when the session lookup rejects", async () => {
+    let calls = 0
+    const definition = tool({
+      description: "Rejecting session lookup probe",
+      args: {},
+      async execute() {
+        calls += 1
+        return "ran"
+      }
+    })
+    const registered: CapturedTool[] = []
+    const context = makeContext(registered) as {
+      session: { get: (input: { sessionID: string }) => Promise<unknown> }
+    } & Record<string, unknown>
+    context.session.get = async () => {
+      throw new Error("session lookup failed")
+    }
+    await registerV2Tools(context as never, [
+      { name: "rejecting_session_probe", definition }
+    ])
+    let added = 0
+    let removed = 0
+    const signal = {
+      aborted: false,
+      addEventListener: () => {
+        added += 1
+      },
+      removeEventListener: () => {
+        removed += 1
+      }
+    } as unknown as AbortSignal
+    await expect(
+      registered[0]!.execute({}, { ...makeToolContext(), signal })
+    ).rejects.toThrow("session lookup failed")
+    expect(calls).toBe(0)
+    expect(added).toBe(1)
+    expect(removed).toBe(added)
+  })
+
   it("declares the requested permission on the V2 definition", async () => {
     const definition = tool({
       description: "Writes",
