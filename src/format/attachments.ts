@@ -775,6 +775,57 @@ const findTagEnd = (
   return -1
 }
 
+interface ScannedHtmlAttribute {
+  readonly name: string
+  readonly valueStart: number
+  readonly valueEnd: number
+  readonly quoted: boolean
+}
+
+const scanHtmlAttribute = (
+  tag: string,
+  start: number,
+  strict: boolean
+):
+  | {
+      readonly attribute: ScannedHtmlAttribute | undefined
+      readonly next: number
+    }
+  | undefined => {
+  let index = start
+  while (index < tag.length && /\s/.test(tag[index]!)) index += 1
+  if (index >= tag.length || tag[index] === "/" || tag[index] === ">") {
+    return undefined
+  }
+  const nameStart = index
+  while (index < tag.length && !/[\s=/>]/.test(tag[index]!)) index += 1
+  if (strict && index === nameStart) return undefined
+  const name = tag.slice(nameStart, index).toLowerCase()
+  while (index < tag.length && /\s/.test(tag[index]!)) index += 1
+  if (tag[index] !== "=") return { attribute: undefined, next: index }
+  index += 1
+  while (index < tag.length && /\s/.test(tag[index]!)) index += 1
+  const quote = tag[index]
+  const quoted = quote === '"' || quote === "'"
+  let valueStart: number
+  let valueEnd: number
+  if (quoted) {
+    valueStart = index + 1
+    valueEnd = tag.indexOf(quote, valueStart)
+    if (valueEnd < 0) return undefined
+    index = valueEnd + 1
+  } else {
+    valueStart = index
+    while (index < tag.length && !/[\s>]/.test(tag[index]!)) index += 1
+    valueEnd = index
+    if (strict && valueEnd === valueStart) return undefined
+  }
+  return {
+    attribute: { name, valueStart, valueEnd, quoted },
+    next: index
+  }
+}
+
 const parseSrcAttribute = (
   tag: string
 ): {
@@ -785,36 +836,16 @@ const parseSrcAttribute = (
 } | undefined => {
   let index = 4
   while (index < tag.length) {
-    while (index < tag.length && /\s/.test(tag[index]!)) index += 1
-    if (index >= tag.length || tag[index] === "/" || tag[index] === ">") return undefined
-    const nameStart = index
-    while (index < tag.length && !/[\s=/>]/.test(tag[index]!)) index += 1
-    const name = tag.slice(nameStart, index).toLowerCase()
-    while (index < tag.length && /\s/.test(tag[index]!)) index += 1
-    if (tag[index] !== "=") continue
-    index += 1
-    while (index < tag.length && /\s/.test(tag[index]!)) index += 1
-    let start: number
-    let end: number
-    const quote = tag[index]
-    const quoted = quote === '"' || quote === "'"
-    if (quoted) {
-      start = index + 1
-      end = tag.indexOf(quote, start)
-      if (end < 0) return undefined
-      index = end + 1
-    } else {
-      start = index
-      while (index < tag.length && !/[\s>]/.test(tag[index]!)) index += 1
-      end = index
-    }
-    if (name === "src") {
-      return {
-        start,
-        end,
-        value: decodeHtmlEntities(tag.slice(start, end)),
-        quoted
-      }
+    const scanned = scanHtmlAttribute(tag, index, false)
+    if (scanned === undefined) return undefined
+    index = scanned.next
+    const attribute = scanned.attribute
+    if (attribute?.name !== "src") continue
+    return {
+      start: attribute.valueStart,
+      end: attribute.valueEnd,
+      value: decodeHtmlEntities(tag.slice(attribute.valueStart, attribute.valueEnd)),
+      quoted: attribute.quoted
     }
   }
   return undefined
@@ -991,28 +1022,9 @@ const isCompleteHtmlTag = (text: string): boolean => {
       return text.slice(index + 2).trim() === ""
     }
     if (text[index] === undefined) return false
-    const attributeStart = index
-    while (
-      index < text.length &&
-      !/[\s=/>]/.test(text[index]!)
-    ) {
-      index += 1
-    }
-    if (index === attributeStart) return false
-    while (index < text.length && /\s/.test(text[index]!)) index += 1
-    if (text[index] !== "=") continue
-    index += 1
-    while (index < text.length && /\s/.test(text[index]!)) index += 1
-    const quote = text[index]
-    if (quote === '"' || quote === "'") {
-      const close = text.indexOf(quote, index + 1)
-      if (close < 0) return false
-      index = close + 1
-    } else {
-      const valueStart = index
-      while (index < text.length && !/[\s>]/.test(text[index]!)) index += 1
-      if (index === valueStart) return false
-    }
+    const scanned = scanHtmlAttribute(text, index, true)
+    if (scanned === undefined) return false
+    index = scanned.next
   }
 }
 
