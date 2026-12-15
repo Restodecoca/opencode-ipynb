@@ -266,6 +266,7 @@ def _kill_kernel_process_group(client: Any, kernel_pid: Optional[int] = None) ->
 
 
 _ACTIVE_CLIENT: Any = None
+_STDIN_CLOSED = threading.Event()
 
 
 def _handle_sigterm(signum: int, frame: Any) -> None:
@@ -1090,14 +1091,25 @@ def _start_request_reader(
     """
     requests: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
 
+    def stop_if_busy() -> None:
+        if preempt.is_set():
+            try:
+                _kill_kernel_process_group(client)
+            except Exception:
+                pass
+
     def read() -> None:
         while True:
             try:
                 line = sys.stdin.readline()
             except Exception:
+                _STDIN_CLOSED.set()
+                stop_if_busy()
                 requests.put(None)
                 return
             if line == "":
+                _STDIN_CLOSED.set()
+                stop_if_busy()
                 requests.put(None)
                 return
             try:
@@ -1115,11 +1127,7 @@ def _start_request_reader(
                 # event the moment it starts waiting for the next request, so a
                 # shutdown that is already queued ahead of finished work does
                 # not tear down the kernel mid-run.
-                if preempt.is_set():
-                    try:
-                        _kill_kernel_process_group(client)
-                    except Exception:
-                        pass
+                stop_if_busy()
                 requests.put(None)
                 return
             if isinstance(req, dict):
@@ -1131,29 +1139,33 @@ def _start_request_reader(
     return requests
 
 
+def _watch_parent(parent: int) -> None:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        while True:
+            handle = kernel32.OpenProcess(0x00100000, False, parent)
+            if handle:
+                try:
+                    while kernel32.WaitForSingleObject(handle, 500) == 0x102:
+                        pass
+                finally:
+                    kernel32.CloseHandle(handle)
+                return
+            error = ctypes.get_last_error()
+            if error == 87 or _STDIN_CLOSED.is_set():
+                return
+            time.sleep(0.25)
+    else:
+        while os.getppid() == parent:
+            time.sleep(0.25)
+
+
 def _start_parent_watchdog() -> None:
     def watch() -> None:
         try:
-            parent = os.getppid()
-            if sys.platform == "win32":
-                import ctypes
-
-                handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, parent)
-                if handle:
-                    try:
-                        while (
-                            ctypes.windll.kernel32.WaitForSingleObject(handle, 500)
-                            == 0x102
-                        ):
-                            pass
-                    finally:
-                        ctypes.windll.kernel32.CloseHandle(handle)
-                else:
-                    while True:
-                        time.sleep(0.25)
-            else:
-                while os.getppid() == parent:
-                    time.sleep(0.25)
+            _watch_parent(os.getppid())
         except Exception:
             pass
         client = _ACTIVE_CLIENT
@@ -1363,9 +1375,15 @@ def _serve_mode(init_req: Dict[str, Any]) -> int:
                     request_id=req_id,
                 )
 
+            cancelled_while_running = (
+                _is_int(req_id_value) and req_id_value in cancelled
+            )
+            if _is_int(req_id_value):
+                cancelled.discard(req_id_value)
             busy.clear()
-            _write_response(response, request_nonce)
-            requests_handled += 1
+            if not cancelled_while_running:
+                _write_response(response, request_nonce)
+                requests_handled += 1
     except KeyboardInterrupt:
         return 0
     finally:

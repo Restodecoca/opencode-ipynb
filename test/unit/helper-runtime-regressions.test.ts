@@ -263,6 +263,112 @@ with tempfile.TemporaryDirectory() as directory:
 `)
   })
 
+  it("treats stdin EOF as shutdown and preempts a busy kernel", () => {
+    expectPython(`
+import io
+import threading
+
+killed = []
+class Client:
+    pass
+
+client = Client()
+runner._kill_kernel_process_group = lambda c: killed.append(c)
+runner._STDIN_CLOSED.clear()
+runner.sys.stdin = io.StringIO("")
+preempt = threading.Event()
+preempt.set()
+incoming = runner._start_request_reader(client, preempt, set())
+assert incoming.get(timeout=2) is None
+assert killed == [client], killed
+assert runner._STDIN_CLOSED.is_set()
+`)
+  })
+
+  it("returns from the Windows watchdog when OpenProcess reports a dead parent", () => {
+    expectPython(`
+import sys
+import types
+
+calls = []
+class Kernel32:
+    def OpenProcess(self, access, inherit, pid):
+        calls.append(("open", pid))
+        return 0
+    def WaitForSingleObject(self, handle, timeout):
+        raise AssertionError("unexpected wait")
+    def CloseHandle(self, handle):
+        raise AssertionError("unexpected close")
+
+fake = types.SimpleNamespace(
+    WinDLL=lambda name, use_last_error=False: Kernel32(),
+    get_last_error=lambda: 87,
+)
+previous = sys.modules.get("ctypes")
+previous_platform = runner.sys.platform
+runner.sys.platform = "win32"
+runner._STDIN_CLOSED.clear()
+sys.modules["ctypes"] = fake
+try:
+    runner._watch_parent(1234)
+finally:
+    runner.sys.platform = previous_platform
+    if previous is None:
+        sys.modules.pop("ctypes", None)
+    else:
+        sys.modules["ctypes"] = previous
+assert calls == [("open", 1234)], calls
+`)
+  })
+
+  it("retries a failed OpenProcess handle and exits when the parent signals", () => {
+    expectPython(`
+import sys
+import types
+
+opens = [0, 77]
+waits = [0x102, 0]
+closed = []
+sleeps = []
+errors = [5]
+
+class Kernel32:
+    def OpenProcess(self, access, inherit, pid):
+        return opens.pop(0)
+    def WaitForSingleObject(self, handle, timeout):
+        return waits.pop(0)
+    def CloseHandle(self, handle):
+        closed.append(handle)
+
+def get_last_error():
+    return errors.pop(0) if errors else 5
+
+fake = types.SimpleNamespace(
+    WinDLL=lambda name, use_last_error=False: Kernel32(),
+    get_last_error=get_last_error,
+)
+previous = sys.modules.get("ctypes")
+previous_platform = runner.sys.platform
+previous_sleep = runner.time.sleep
+runner.sys.platform = "win32"
+runner._STDIN_CLOSED.clear()
+runner.time.sleep = lambda seconds: sleeps.append(seconds)
+sys.modules["ctypes"] = fake
+try:
+    runner._watch_parent(4321)
+finally:
+    runner.sys.platform = previous_platform
+    runner.time.sleep = previous_sleep
+    if previous is None:
+        sys.modules.pop("ctypes", None)
+    else:
+        sys.modules["ctypes"] = previous
+assert sleeps == [0.25], sleeps
+assert closed == [77], closed
+assert opens == [] and waits == [], (opens, waits)
+`)
+  })
+
   it("starts the parent watchdog for one-shot requests too", () => {
     expectPython(`
 calls = []
