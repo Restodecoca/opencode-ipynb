@@ -10,6 +10,11 @@ import {
 import { recordReadIdentity } from "../utils/read-identity.js"
 import { warningFrom } from "../utils/warnings.js"
 
+const isMissingPath = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === "ENOENT" || code === "ENOTDIR"
+}
+
 export const assertReadPermission = async (
   context: ToolContext,
   filePath: string
@@ -21,9 +26,11 @@ export const assertReadPermission = async (
     warningSink: context.warningSink
   })
   const identity = await fsp.stat(canonical).catch((error: unknown) => {
-    context.warningSink?.add(
-      warningFrom("permission-alias", error, `inspecting ${canonical}`)
-    )
+    if (!isMissingPath(error)) {
+      context.warningSink?.add(
+        warningFrom("permission-alias", error, `inspecting ${canonical}`)
+      )
+    }
     return undefined
   })
   const patterns = await permissionAliases(absolute, [

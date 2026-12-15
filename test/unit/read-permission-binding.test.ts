@@ -6,6 +6,7 @@ import { ipynbEditTool } from "../../src/tools/edit.js"
 import { ipynbReadTool } from "../../src/tools/read.js"
 import { ipynbOutputsTool } from "../../src/tools/outputs.js"
 import { ipynbRunTool } from "../../src/tools/run.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const SECRET = "AWS_SECRET_ACCESS_KEY_BINDING_SUPERSECRET_999"
@@ -54,6 +55,33 @@ const context = (
   }) as unknown as ToolContext
 
 describe("read permission is bound to the approved canonical file", () => {
+  it("does not emit a permission-alias warning for a missing notebook", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-read-missing-"))
+    const warnings = makeWarningSink()
+    const asks: Array<{ permission: string; patterns: string[] }> = []
+    try {
+      const result = await ipynbReadTool.execute(
+        {
+          filePath: path.join(dir, "missing.ipynb"),
+          cellIndex: 0,
+          includeOutputs: false,
+          includeErrors: true,
+          includeMetadata: false,
+          includeImages: false,
+          maxSourceChars: 12_000
+        },
+        {
+          ...context(dir, asks),
+          warningSink: warnings
+        } as ToolContext
+      )
+      expect(outputOf(result)).toContain("Notebook not found")
+      expect(warnings.drain()).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("rejects a same-path replacement after the read was approved", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-inode-"))
     const file = path.join(dir, "n.ipynb")
