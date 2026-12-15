@@ -52,15 +52,17 @@ export interface V2ToolResult {
   readonly metadata?: Record<string, unknown>
 }
 
-const conditionalRequirements: Record<string, ReadonlyArray<Record<string, unknown>>> = {
-  ipynb_read: [
-    { required: ["cellIndex"] },
-    { required: ["start", "end"] }
-  ],
+const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>> = {
+  ipynb_read: [{ required: ["cellIndex"] }, { required: ["start", "end"] }],
   ipynb_outputs: [
     {
-      properties: { operation: { enum: ["read", "read_error", "clear_cell"] } },
-      required: ["cellIndex"]
+      properties: {
+        operation: { enum: ["read", "read_error", "clear_cell"] }
+      },
+      required: ["operation", "cellIndex"]
+    },
+    {
+      properties: { operation: { enum: ["list", "clear_all"] } }
     }
   ],
   ipynb_run: [
@@ -98,61 +100,11 @@ const jsonSchemaFor = (
   const strict = z.toJSONSchema(schema.strict(), { io: "input" }) as {
     additionalProperties?: boolean
   }
-  const alternatives = conditionalRequirements[name]
-  const structuralByTool: Record<string, unknown> = {
-    ipynb_read: {
-      anyOf: [{ required: ["cellIndex"] }, { required: ["start", "end"] }]
-    },
-    ipynb_outputs: {
-      anyOf: [
-        {
-          properties: {
-            operation: { enum: ["read", "read_error", "clear_cell"] }
-          },
-          required: ["operation", "cellIndex"]
-        },
-        {
-          properties: {
-            operation: { enum: ["list", "clear_all"] }
-          }
-        }
-      ]
-    },
-    ipynb_run: {
-      anyOf: [
-        {
-          properties: { mode: { enum: ["cell", "from"] } },
-          required: ["mode", "cellIndex"]
-        },
-        {
-          properties: { mode: { enum: ["range"] } },
-          required: ["mode", "start", "end"]
-        },
-        {
-          properties: { mode: { enum: ["all"] } },
-          required: ["mode"]
-        }
-      ]
-    },
-    ipynb_kernel: {
-      anyOf: [
-        {
-          properties: { action: { enum: ["restart", "shutdown"] } },
-          required: ["action", "filePath"]
-        },
-        {
-          properties: { action: { enum: ["list", "status"] } },
-          required: ["action"]
-        }
-      ]
-    }
-  }
-  const structural =
-    alternatives === undefined ? {} : (structuralByTool[name] ?? {})
+  const alternatives = conditionalSchemas[name]
   return {
     ...generated,
     ...(strict.additionalProperties === false ? { additionalProperties: false } : {}),
-    ...structural
+    ...(alternatives === undefined ? {} : { anyOf: alternatives })
   } as unknown as V2ToolInfo["input"]
 }
 
