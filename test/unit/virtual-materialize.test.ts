@@ -1120,6 +1120,53 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  it("tracks a restored sidecar at its moved parent path after a failed unlink", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-moved-restore-"))
+    const sub = path.join(root, "sub")
+    const parked = path.join(root, "sub-parked")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "nav.ipynb")
+    fs.writeFileSync(file, "{}")
+    const materialized = await materializeVirtualDocument(
+      buildNotebookVirtualDocument(notebook, { filePath: file }),
+      root
+    )
+    let swapped = false
+    setPinnedDirHooks({
+      rename: (pinned, from, to, replace) => {
+        if (!swapped && to.endsWith(".tmp") && to.includes("opencode-ipynb-lsp-")) {
+          swapped = true
+          fs.renameSync(sub, parked)
+          pinned.rename(from, to, replace)
+          return
+        }
+        pinned.rename(from, to, replace)
+      },
+      unlink: (pinned, name) => {
+        if (name.endsWith(".tmp")) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        pinned.unlink(name)
+      }
+    })
+    try {
+      expect(
+        (await cleanupVirtualDocuments(root).then(() => true, () => false))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+    }
+    expect(swapped).toBe(true)
+    expect(fs.existsSync(path.join(parked, path.basename(materialized.path)))).toBe(true)
+    await cleanupVirtualDocuments(root)
+    expect(
+      fs
+        .readdirSync(parked)
+        .filter((name) => name.includes("opencode-ipynb-lsp-"))
+    ).toEqual([])
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
   it("retains restored quarantine tracking when the own lease write fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-stale-lease-fail-"))
     const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"

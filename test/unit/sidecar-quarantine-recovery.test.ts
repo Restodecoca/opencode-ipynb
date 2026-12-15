@@ -157,7 +157,7 @@ ${crashHook(`await cleanupVirtualDocuments(${JSON.stringify(dir)})`)}
   it.skipIf(process.platform === "win32")("recovers a quarantine when the parent directory is renamed during removal", async () => {
     await withTemp(async (root) => {
       const sub = path.join(root, "sub")
-      const parked = path.join(root, "sub-parked")
+      const parked = path.join(root, "dist")
       fs.mkdirSync(sub)
       const file = path.join(sub, "nav.ipynb")
       fs.writeFileSync(file, "{}")

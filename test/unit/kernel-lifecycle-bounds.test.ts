@@ -258,6 +258,54 @@ describe("warm kernel lifecycle bounds", () => {
     }
   }, 15_000)
 
+  it("allows raising warmKernelMaxKernels within one plugin scope after an option change", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-scope-raise-"))
+    const helper = path.join(dir, "helper.mjs")
+    fs.writeFileSync(helper, helperSource(dir))
+    const files = ["a.ipynb", "b.ipynb", "c.ipynb"].map((name) =>
+      path.join(dir, name)
+    )
+    for (const file of files) fs.writeFileSync(file, "{}\n")
+    const scope = {}
+    const contextFor = (maxKernels: number) =>
+      ({
+        sessionID: "s",
+        messageID: "m",
+        agent: "a",
+        directory: dir,
+        worktree: dir,
+        abort: new AbortController().signal,
+        metadata: () => {},
+        ask: async () => {},
+        pluginScope: scope,
+        pluginOptions: {
+          warmKernel: true,
+          warmKernelMaxKernels: maxKernels,
+          warmKernelIdleTimeoutMs: 600_000,
+          helperRelativePath: helper,
+          pythonPath: process.execPath
+        }
+      }) as never
+    const low = buildServices(contextFor(1))
+    const high = buildServices(contextFor(3))
+    try {
+      expect(low.kernel).not.toBe(high.kernel)
+      for (const file of files) {
+        await Effect.runPromise(
+          high.kernel.execute(file, request(file), {
+            pythonPath: process.execPath,
+            helperPath: helper
+          })
+        )
+        await sleep(30)
+      }
+      expect(high.kernel.stats().liveKernels).toBe(3)
+    } finally {
+      await disposeSharedKernelManager(scope)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+
   it("rejects non-positive or non-integer lifecycle options", () => {
     const f = fixture("options")
     try {

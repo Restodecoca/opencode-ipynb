@@ -12,8 +12,7 @@ import { pathInside } from "./utils/paths.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import {
   MAX_WRITE_TEMP_SCAN_DEPTH,
-  MAX_WRITE_TEMP_SCAN_ENTRIES,
-  WRITE_TEMP_SKIP_DIRECTORIES
+  MAX_WRITE_TEMP_SCAN_ENTRIES
 } from "./write-temp-recovery.js"
 import {
   activeSidecars,
@@ -340,7 +339,6 @@ const findMovedQuarantinePath = async (
         }
         continue
       }
-      if (WRITE_TEMP_SKIP_DIRECTORIES.has(name.toLowerCase())) continue
       let stat: NativeStat
       try {
         stat = await dir.stat(name)
@@ -539,7 +537,7 @@ const removeSidecarTarget = async (params: {
       return registered
     }
     let effectivePlannedRelative = plannedRelative
-    const restoreQuarantine = async (): Promise<boolean> => {
+    const restoreQuarantine = async (): Promise<"restored" | "moved" | "failed"> => {
       try {
         await dir.rename(quarantineName, base, false)
         if (plannedRelative !== undefined) {
@@ -551,7 +549,49 @@ const removeSidecarTarget = async (params: {
         ) {
           releasePendingQuarantine(rootReal, identity, effectivePlannedRelative)
         }
-        return true
+        try {
+          const currentDir = dir.dirPath()
+          if (!pathInside(rootReal, currentDir)) {
+            sink?.add(
+              warningFrom(
+                "sidecar-cleanup",
+                new Error("restored sidecar directory escaped the session directory"),
+                target
+              )
+            )
+            return "restored"
+          }
+          const restored = path.join(currentDir, base)
+          if (path.resolve(restored) === path.resolve(target)) return "restored"
+          for (const key of [...tracked.keys()]) {
+            if (path.resolve(key) === path.resolve(target)) tracked.delete(key)
+          }
+          tracked.set(restored, expectedHash)
+          markOwnLeaseDirty()
+          if (targetRelative !== undefined) {
+            releasePendingQuarantine(rootReal, identity, targetRelative)
+            const restoredRelative = relativeSidecarPath(rootReal, restored)
+            if (
+              restoredRelative !== undefined &&
+              restoredRelative !== targetRelative
+            ) {
+              retainPendingQuarantine(rootReal, identity, {
+                path: restoredRelative,
+                hash: expectedHash
+              })
+            }
+          }
+          return "moved"
+        } catch (pathError) {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              pathError,
+              `resolving restored sidecar path for ${target}`
+            )
+          )
+          return "restored"
+        }
       } catch (error) {
         sink?.add(
           warningFrom(
@@ -613,7 +653,7 @@ const removeSidecarTarget = async (params: {
           }
         }
         tracked.set(durableQuarantine, expectedHash)
-        return false
+        return "failed"
       }
     }
     if (!(await registerPlanned())) return "failed"
@@ -672,14 +712,16 @@ const removeSidecarTarget = async (params: {
       quarantined.kind !== "text" ||
       contentHash(quarantined.text) !== expectedHash
     ) {
-      await restoreQuarantine()
+      const restored = await restoreQuarantine()
+      if (restored === "moved") return "skipped"
       return "failed"
     }
     try {
       await dir.unlink(quarantineName)
     } catch (error) {
       sink?.add(warningFrom("sidecar-cleanup", error, `removing ${quarantine}`))
-      await restoreQuarantine()
+      const restored = await restoreQuarantine()
+      if (restored === "moved") return "skipped"
       return "failed"
     }
     if (plannedRelative !== undefined) {
@@ -862,9 +904,7 @@ export const cleanupVirtualDocuments = async (
     }
   }
 
-  const leaseTracked = new Map(
-    tracked !== undefined ? tracked : failed.size > 0 ? workingTracked : []
-  )
+  const leaseTracked = new Map(workingTracked)
   if (failed.size > 0) {
     for (const item of snapshot) {
       if (failed.has(item.resolved) && !leaseTracked.has(item.file)) {

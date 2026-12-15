@@ -46,7 +46,8 @@
   spinning `setImmediate` retries; remaining CPU-bound performance budgets use
   CPU time via `process.cpuUsage()` to avoid coverage/scheduling flakes.
 - Extended Stryker mutation testing to paths, fs-errors, and json-patch-failure
-  (94% score), configured mutmut to rerun on dependency changes, raised `src/`
+  (95% score), configured mutmut to rerun on dependency and helper-source
+  changes, raised `src/`
   coverage through targeted error/platform tests, and added conditional Windows
   NTFS junction and macOS case-insensitive alias coverage.
 - Startup maintenance now scavenges stale active-write `.<base>.<pid>.<hex>.tmp`

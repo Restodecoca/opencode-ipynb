@@ -61,7 +61,7 @@ export const makeWarmKernelScopeBudget = (
       entries.delete(state)
     },
     configure: (max) => {
-      maxKernels = Math.min(maxKernels, max)
+      maxKernels = max
     },
     enforce
   }
