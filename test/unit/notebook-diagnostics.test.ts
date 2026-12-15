@@ -913,6 +913,15 @@ sys.stdout.buffer.flush()
     expect(sanitizeNotebookText(document)).toBe(source)
   })
 
+  it("does not rewrite f-strings with reused quotes ending in a question mark", () => {
+    const source = ['d = {"a?": 1}', 'x = f"{d["a?"]}"', "y = f'{d['a?']}'"].join("\n")
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/fstring.ipynb" }
+    )
+    expect(sanitizeNotebookText(document)).toBe(source)
+  })
+
   it("does not sanitize non-Python notebook text", () => {
     const source = "%not_a_magic\nx <- 1"
     const document = buildNotebookVirtualDocument(

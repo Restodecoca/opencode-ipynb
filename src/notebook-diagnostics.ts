@@ -244,7 +244,13 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
         continue
       }
       const code = scan.outside
-      if (/^(\s*)\?{1,2}/.test(code) || /\?{1,2}\s*$/.test(code.trimEnd())) {
+      const suffix = /\?{1,2}\s*$/.exec(code)
+      const suffixAtRawEnd =
+        suffix !== null &&
+        /^\s*(?:#.*)?$/.test(
+          current.slice(suffix.index + suffix[0].trimEnd().length)
+        )
+      if (/^(\s*)\?{1,2}/.test(code) || suffixAtRawEnd) {
         lines[line] = replaceWithPass(current)
         state = undefined
         continue
