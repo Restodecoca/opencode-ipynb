@@ -363,10 +363,11 @@ const boundLine = (
         continue
       }
       markers += 1
-      const limit = Math.min(MAX_CONTAINER_DEPTH, state.markers)
-      state.markers = Math.max(0, state.markers - 1)
+      const remaining = state.markers
+      const limit = Math.min(MAX_CONTAINER_DEPTH, remaining)
+      state.markers = Math.max(0, remaining - 1)
       if (
-        (markers > limit && (!lineProtected || markers > 4_096)) ||
+        (markers > limit && !(lineProtected && remaining > 0)) ||
         forceAllMarkers
       ) {
         chars[index] = "\u00A0"
@@ -389,9 +390,10 @@ const boundLine = (
     }
     if (chars[end] !== " " && chars[end] !== "\t") break
     markers += 1
-    const limit = Math.min(MAX_CONTAINER_DEPTH, state.markers)
-    state.markers = Math.max(0, state.markers - 1)
-    if (markers > limit && (!lineProtected || markers > 4_096)) {
+    const remaining = state.markers
+    const limit = Math.min(MAX_CONTAINER_DEPTH, remaining)
+    state.markers = Math.max(0, remaining - 1)
+    if (markers > limit && !(lineProtected && remaining > 0)) {
       const marker = chars[end - 1]!
       if (marker === "." || marker === ")") {
         chars[end - 1] = "\u00A0"

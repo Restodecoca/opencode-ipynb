@@ -668,6 +668,19 @@ describe("CommonMark image conformance", () => {
     }
   })
 
+  it("bounds repeated protected deep list lines", () => {
+    const line = `${"- ".repeat(65)}![x](attachment:x.png)\n`
+    const source = line.repeat(500)
+    const started = performance.now()
+    let calls = 0
+    expandMarkdownAttachments(source, (name) => {
+      calls += 1
+      return `resolved:${name}`
+    })
+    expect(calls).toBe(500)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
   it("bounds repeated deep list lines", () => {
     const source = `${"- ".repeat(64)}x\n`.repeat(2_000)
     const started = performance.now()
