@@ -1159,7 +1159,10 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
       }
     })
     setBeforeRenameHook((target) => {
-      if (target.includes("owners")) {
+      if (
+        target.includes("owners") &&
+        fs.readdirSync(dir).some((entry) => entry.endsWith(".tmp"))
+      ) {
         throw Object.assign(new Error("lease write failed"), { code: "EIO" })
       }
     })
@@ -1172,6 +1175,54 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     }
     await cleanupVirtualDocuments(dir)
     expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    expect(fs.existsSync(leaseFile)).toBe(false)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("aborts sidecar quarantine when durable lease journaling fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-journal-fail-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const sidecar = path.join(dir, sidecarName)
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      dir,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(sidecar, "stale body")
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [{ path: sidecarName, hash: contentHash("stale body") }]
+      })
+    )
+    setBeforeRenameHook((target) => {
+      if (target.includes("owners")) {
+        throw Object.assign(new Error("journal failed"), { code: "EIO" })
+      }
+    })
+    const sink = makeWarningSink()
+    try {
+      await cleanupVirtualDocuments(dir, { warningSink: sink })
+      expect(fs.existsSync(sidecar)).toBe(true)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+      expect(
+        sink
+          .drain()
+          .some((warning) => warning.message.includes("journal failed"))
+      ).toBe(true)
+    } finally {
+      setBeforeRenameHook(undefined)
+    }
+    await cleanupVirtualDocuments(dir)
+    expect(fs.existsSync(sidecar)).toBe(false)
     expect(fs.existsSync(leaseFile)).toBe(false)
     fs.rmSync(dir, { recursive: true, force: true })
   })

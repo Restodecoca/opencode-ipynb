@@ -347,7 +347,7 @@ const removeSidecarTarget = async (params: {
     const quarantineName = `.${quarantineBase}.${randomBytes(6).toString("hex")}.tmp`
     const quarantine = path.join(parentReal, quarantineName)
     const plannedRelative = relativeSidecarPath(rootReal, quarantine)
-    const registerPlanned = async (): Promise<void> => {
+    const registerPlanned = async (): Promise<boolean> => {
       if (plannedRelative === undefined) {
         sink?.add(
           warningFrom(
@@ -356,7 +356,7 @@ const removeSidecarTarget = async (params: {
             quarantine
           )
         )
-        return
+        return false
       }
       const entries: SidecarLeaseEntry[] = [
         { path: plannedRelative, hash: expectedHash }
@@ -365,7 +365,17 @@ const removeSidecarTarget = async (params: {
         entries.push({ path: targetRelative, hash: expectedHash })
       }
       markOwnLeaseDirty()
-      await registerPendingQuarantines(rootReal, identity, entries, sink)
+      const registered = await registerPendingQuarantines(
+        rootReal,
+        identity,
+        entries,
+        sink
+      )
+      if (!registered) {
+        releasePendingQuarantine(rootReal, identity, plannedRelative)
+        releaseTargetPending()
+      }
+      return registered
     }
     const restoreQuarantine = async (): Promise<boolean> => {
       try {
@@ -425,7 +435,7 @@ const removeSidecarTarget = async (params: {
         return false
       }
     }
-    await registerPlanned()
+    if (!(await registerPlanned())) return "failed"
     try {
       await dir.rename(base, quarantineName, false)
     } catch (error) {
