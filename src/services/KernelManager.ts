@@ -278,7 +278,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       () => gate
     )
     kernelLocks.set(key, tail)
-    await previous.catch(() => {})
+    await previous
     try {
       return await task()
     } finally {

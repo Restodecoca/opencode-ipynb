@@ -642,7 +642,7 @@ const withDiagnosticLock = async <T>(
     () => gate
   )
   diagnosticLocks.set(key, tail)
-  await previous.catch(() => {})
+  await previous
   try {
     return await task()
   } finally {
