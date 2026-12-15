@@ -109,8 +109,11 @@ const validatePe = (buffer, arch) => {
   if (buffer.length < 0x40) return ["PE file is truncated"]
   if (buffer.readUInt16LE(0) !== 0x5a4d) return ["missing PE MZ magic"]
   const peOffset = buffer.readUInt32LE(0x3c)
-  if (peOffset < 0x40 || peOffset + 24 > buffer.length) {
+  if (peOffset < 0x40 || peOffset + 26 > buffer.length) {
     return ["PE header offset is outside the file"]
+  }
+  if (buffer.length - peOffset < 26) {
+    return ["PE optional header is truncated"]
   }
   if (buffer.readUInt32LE(peOffset) !== 0x00004550) {
     errors.push("missing PE signature")

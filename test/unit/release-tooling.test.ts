@@ -275,6 +275,10 @@ describe("native binary validation", () => {
     expect(validateNativeBuffer(pe(0x8664, 0x10b), "win32-x64").join(" ")).toContain(
       "not PE32+"
     )
+    const truncatedPe = pe(0x8664).subarray(0, 88)
+    expect(validateNativeBuffer(truncatedPe, "win32-x64").join(" ")).toContain(
+      "outside the file"
+    )
     expect(
       validateNativeBuffer(universal(), "darwin", { requireUniversal: true })
     ).toEqual([])

@@ -55,23 +55,33 @@ const nativeTag = (): string => {
   return tag
 }
 
+const packageRoot = (): string => {
+  let current = path.resolve(import.meta.dir)
+  for (;;) {
+    if (existsSync(path.join(current, "package.json"))) return current
+    const parent = path.dirname(current)
+    if (parent === current) {
+      throw new Error("could not locate the opencode-ipynb package root")
+    }
+    current = parent
+  }
+}
+
 const loadAddon = (): NativeFsAddon => {
   const tag = nativeTag()
   const require = createRequire(import.meta.url)
-  const roots = [
-    path.resolve(import.meta.dir, ".."),
-    path.resolve(import.meta.dir, "..", "..")
-  ]
-  const candidates = roots.map((root) =>
-    path.join(root, "native", "build", tag, "opencode_ipynb_native.node")
+  const candidate = path.join(
+    packageRoot(),
+    "native",
+    "build",
+    tag,
+    "opencode_ipynb_native.node"
   )
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      return require(candidate) as NativeFsAddon
-    }
+  if (existsSync(candidate)) {
+    return require(candidate) as NativeFsAddon
   }
   throw new Error(
-    `native filesystem addon is not built; run "bun run build:native" (looked in: ${candidates.join(", ")})`
+    `native filesystem addon is not built; run "bun run build:native" (looked in: ${candidate})`
   )
 }
 

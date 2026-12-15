@@ -468,6 +468,7 @@ src/
   registrations.ts        # tool definitions + permission names
   notebook-hooks.ts       # pure changed/no-op rules and result helpers
   notebook-diagnostics.ts # pyright virtual-document diagnostics + LSP metadata
+  plugin-maintenance.ts   # startup cleanup and bounded plugin warning logging
   virtual-materialize.ts  # safe notebook-adjacent sidecar writer/cleanup
   lsp.ts                  # virtual notebook document + position mapping for LSPs
   rpc.ts                  # public RPC contract (document method, changed event)
@@ -477,6 +478,7 @@ src/
   format/                 # markdown / output / diagnostic / export formatters
   tools/                  # one file per tool, thin wrapper over services
   utils/                  # limits, paths, mime, truncate, json helpers
+    native-fs-addon.ts    # loads the platform-tagged native N-API binding
 python/
   ipynb_runner.py         # JSON-stdin/stdout entrypoint and serve/watchdog lifecycle
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
