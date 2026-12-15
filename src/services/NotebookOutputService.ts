@@ -19,7 +19,7 @@ import {
   type PermissionServiceShape
 } from "./PermissionService.js"
 import { formatOutputs, normalizeMimeValue, type OutputFormatOptions } from "../format/outputs.js"
-import { estimateBase64Bytes, isImageMime } from "../utils/mime.js"
+import { imagePayloadBytes, isImageMime } from "../utils/mime.js"
 import type { CellRaw, CodeCellRaw } from "../domain/cell.js"
 import type { PatchFailureReason, WriteMode } from "../utils/json.js"
 
@@ -228,7 +228,7 @@ const makeOutputImpl = (
               if (isImageMime(k)) {
                 hasImage = true
                 if (typeof v === "string") {
-                  totalBytes += estimateBase64Bytes(v)
+                  totalBytes += imagePayloadBytes(k, v)
                 }
               } else if (typeof v === "string") {
                 totalBytes += Buffer.byteLength(v, "utf8")

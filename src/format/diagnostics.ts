@@ -1,5 +1,5 @@
 import { firstLine, truncatePreview, codePointLength, sliceCodePoints } from "../utils/truncate.js"
-import { humanBytes, isImageMime, estimateBase64Bytes } from "../utils/mime.js"
+import { humanBytes, isImageMime, imagePayloadBytes } from "../utils/mime.js"
 import { DEFAULT_INSPECT_PREVIEW_CHARS, DEFAULT_MAX_IMAGE_NOTICE_COUNT } from "../utils/limits.js"
 import type { CellRaw } from "../domain/cell.js"
 import { cellSource, splitSourceLines } from "../domain/notebook.js"
@@ -60,7 +60,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
               hasImg = true
               imageCount++
               if (typeof value === "string") {
-                totalBytes += estimateBase64Bytes(value)
+                totalBytes += imagePayloadBytes(mime, value)
               }
             } else {
               const s = typeof value === "string" ? value : JSON.stringify(value)

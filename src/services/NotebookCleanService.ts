@@ -16,7 +16,7 @@ import {
 import type { CellRaw, CodeCellRaw } from "../domain/cell.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import type { PatchFailureReason, WriteMode } from "../utils/json.js"
-import { estimateBase64Bytes, isImageMime } from "../utils/mime.js"
+import { imagePayloadBytes, isImageMime } from "../utils/mime.js"
 import { normalizeMimeValue } from "../format/outputs.js"
 
 export interface CleanOptions {
@@ -186,7 +186,7 @@ const makeCleanImpl = (
                       if (
                         isImageMime(k) &&
                         typeof normalizedValue === "string" &&
-                        estimateBase64Bytes(normalizedValue) > opts.largeImageThresholdBytes
+                        imagePayloadBytes(k, normalizedValue) > opts.largeImageThresholdBytes
                       ) {
                         strippedImage = true
                         removedImages++

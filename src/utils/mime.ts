@@ -11,13 +11,20 @@ export const isImageMime = (mime: string): boolean =>
   mime.toLowerCase().startsWith("image/")
 
 export const estimateBase64Bytes = (data: string): number => {
-  if (!data) {
+  const dataUri = /^data:[^,]*;base64,/i.exec(data)
+  const payload = (dataUri === null ? data : data.slice(dataUri[0].length)).replace(/\s+/g, "")
+  if (!payload) {
     return 0
   }
-  const len = data.length
-  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0
-  return Math.floor((len * 3) / 4) - padding
+  const len = payload.length
+  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0
+  return Math.max(0, Math.floor((len * 3) / 4) - padding)
 }
+
+export const imagePayloadBytes = (mime: string, value: string): number =>
+  mime.toLowerCase() === "image/svg+xml" && value.trimStart().startsWith("<")
+    ? Buffer.byteLength(value, "utf8")
+    : estimateBase64Bytes(value)
 
 export const humanBytes = (n: number): string => {
   if (n < 1024) {

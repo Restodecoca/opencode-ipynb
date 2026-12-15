@@ -3,7 +3,7 @@ import {
   humanBytes,
   isAttachableImageMime,
   isImageMime,
-  estimateBase64Bytes
+  imagePayloadBytes
 } from "../utils/mime.js"
 import { sanitizeTerminal } from "../utils/ansi.js"
 import { codeFence } from "../utils/fence.js"
@@ -47,7 +47,7 @@ export interface FormattedOutput {
 }
 
 const imageNotice = (mime: string, value: string): string => {
-  const bytes = estimateBase64Bytes(value)
+  const bytes = imagePayloadBytes(mime, value)
   return `${sanitizeMarkdownInline(mime)}, ${humanBytes(bytes)}, omitted by default`
 }
 
@@ -87,6 +87,15 @@ export const boundJsonValue = (
     return out
   }
   if (value !== null && typeof value === "object") {
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : value.toISOString()
+    }
+    if (value instanceof Map) {
+      return boundJsonValue(Object.fromEntries(value), budget, depth)
+    }
+    if (value instanceof Set) {
+      return boundJsonValue([...value], budget, depth)
+    }
     const record = value as Record<string, unknown>
     const keys = Object.keys(record)
     const out: Record<string, unknown> = {}
@@ -213,7 +222,7 @@ const formatDisplayWithAttachments = async (
           const att = formatAttachment(mime, value)
           collector.attachments.push(att)
           lines.push(
-            `- ${sanitizeMarkdownInline(mime)}: (attached as image, ${humanBytes(Buffer.byteLength(value, "base64"))})`
+            `- ${sanitizeMarkdownInline(mime)}: (attached as image, ${humanBytes(imagePayloadBytes(mime, value))})`
           )
         } else if (shouldSaveImage(optsInput)) {
           lines.push(

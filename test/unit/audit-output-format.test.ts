@@ -7,6 +7,7 @@ import {
   normalizeMimeValue
 } from "../../src/format/outputs.js"
 import type { CodeCellRaw } from "../../src/domain/cell.js"
+import { estimateBase64Bytes, imagePayloadBytes } from "../../src/utils/mime.js"
 
 const codeCell = (outputs: ReadonlyArray<Record<string, unknown>>): CodeCellRaw => ({
   cell_type: "code",
@@ -24,6 +25,35 @@ describe("boundJsonValue > UTF-16 budgets", () => {
     const one = boundJsonValue("😀😀", 1) as string
     expect(one).toBe("😀…")
     expect((one as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+  })
+})
+
+describe("image payload size estimates", () => {
+  it("clamps invalid padding and understands data URIs", () => {
+    expect(estimateBase64Bytes("=")).toBe(0)
+    expect(estimateBase64Bytes("QUJD")).toBe(3)
+    expect(estimateBase64Bytes("data:image/png;base64,QUJD")).toBe(3)
+  })
+
+  it("measures raw SVG text by UTF-8 bytes instead of base64 length", () => {
+    const svg = "<svg>é</svg>"
+    expect(imagePayloadBytes("image/svg+xml", svg)).toBe(
+      Buffer.byteLength(svg, "utf8")
+    )
+    expect(imagePayloadBytes("IMAGE/SVG+XML", svg)).toBe(
+      Buffer.byteLength(svg, "utf8")
+    )
+    expect(imagePayloadBytes("image/svg+xml", "QUJD")).toBe(3)
+  })
+})
+
+describe("boundJsonValue > non-plain values", () => {
+  it("preserves Date, Map, and Set values instead of collapsing them to objects", () => {
+    const date = new Date("2020-01-02T03:04:05.000Z")
+    expect(boundJsonValue(date, 100)).toBe("2020-01-02T03:04:05.000Z")
+    expect(boundJsonValue(new Map([["a", 1]]), 100)).toEqual({ a: 1 })
+    expect(boundJsonValue(new Set([1, 2]), 100)).toEqual([1, 2])
+    expect(boundJsonValue(new Date(Number.NaN), 100)).toBeNull()
   })
 })
 
