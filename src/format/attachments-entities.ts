@@ -1,5 +1,39 @@
 import { decodeNamedCharacterReference } from "decode-named-character-reference"
 
+const HEX_PAIR = /^[0-9a-fA-F]{2}$/
+const utf8 = new TextDecoder("utf-8")
+
+const decodePercentBytes = (value: string, start: number): { readonly text: string; readonly next: number } => {
+  const bytes: number[] = []
+  let cursor = start
+  while (cursor + 2 < value.length + 1 && value[cursor] === "%") {
+    const pair = value.slice(cursor + 1, cursor + 3)
+    if (!HEX_PAIR.test(pair)) break
+    bytes.push(Number.parseInt(pair, 16))
+    cursor += 3
+  }
+  return { text: utf8.decode(Uint8Array.from(bytes)), next: cursor }
+}
+
+const decodePercentEncoded = (value: string): string => {
+  if (!value.includes("%")) return value
+  let out = ""
+  let index = 0
+  while (index < value.length) {
+    if (value[index] === "%") {
+      const decoded = decodePercentBytes(value, index)
+      if (decoded.next > index) {
+        out += decoded.text
+        index = decoded.next
+        continue
+      }
+    }
+    out += value[index]
+    index += 1
+  }
+  return out
+}
+
 export const decodeAttachmentName = (
   raw: string,
   unescapeBackslashes = true
@@ -7,18 +41,7 @@ export const decodeAttachmentName = (
   const unescaped = unescapeBackslashes
     ? raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
     : raw
-  const decoded = decodeURIComponentOrResult(unescaped)
-  return decoded.ok ? decoded.value : unescaped
-}
-
-const decodeURIComponentOrResult = (
-  value: string
-): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } => {
-  try {
-    return { ok: true, value: decodeURIComponent(value) }
-  } catch (error) {
-    return { ok: false, error }
-  }
+  return decodePercentEncoded(unescaped)
 }
 
 const C1_REPLACEMENTS: ReadonlyArray<number | undefined> = (() => {

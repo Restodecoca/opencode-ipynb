@@ -17,20 +17,14 @@ import {
   type KernelState
 } from "./kernel-types.js"
 
-const appendStderr = (
-  state: KernelState,
-  chunk: string,
-  record: (state: KernelState, warning: Warning) => void
-): void => {
-  for (const line of chunk.split(/\r?\n/)) {
-    if (!line) continue
-    state.stderrTail.push(line.length > 2_000 ? `${line.slice(0, 2_000)}... (truncated)` : line)
-    if (state.stderrTail.length > STDERR_TAIL_MAX) {
-      state.stderrTail.shift()
-    }
-    const warning = helperWarningForLine(line)
-    if (warning !== undefined) record(state, warning)
-  }
+export const splitStderrChunk = (
+  partial: string,
+  chunk: string
+): { readonly lines: ReadonlyArray<string>; readonly partial: string } => {
+  const combined = partial + chunk
+  const parts = combined.split(/\r?\n/)
+  const nextPartial = parts.pop() ?? ""
+  return { lines: parts.filter((line) => line.length > 0), partial: nextPartial }
 }
 
   const failAllPending = (state: KernelState, message: string, detail: string): void => {
@@ -103,6 +97,19 @@ export const spawnKernelProcess = (
     proc.stdin?.on("error", (error) => {
       options.record(state, warningFrom("cleanup", error, "writing to kernel stdin"))
     })
+    let stderrPartial = ""
+    const appendStderr = (chunk: string, flush = false): void => {
+      const split = splitStderrChunk(stderrPartial, chunk)
+      stderrPartial = flush ? "" : split.partial
+      const lines = flush && split.partial.length > 0 ? [...split.lines, split.partial] : split.lines
+      for (const line of lines) {
+        state.stderrTail.push(line.length > 2_000 ? `${line.slice(0, 2_000)}... (truncated)` : line)
+        if (state.stderrTail.length > STDERR_TAIL_MAX) state.stderrTail.shift()
+        const warning = helperWarningForLine(line)
+        if (warning !== undefined) options.record(state, warning)
+      }
+    }
+
 
     const handleLine = (line: string): void => {
       if (!line.trim()) return
@@ -294,10 +301,11 @@ export const spawnKernelProcess = (
     })
 
     proc.stderr.on("data", (chunk: Buffer) => {
-      appendStderr(state, chunk.toString("utf8"), options.record)
+      appendStderr(chunk.toString("utf8"))
     })
 
     proc.on("close", (code, signal) => {
+      appendStderr("", true)
       state.alive = false
       if (code === 0) {
         if (!state.readyResolved) {

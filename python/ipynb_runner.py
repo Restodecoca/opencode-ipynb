@@ -39,7 +39,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding="utf-8", errors="strict")
     except Exception as exc:
-        _protocol._protocol.report_warning("configuring stdio encoding", exc)
+        _protocol.report_warning("configuring stdio encoding", exc)
 
 
 _ACTIVE_CLIENT: Any = None
@@ -236,114 +236,6 @@ def _run_serve_request(
         kill_kernel_process_group_fn=_kill_kernel_process_group,
         teardown_client_fn=_teardown_client,
     )
-
-
-def _start_request_reader(
-    client: Any,
-    preempt: threading.Event,
-    cancelled: "set[int]",
-) -> "queue.Queue[Optional[Dict[str, Any]]]":
-    requests: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
-
-    def stop_if_busy() -> None:
-        if preempt.is_set():
-            try:
-                _kill_kernel_process_group(client)
-            except Exception as exc:
-                _protocol._protocol.report_warning(
-                    "stopping kernel on shutdown request", exc
-                )
-
-    def read() -> None:
-        while True:
-            try:
-                line = sys.stdin.readline()
-            except Exception as exc:
-                _protocol._protocol.report_warning("reading request from stdin", exc)
-                _STDIN_CLOSED.set()
-                stop_if_busy()
-                requests.put(None)
-                return
-            if line == "":
-                _STDIN_CLOSED.set()
-                stop_if_busy()
-                requests.put(None)
-                return
-            try:
-                req = json.loads(line)
-            except Exception:
-                requests.put({"__invalid_json__": line})
-                continue
-            if isinstance(req, dict) and req.get("mode") == "cancel":
-                req_id = req.get("id")
-                if _is_int(req_id):
-                    cancelled.add(req_id)
-                continue
-            if isinstance(req, dict) and req.get("mode") == "shutdown":
-                stop_if_busy()
-                requests.put(None)
-                return
-            if isinstance(req, dict):
-                requests.put(req)
-            else:
-                requests.put({"__invalid_request__": True})
-
-    threading.Thread(target=read, name="request-reader", daemon=True).start()
-    return requests
-
-
-def _watch_parent(parent: int) -> None:
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.argtypes = [
-            wintypes.DWORD,
-            wintypes.BOOL,
-            wintypes.DWORD,
-        ]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        kernel32.WaitForSingleObject.restype = wintypes.DWORD
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        while True:
-            handle = kernel32.OpenProcess(0x00100000, False, parent)
-            if handle:
-                try:
-                    while kernel32.WaitForSingleObject(handle, 500) == 0x102:
-                        continue
-                finally:
-                    kernel32.CloseHandle(handle)
-                return
-            error = ctypes.get_last_error()
-            if error == 87 or _STDIN_CLOSED.is_set():
-                return
-            time.sleep(0.25)
-    else:
-        while os.getppid() == parent:
-            time.sleep(0.25)
-
-
-def _start_parent_watchdog() -> None:
-    def watch() -> None:
-        try:
-            _watch_parent(os.getppid())
-        except Exception as exc:
-            _protocol._protocol.report_warning("watching parent process", exc)
-        client = _ACTIVE_CLIENT
-        if client is not None:
-            try:
-                _kill_kernel_process_group(client)
-            except Exception as exc:
-                _protocol._protocol.report_warning(
-                    "cleaning up kernel after parent exit", exc
-                )
-        os._exit(0)
-
-    thread = threading.Thread(target=watch, name="parent-watchdog", daemon=True)
-    thread.start()
 
 
 def _serve_mode(init_req: Dict[str, Any]) -> int:

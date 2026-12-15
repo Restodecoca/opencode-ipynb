@@ -918,4 +918,50 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("keeps tracking the quarantine file when a transient read and restore both fail", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-read-restore-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      const originalLstat = fs.promises.lstat
+      const originalRename = fs.promises.rename
+      let failedRead = false
+      const lstatSpy = spyOn(fs.promises, "lstat").mockImplementation(((
+        target: fs.PathLike,
+        options?: unknown
+      ) => {
+        if (!failedRead && String(target).endsWith(".tmp")) {
+          failedRead = true
+          return Promise.reject(Object.assign(new Error("transient"), { code: "EIO" }))
+        }
+        return (originalLstat as unknown as (...args: unknown[]) => Promise<unknown>)(
+          target,
+          options
+        )
+      }) as unknown as typeof fs.promises.lstat)
+      const renameSpy = spyOn(fs.promises, "rename").mockImplementation(((
+        from: fs.PathLike,
+        to: fs.PathLike
+      ) => {
+        if (String(from).endsWith(".tmp")) {
+          return Promise.reject(Object.assign(new Error("restore refused"), { code: "EPERM" }))
+        }
+        return (originalRename as unknown as (...args: unknown[]) => Promise<void>)(from, to)
+      }) as unknown as typeof fs.promises.rename)
+      try {
+        await cleanupVirtualDocuments(dir)
+        expect(materialized.path).toBeTruthy()
+        expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toHaveLength(1)
+      } finally {
+        lstatSpy.mockRestore()
+        renameSpy.mockRestore()
+      }
+      await cleanupVirtualDocuments(dir)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

@@ -488,4 +488,28 @@ assert calls == ["select", "kill"], calls
 `)
   })
 
+  it("reports a stdio reconfigure failure without aborting runner import", () => {
+    const script = `
+import importlib.util
+import io
+import sys
+class NoReconfigure(io.StringIO):
+    def reconfigure(self, *args, **kwargs):
+        raise OSError("no reconfigure")
+sys.stdin = NoReconfigure("")
+spec = importlib.util.spec_from_file_location("ipynb_runner", ${JSON.stringify(runnerPath)})
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+`
+    const result = Bun.spawnSync([python, "-c", script], {
+      cwd: process.cwd(),
+      env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" },
+      stdout: "pipe",
+      stderr: "pipe"
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr.toString()).toContain("configuring stdio encoding")
+    expect(result.stderr.toString()).not.toContain("Traceback")
+  })
+
 })

@@ -148,8 +148,9 @@ read `process.env` for options inside tools/services.
 ## Mutation testing
 
 - `stryker.config.json` targets `src/utils/execution-order.ts` with the command
-  runner and the 75% break threshold; the remaining three mutants are equivalent
-  boundary guards.
+  runner and the 75% break threshold; the remaining two mutants are behavior-
+  preserving guards (out-of-range cell filtering and a number/undefined
+  comparison that is false in JavaScript).
 - `pyproject.toml` configures `mutmut` for the Python helper's pure output,
   protocol, and validation modules; `python/tests/test_ipynb_helper.py` is the
   pytest oracle. `python/requirements-mutation.txt` pins `mutmut`/`pytest`.

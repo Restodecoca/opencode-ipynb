@@ -6,9 +6,11 @@ import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import {
   diagnoseNotebook,
+  diagnosticFallbackTempPath,
   diagnosticTempPath,
   sanitizeNotebookText
 } from "../../src/notebook-diagnostics.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const notebook = {
   metadata: {
@@ -1061,6 +1063,39 @@ exit 1
       expect(fs.readFileSync(temp, "utf8")).toBe("external writer")
     } finally {
       writeSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("uses consistent temp names for relative and absolute missing paths", () => {
+    const relative = "missing-relative-notebook.ipynb"
+    const absolute = path.resolve(relative)
+    expect(path.basename(diagnosticTempPath(relative))).toBe(
+      path.basename(diagnosticTempPath(absolute))
+    )
+    expect(path.basename(diagnosticTempPath(relative))).toBe(
+      path.basename(diagnosticFallbackTempPath(absolute))
+    )
+  })
+
+  it("warns when a configured absolute pyright path is missing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-abs-missing-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const missing = path.join(dir, "missing-pyright")
+    const sink = makeWarningSink()
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        pyrightPath: missing,
+        warningSink: sink
+      })
+      expect(result.skipped).toBe("pyright-not-found")
+      const warnings = sink.drain()
+      expect(warnings.some((warning) => warning.source === "python-probe")).toBe(true)
+      expect(warnings.some((warning) => (warning.detail ?? "").includes("missing-pyright"))).toBe(true)
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

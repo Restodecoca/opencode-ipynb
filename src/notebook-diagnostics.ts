@@ -129,7 +129,7 @@ const diagnosticHash = (filePath: string): string => {
 }
 
 const realFilePath = (filePath: string): string =>
-  realpathSyncOrUndefined(filePath) ?? filePath
+  realpathSyncOrUndefined(filePath) ?? path.resolve(filePath)
 
 const canonicalDiagnosticPath = (filePath: string): string => {
   const absolute = path.resolve(filePath)
@@ -260,7 +260,7 @@ export const diagnoseNotebook = async (
     collected.push(warning)
     options.warningSink?.add(warning)
   }
-  let resolvedFile = filePath
+  let resolvedFile = path.resolve(filePath)
   try {
     resolvedFile = realpathSync(filePath)
   } catch (error) {
@@ -556,6 +556,17 @@ export const diagnoseNotebook = async (
       if (error instanceof PermissionDeniedError) throw error
       if (error instanceof ShellCommandError) {
         record(warningFrom("shell-command", error, "running pyright for diagnostics"))
+      } else if (
+        options.pyrightPath !== undefined &&
+        options.pyrightPath !== "pyright"
+      ) {
+        record(
+          warningFrom(
+            "python-probe",
+            error,
+            `pyrightPath=${options.pyrightPath}`
+          )
+        )
       }
       return {
         filePath,

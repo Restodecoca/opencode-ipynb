@@ -138,54 +138,7 @@ export const cleanupVirtualDocuments = async (
           if (contentHash(content) !== expectedHash) return
           const quarantineName = `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`
           const quarantine = path.join(path.dirname(target), quarantineName)
-          const moved = await fsp.rename(target, quarantine).then(
-            () => true,
-            (error: unknown) => {
-              if (!isMissingPathError(error)) {
-                sink?.add(
-                  warningFrom("sidecar-cleanup", error, `quarantining ${target}`)
-                )
-                return false
-              }
-              return null
-            }
-          )
-          if (moved === null) return
-          if (!moved) {
-            failed.add(file)
-            return
-          }
-          const quarantined = await readSidecar(quarantine, sink)
-          if (
-            quarantined === undefined ||
-            contentHash(quarantined) !== expectedHash
-          ) {
-            await fsp.rename(quarantine, target).then(
-              () => true,
-              (error: unknown) => {
-                sink?.add(
-                  warningFrom(
-                    "sidecar-cleanup",
-                    error,
-                    `restoring ${target} from ${quarantine}`
-                  )
-                )
-                return false
-              }
-            )
-            failed.add(file)
-            return
-          }
-          const removed = await fsp.rm(quarantine, { force: true }).then(
-            () => true,
-            (error: unknown) => {
-              sink?.add(
-                warningFrom("sidecar-cleanup", error, `removing ${quarantine}`)
-              )
-              return false
-            }
-          )
-          if (!removed) {
+          const restoreQuarantine = async (): Promise<boolean> => {
             const restored = await fsp.rename(quarantine, target).then(
               () => true,
               (error: unknown) => {
@@ -223,6 +176,45 @@ export const cleanupVirtualDocuments = async (
               }
               tracked.set(durableQuarantine, expectedHash)
             }
+            return restored
+          }
+          const moved = await fsp.rename(target, quarantine).then(
+            () => true,
+            (error: unknown) => {
+              if (!isMissingPathError(error)) {
+                sink?.add(
+                  warningFrom("sidecar-cleanup", error, `quarantining ${target}`)
+                )
+                return false
+              }
+              return null
+            }
+          )
+          if (moved === null) return
+          if (!moved) {
+            failed.add(file)
+            return
+          }
+          const quarantined = await readSidecar(quarantine, sink)
+          if (
+            quarantined === undefined ||
+            contentHash(quarantined) !== expectedHash
+          ) {
+            await restoreQuarantine()
+            failed.add(file)
+            return
+          }
+          const removed = await fsp.rm(quarantine, { force: true }).then(
+            () => true,
+            (error: unknown) => {
+              sink?.add(
+                warningFrom("sidecar-cleanup", error, `removing ${quarantine}`)
+              )
+              return false
+            }
+          )
+          if (!removed) {
+            await restoreQuarantine()
             failed.add(file)
           }
         } finally {

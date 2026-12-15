@@ -109,6 +109,11 @@ describe("analyzeExecutionOrder", () => {
     expect(analyzeExecutionOrder(raw)).toHaveLength(1)
   })
 
+  it("does not flag a negative first execution_count against a null baseline", () => {
+    const nb = makeNotebook([codeCell(-1, "a")])
+    expect(analyzeExecutionOrder(nb)).toEqual([])
+  })
+
 })
 
 describe("analyzeExecutionOrderWarnings", () => {
