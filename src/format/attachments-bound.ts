@@ -1,8 +1,9 @@
 const MAX_ATTACHMENT_SOURCE_CHARS = 300_000
 const MAX_SOURCE_LINES = 10_000
 const MAX_CONTAINER_MARKERS = 16_384
-const MAX_INLINE_DELIMITERS = 32_768
-const MAX_INLINE_RUN = 4_096
+const MAX_CONTAINER_DEPTH = 512
+const MAX_INLINE_DELIMITERS = 16_384
+const MAX_INLINE_RUN = 1_024
 const MAX_INLINE_LINKS = 1_024
 const MAX_IMAGE_MARKERS = 2_048
 
@@ -89,7 +90,9 @@ export const boundedSource = (source: string): string | undefined => {
   while (index <= source.length) {
     if (index === source.length) {
       if (index > lineStart) {
-        containerMarkers += countContainerMarkers(source, lineStart, index)
+        const lineMarkers = countContainerMarkers(source, lineStart, index)
+        if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
+        containerMarkers += lineMarkers
         if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
       }
       break
@@ -97,7 +100,9 @@ export const boundedSource = (source: string): string | undefined => {
     const char = source[index]!
     const code = source.charCodeAt(index)
     if (code === 10 || code === 13) {
-      containerMarkers += countContainerMarkers(source, lineStart, index)
+      const lineMarkers = countContainerMarkers(source, lineStart, index)
+      if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
+      containerMarkers += lineMarkers
       if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
       if (code === 13 && source.charCodeAt(index + 1) === 10) index += 1
       lines += 1
@@ -107,8 +112,6 @@ export const boundedSource = (source: string): string | undefined => {
       continue
     }
     if (isInlineDelimiter(char)) {
-      inlineDelimiters += 1
-      if (inlineDelimiters > MAX_INLINE_DELIMITERS) return undefined
       let runEnd = index + 1
       while (
         runEnd < source.length &&
@@ -117,7 +120,10 @@ export const boundedSource = (source: string): string | undefined => {
       ) {
         runEnd += 1
       }
-      if (runEnd - index >= MAX_INLINE_RUN) return undefined
+      const runLength = runEnd - index
+      if (runLength >= MAX_INLINE_RUN) return undefined
+      inlineDelimiters += runLength
+      if (inlineDelimiters > MAX_INLINE_DELIMITERS) return undefined
       index = runEnd
       continue
     }

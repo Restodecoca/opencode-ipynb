@@ -1,5 +1,10 @@
 export const METADATA_OBJECT_START =
-  /^\{\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*:/
+  /\{\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*:/y
+
+export const isMetadataObjectStart = (text: string, index: number): boolean => {
+  METADATA_OBJECT_START.lastIndex = index
+  return METADATA_OBJECT_START.test(text)
+}
 
 const NUMBER_VALUE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 
@@ -106,8 +111,7 @@ const ESCAPES: Readonly<Record<string, string>> = {
   r: "\r",
   t: "\t",
   v: "\v",
-  a: "\x07",
-  "0": "\0"
+  a: "\x07"
 }
 
 class PercentLiteralParser {
@@ -165,6 +169,22 @@ class PercentLiteralParser {
         continue
       }
       if (escape === "\n") continue
+      if (escape >= "0" && escape <= "7") {
+        let code = Number.parseInt(escape, 8)
+        let digits = 1
+        while (
+          digits < 3 &&
+          this.index < this.text.length &&
+          this.text[this.index]! >= "0" &&
+          this.text[this.index]! <= "7"
+        ) {
+          code = code * 8 + Number.parseInt(this.text[this.index]!, 8)
+          this.index += 1
+          digits += 1
+        }
+        out += String.fromCodePoint(code)
+        continue
+      }
       const mapped = ESCAPES[escape]
       if (mapped === undefined) {
         throw new Error(`invalid escape sequence \\${escape}`)
@@ -302,4 +322,3 @@ export const parsePercentMetadataObject = (raw: string): Record<string, unknown>
     )
   }
 }
-

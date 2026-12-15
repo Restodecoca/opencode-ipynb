@@ -75,30 +75,6 @@ const patchArray = (
     ? `,${layout.style.newline}${childIndent}`
     : layout.style.itemSeparator
 
-  let rawByKey: Map<string, Array<{ readonly item: unknown; readonly raw: string }>> | undefined
-  const rawIndex = (): Map<string, Array<{ readonly item: unknown; readonly raw: string }>> => {
-    if (rawByKey === undefined) {
-      rawByKey = new Map()
-      for (let index = 0; index < node.items.length; index += 1) {
-        const source = node.items[index]!
-        const key = canonicalJson(oldItems[index])
-        const bucket = rawByKey.get(key)
-        const entry = { item: oldItems[index], raw: layout.text.slice(source.start, source.end) }
-        if (bucket === undefined) {
-          rawByKey.set(key, [entry])
-        } else {
-          bucket.push(entry)
-        }
-      }
-    }
-    return rawByKey
-  }
-  const rawFor = (item: unknown): string | undefined => {
-    const candidates = rawIndex().get(canonicalJson(item))
-    const raw = candidates?.find((entry) => jsonEqual(entry.item, item))?.raw
-    if (raw === undefined) return undefined
-    return raw.includes("\n") && !fileMultiline ? undefined : raw
-  }
   const oldMiddleValues = oldItems.slice(prefix, oldItems.length - suffix)
   const permutationOrder = (): number[] | undefined => {
     const buckets = new Map<string, number[]>()
@@ -152,16 +128,43 @@ const patchArray = (
     }
     return
   }
-  const emitItem = (item: unknown): string =>
-    rawFor(item) ?? formatValue(item, childIndent, fileMultiline, layout)
-
   if (oldMiddle.length > 0 && newMiddle.length > 0) {
+    const buckets = new Map<string, { readonly indices: number[]; cursor: number }>()
+    for (let index = 0; index < oldMiddleValues.length; index += 1) {
+      const key = canonicalJson(oldMiddleValues[index])
+      const bucket = buckets.get(key)
+      if (bucket === undefined) {
+        buckets.set(key, { indices: [index], cursor: 0 })
+      } else {
+        bucket.indices.push(index)
+      }
+    }
+    let lastMatched = -1
+    const rendered = newMiddle.map((item) => {
+      const bucket = buckets.get(canonicalJson(item))
+      let raw: string | undefined
+      if (bucket !== undefined) {
+        while (
+          bucket.cursor < bucket.indices.length &&
+          bucket.indices[bucket.cursor]! <= lastMatched
+        ) {
+          bucket.cursor += 1
+        }
+        if (bucket.cursor < bucket.indices.length) {
+          const oldIndex = bucket.indices[bucket.cursor]!
+          lastMatched = oldIndex
+          bucket.cursor += 1
+          const source = oldMiddle[oldIndex]!
+          const candidate = layout.text.slice(source.start, source.end)
+          if (!candidate.includes("\n") || fileMultiline) raw = candidate
+        }
+      }
+      return raw ?? formatValue(item, childIndent, fileMultiline, layout)
+    })
     edits.push({
       start: oldMiddle[0]!.start,
       end: oldMiddle[oldMiddle.length - 1]!.end,
-      text: newMiddle
-        .map((item) => emitItem(item))
-        .join(separator)
+      text: rendered.join(separator)
     })
     return
   }
@@ -186,7 +189,9 @@ const patchArray = (
     return
   }
   if (newMiddle.length > 0) {
-    const text = newMiddle.map((item) => emitItem(item)).join(separator)
+    const text = newMiddle
+      .map((item) => formatValue(item, childIndent, fileMultiline, layout))
+      .join(separator)
     if (prefix > 0) {
       edits.push({
         start: node.items[prefix - 1]!.end,

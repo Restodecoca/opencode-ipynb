@@ -582,6 +582,23 @@ describe("CommonMark image conformance", () => {
     expect(performance.now() - started).toBeLessThan(2_000)
   })
 
+  it("skips deeply nested list markers without superlinear parsing", () => {
+    const source = "- ".repeat(4_000) + "![x](attachment:x.png)"
+    const started = performance.now()
+    const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
+    expect(out).toBe(source)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it("skips repeated near-limit emphasis runs", () => {
+    const source =
+      ("*".repeat(4_095) + "a").repeat(30) + " ![x](attachment:x.png)"
+    const started = performance.now()
+    const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
+    expect(out).toBe(source)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
   it("skips oversized image-marker runs without parsing them", () => {
     const prefix = "*a".repeat(3_999)
     const source = `${prefix} ${"![".repeat(5_000)} ![x](attachment:x.png)`

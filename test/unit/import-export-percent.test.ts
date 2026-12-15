@@ -664,4 +664,27 @@ describe("ipynb_export percent style", () => {
     expect(diagnosableTools.has("ipynb_create")).toBe(true)
     expect(diagnosableTools.has("ipynb_import")).toBe(true)
   })
+  it("handles long unmatched bracket runs and unicode titles in linear time", () => {
+    const started = performance.now()
+    expect(parsePercentNotebook("# %% " + "[".repeat(500_000))).toEqual([
+      { cell_type: "code", source: "" }
+    ])
+    expect(parsePercentNotebook("# %% " + "{".repeat(500_000))).toEqual([
+      { cell_type: "code", source: "" }
+    ])
+    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(parsePercentNotebook("# %% 'Tis [raw] l'été\n# hi\n")).toEqual([
+      { cell_type: "raw", source: "hi" }
+    ])
+    expect(
+      parsePercentNotebook("# %% tags=['\\07', '\\123']\nx = 1\n")
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "x = 1",
+        metadata: { tags: ["\u0007", "S"] }
+      }
+    ])
+  })
+
 })

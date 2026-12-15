@@ -1,6 +1,6 @@
 import { normalizeNewlines, type MarkdownCellInput } from "./notebook-markdown.js"
 import {
-  METADATA_OBJECT_START,
+  isMetadataObjectStart,
   parsePercentMarkerValue,
   parsePercentMetadataObject,
   setMetadataLiteral,
@@ -103,8 +103,19 @@ const isLiteralQuoteStart = (text: string, index: number): boolean => {
   return /\s/.test(previous) || "[{,:=".includes(previous)
 }
 
-const isWordChar = (char: string | undefined): boolean =>
-  char !== undefined && /[A-Za-z0-9]/.test(char)
+const isWordCharAt = (text: string, index: number): boolean => {
+  if (index < 0 || index >= text.length) return false
+  const code = text.codePointAt(index)
+  if (code === undefined) return false
+  let point = code
+  if (code >= 0xdc00 && code <= 0xdfff && index > 0) {
+    const previous = text.charCodeAt(index - 1)
+    if (previous >= 0xd800 && previous <= 0xdbff) {
+      point = (previous - 0xd800) * 0x400 + (code - 0xdc00) + 0x10000
+    }
+  }
+  return /[\p{L}\p{N}]/u.test(String.fromCodePoint(point))
+}
 
 const findLiteralStringEnd = (text: string, start: number): number | undefined => {
   const quote = text[start]!
@@ -133,8 +144,8 @@ const findTitleStringEnd = (text: string, start: number): number | undefined => 
     if (char === quote) {
       if (
         quote === "'" &&
-        isWordChar(text[index - 1]) &&
-        isWordChar(text[index + 1])
+        isWordCharAt(text, index - 1) &&
+        isWordCharAt(text, index + 1)
       ) {
         index += 1
         continue
@@ -234,6 +245,7 @@ const parsePercentMarker = (remainder: string | undefined): PercentMarkerParts =
   const metadata: Record<string, unknown> = {}
   let cellType: ParsedPercentCell["cell_type"] | undefined
   let index = 0
+  let noClosingBracket = false
   while (index < text.length) {
     const char = text[index]!
     if (/\s/.test(char)) {
@@ -294,11 +306,12 @@ const parsePercentMarker = (remainder: string | undefined): PercentMarkerParts =
       continue
     }
     if (char === "{") {
-      const remainder = text.slice(index)
-      if (METADATA_OBJECT_START.test(remainder)) {
+      if (isMetadataObjectStart(text, index)) {
         const end = findBalancedBraceEnd(text, index)
         if (end === undefined) {
-          throw new Error(`invalid percent marker metadata object ${remainder}`)
+          throw new Error(
+            `invalid percent marker metadata object ${text.slice(index)}`
+          )
         }
         const raw = text.slice(index, end)
         for (const [key, value] of Object.entries(parsePercentMetadataObject(raw))) {
@@ -311,8 +324,13 @@ const parsePercentMarker = (remainder: string | undefined): PercentMarkerParts =
       continue
     }
     if (char === "[") {
+      if (noClosingBracket) {
+        index += 1
+        continue
+      }
       const close = text.indexOf("]", index + 1)
       if (close < 0) {
+        noClosingBracket = true
         index += 1
         continue
       }
