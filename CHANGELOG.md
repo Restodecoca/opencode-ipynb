@@ -206,6 +206,22 @@
   model-level: the V8 binary and the TypeScript helpers are covered by
   executable differential tests, not refinement proofs.
 - The tarball is rebuilt, installed, and imported before publishing.
+- Added standard mutation testing with StrykerJS (TypeScript
+  `execution-order` module, 75% break threshold) and mutmut (Python helper
+  output/protocol/validation modules, 75% threshold checked by
+  `scripts/check-mutation.py`), wired into CI and documented in
+  `docs/contributing.md`; expanded the mutation oracle regression tests and
+  made `python/tests` part of the Python verification suite.
+- Replaced non-empty silent fallback catches with reported warnings, typed
+  structured results, or explicit probe helpers (`fs-probe`/`fs-errors`), and
+  strengthened `test/unit/silence-allowlist.test.ts` to reject non-empty
+  swallowing catch bodies as well as empty catches; forwarded Python helper
+  stderr warnings (`helper-warnings`) into the plugin `WarningSink`.
+- Preserved `ipynb_runner` monkeypatch compatibility after the helper split via
+  runner-level wrappers and dependency hooks, restored every former runner
+  attribute, passed the warning sink through `loadNotebookDocument` into the
+  file service, fixed the caller-supplied diagnostics temp-file EEXIST race,
+  and kept quarantine tracking after transient restoration failures.
 
 ## 3.0.0
 
@@ -332,17 +348,8 @@ first so it is easy to find.
 
 ### Tooling, proofs and specs
 
-- The silence guard also matches `.catch(() => identifier)` forms; all silent
-  catches were replaced with explicit warning reporting, realpath fallback
-  helpers, or structured errors, and the allowlist is empty.
-- Large source files were split into focused modules while preserving their
-  original exports: file read/write/types, kernel process/types and shared
-  process-tree utilities, execution one-shot/shapes/truncate/skip, attachment
-  parser modules, diagnostics sanitize/pyright, and the Python helper package
-  shipped in the tarball. The progress hook now awaits its tasks before
-  emitting warnings, and ast-grep rules also reject member sync-spawn aliases,
-  indirect eval/Function, destructured `process.exit`, and nested `any`/
-  `never` casts.
+- The silence guard also matches `.catch(() => identifier)` forms; every
+  deliberately silent site is inventoried in `docs/contributing.md`.
 - `scripts-vacuity.sh` ships the non-vacuity probes the guide promises: it
   builds a temporary inverse invariant for all 17 checked states and fails when
   TLC does not violate it. `scripts-verify.sh` runs it.

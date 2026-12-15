@@ -35,6 +35,13 @@ npm pack --dry-run
 - `bun run build` deletes `dist/` first; do not commit stale declaration files.
 - `bun test` runs all unit/integration suites. Some execution tests are
   skipped when the venv is missing.
+- `python -m pytest python/tests -q` runs the Python helper mutation-test
+  suite; `python -m pip install -r python/requirements-mutation.txt` installs
+  `mutmut` and `pytest`.
+- `bun run test:mutation:ts` runs Stryker on `src/utils/execution-order.ts`.
+- `bun run test:mutation:python` runs mutmut on the selected helper modules and
+  enforces the 75% mutation-score gate through `scripts/check-mutation.py`.
+  `bun run test:mutation` runs both gates.
 - Use the repository's Bun, not the Windows npm shim, when working from WSL.
 
 ## Adding a tool
@@ -138,6 +145,17 @@ read `process.env` for options inside tools/services.
 - Keep the package V1-free: no `@opencode-ai/plugin` imports and no V1
   `server()` export.
 
+## Mutation testing
+
+- `stryker.config.json` targets `src/utils/execution-order.ts` with the command
+  runner and the 75% break threshold; the remaining three mutants are equivalent
+  boundary guards.
+- `pyproject.toml` configures `mutmut` for the Python helper's pure output,
+  protocol, and validation modules; `python/tests/test_ipynb_helper.py` is the
+  pytest oracle. `python/requirements-mutation.txt` pins `mutmut`/`pytest`.
+- `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
+  below the 75% threshold or when any mutant has no covering test.
+
 ## Known debt
 
 The services are developed and tested against Effect **4.1.5**. It is a
@@ -227,15 +245,17 @@ the edited line. Anything else means the host path diverges from the harness.
 
 ### Swallowed failures
 
-There are no deliberately silent catch sites in `src/`: every recovered
-failure must report through a `WarningSink` or surface in the tool result.
-`test/unit/silence-allowlist.test.ts` scans the whole source — including
-multi-line catch blocks and `.catch(() => ...)` chains — with an empty
-allowlist, so a new swallowed failure fails the suite. Expected missing-path
-probes use `realpathOrUndefined`, which returns `undefined` for `ENOENT`/
-`ENOTDIR` and reports unexpected realpath errors to the warning sink. Helper
-recovery paths (missing `pip`, cleanup failures, process enumeration) write a
-single warning line to stderr instead of discarding the error.
+Every recovered failure in `src/` must report through a `WarningSink`,
+surface in the tool result, or be rethrown. `test/unit/silence-allowlist.test.ts`
+scans the whole source with an empty allowlist, including non-empty `catch`
+blocks as well as empty catches and silent `.catch(() => ...)` chains, so a
+new swallowed failure fails the suite. Expected filesystem negative probes use
+`isRegularFile`, `isExecutableFile`, and `realpathSyncOrUndefined` from
+`src/utils/fs-probe.ts`: missing paths return `false`/`undefined`, while
+unexpected errors propagate. Helper recovery paths (missing `pip`, cleanup
+failures, process enumeration) write an `opencode-ipynb helper:` line to
+stderr, which `src/utils/helper-warnings.ts` forwards to the active warning
+sink on both one-shot and warm-kernel paths.
 
 The cases below announce themselves explicitly rather than staying silent:
 

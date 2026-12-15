@@ -194,7 +194,7 @@ The plugin also ships a small built-in consumer so diagnostics are useful withou
 
 - After code-changing tools (`ipynb_edit`, cell insert/delete/move), it runs pyright on the virtual document for Python notebooks and appends mapped errors to the tool result in the same wrapper shape used by `opencode-v2-lsp-support` (`LSP errors detected ... <diagnostics file=...>`). The inner error lines add `[cell N, line L:C]`; `opencode-v2-lsp-support` does not parse blocks produced by other plugins.
 - `ipynb_lsp` runs the same check on demand.
-- Non-Python notebooks are left alone; missing pyright is skipped silently, while timeout/invalid-output is reported explicitly.
+- Non-Python notebooks are left alone; a missing default pyright is reported as `pyright-not-found` without a warning, while configured path errors and timeout/invalid-output are reported explicitly.
 - Set `lspDiagnostics: false` to disable the automatic pass, or `pyrightPath` to point at a specific executable. Missing pyright is ignored; the notebook tools keep working.
 
 ### Per-cell navigation with `opencode-v2-lsp-support`
@@ -453,8 +453,10 @@ src/
 python/
   ipynb_runner.py         # JSON-stdin/stdout entrypoint and serve/watchdog lifecycle
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
+  tests/                  # pytest oracle for the Python mutation suite
   requirements.txt        # runtime execution deps
   requirements-test.txt   # CI/test deps (numpy, matplotlib, scikit-learn)
+  requirements-mutation.txt # mutmut + pytest for mutation testing
 test/
   fixtures/               # simple, outputs, error, images
   unit/                   # bun:test suites
