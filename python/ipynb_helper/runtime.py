@@ -9,6 +9,10 @@ import time
 import traceback
 from typing import Any, Callable, Optional
 
+from .protocol import report_warning
+
+_PARENT_WATCH_TIMEOUT_SECONDS = 0.25
+
 
 def start_request_reader(
     client: Any,
@@ -96,13 +100,88 @@ def _host_parent_pid() -> Optional[int]:
         return None
 
 
+def _load_select_module() -> Any:
+    import select
+
+    return select
+
+
+def _watch_parent_kqueue(
+    parent: int,
+    *,
+    stdin_closed: threading.Event,
+    report_warning_fn: Callable[[str, BaseException], None],
+    select_module: Any,
+) -> bool:
+    kq: Any = None
+    immediate_exit = False
+    try:
+        kq = select_module.kqueue()
+        event = select_module.kevent(
+            parent,
+            filter=select_module.KQ_FILTER_PROC,
+            flags=select_module.KQ_EV_ADD
+            | select_module.KQ_EV_ENABLE
+            | select_module.KQ_EV_ONESHOT,
+            fflags=select_module.KQ_NOTE_EXIT,
+        )
+        registered = kq.control([event], 1, 0)
+        for received in registered or []:
+            flags = getattr(received, "flags", 0)
+            if flags & select_module.KQ_EV_ERROR:
+                raise OSError(
+                    getattr(received, "data", 0),
+                    "kqueue cannot watch the parent process",
+                )
+            if getattr(received, "fflags", 0) & select_module.KQ_NOTE_EXIT:
+                immediate_exit = True
+    except Exception as exc:
+        if kq is not None:
+            try:
+                kq.close()
+            except Exception as close_exc:
+                report_warning_fn("closing the parent watchdog kqueue", close_exc)
+        report_warning_fn("watching parent process with kqueue", exc)
+        return False
+    try:
+        if immediate_exit:
+            return True
+        while not stdin_closed.is_set():
+            try:
+                events = kq.control(None, 1, _PARENT_WATCH_TIMEOUT_SECONDS)
+            except InterruptedError:
+                continue
+            if not events:
+                continue
+            for received in events:
+                flags = getattr(received, "flags", 0)
+                if flags & select_module.KQ_EV_ERROR:
+                    raise OSError(
+                        getattr(received, "data", 0),
+                        "kqueue reported an error watching the parent process",
+                    )
+                if getattr(received, "fflags", 0) & select_module.KQ_NOTE_EXIT:
+                    return True
+        return True
+    except Exception as exc:
+        report_warning_fn("watching parent process with kqueue", exc)
+        return False
+    finally:
+        try:
+            kq.close()
+        except Exception as close_exc:
+            report_warning_fn("closing the parent watchdog kqueue", close_exc)
+
+
 def watch_parent(
     parent: int,
     *,
     platform: str,
     stdin_closed: threading.Event,
     sleep_fn: Callable[[float], None],
+    report_warning_fn: Optional[Callable[[str, BaseException], None]] = None,
 ) -> None:
+    warn = report_warning_fn if report_warning_fn is not None else report_warning
     if platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -134,23 +213,32 @@ def watch_parent(
                 return
             sleep_fn(0.25)
     else:
+        if platform == "darwin" and parent > 0:
+            try:
+                select_module = _load_select_module()
+            except Exception as exc:
+                warn("loading kqueue support for the parent watchdog", exc)
+                select_module = None
+            if select_module is not None and _watch_parent_kqueue(
+                parent,
+                stdin_closed=stdin_closed,
+                report_warning_fn=warn,
+                select_module=select_module,
+            ):
+                return
         if parent == 0:
             baseline = _host_parent_pid()
             if baseline is None:
                 while not stdin_closed.is_set():
-                    sleep_fn(0.25)
+                    sleep_fn(_PARENT_WATCH_TIMEOUT_SECONDS)
                 return
             while True:
                 current = _host_parent_pid()
-                if (
-                    stdin_closed.is_set()
-                    or current is None
-                    or current != baseline
-                ):
+                if stdin_closed.is_set() or current is None or current != baseline:
                     return
-                sleep_fn(0.25)
+                sleep_fn(_PARENT_WATCH_TIMEOUT_SECONDS)
         while os.getppid() == parent:
-            sleep_fn(0.25)
+            sleep_fn(_PARENT_WATCH_TIMEOUT_SECONDS)
 
 
 def start_parent_watchdog(

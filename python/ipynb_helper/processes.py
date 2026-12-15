@@ -1,3 +1,4 @@
+import errno
 import os
 import pathlib
 import signal
@@ -109,9 +110,194 @@ def _windows_parent_map() -> Dict[int, int]:
         return {}
 
 
+_DARWIN_MAX_PROCESSES = 32768
+_DARWIN_PROC_ALL_PIDS = 1
+_DARWIN_PROC_PIDTBSDINFO = 3
+
+
+def _load_darwin_libproc() -> Any:
+    import ctypes
+
+    libproc: Any = None
+    last_error: Optional[OSError] = None
+    for name in ("/usr/lib/libproc.dylib", "libproc.dylib"):
+        try:
+            libproc = ctypes.CDLL(name, use_errno=True)
+            break
+        except OSError as exc:
+            last_error = exc
+    if libproc is None:
+        raise last_error if last_error is not None else OSError("libproc unavailable")
+    libproc.proc_listpids.argtypes = [
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    libproc.proc_listpids.restype = ctypes.c_int
+    libproc.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    libproc.proc_pidinfo.restype = ctypes.c_int
+    return libproc
+
+
+def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
+    import ctypes
+
+    class ProcBsdInfo(ctypes.Structure):
+        _fields_ = [
+            ("pbi_flags", ctypes.c_uint32),
+            ("pbi_status", ctypes.c_uint32),
+            ("pbi_xstatus", ctypes.c_uint32),
+            ("pbi_pid", ctypes.c_uint32),
+            ("pbi_ppid", ctypes.c_uint32),
+            ("pbi_uid", ctypes.c_uint32),
+            ("pbi_gid", ctypes.c_uint32),
+            ("pbi_ruid", ctypes.c_uint32),
+            ("pbi_rgid", ctypes.c_uint32),
+            ("pbi_svuid", ctypes.c_uint32),
+            ("pbi_svgid", ctypes.c_uint32),
+            ("rfu_1", ctypes.c_uint32),
+            ("pbi_comm", ctypes.c_char * 16),
+            ("pbi_name", ctypes.c_char * 32),
+            ("pbi_nfiles", ctypes.c_uint32),
+            ("pbi_pgid", ctypes.c_uint32),
+            ("pbi_pjobc", ctypes.c_uint32),
+            ("e_tdev", ctypes.c_uint32),
+            ("e_tpgid", ctypes.c_uint32),
+            ("pbi_nice", ctypes.c_int32),
+            ("pbi_start_tvsec", ctypes.c_uint64),
+            ("pbi_start_tvusec", ctypes.c_uint64),
+        ]
+
+    pid_size = ctypes.sizeof(ctypes.c_int32)
+    max_bytes = _DARWIN_MAX_PROCESSES * pid_size
+    ctypes.set_errno(0)
+    needed = libproc.proc_listpids(_DARWIN_PROC_ALL_PIDS, 0, None, 0)
+    if needed <= 0:
+        if needed < 0:
+            raise OSError(
+                ctypes.get_errno() or errno.EIO,
+                f"proc_listpids returned {needed}",
+            )
+        error = ctypes.get_errno()
+        if error not in (0, errno.ESRCH):
+            raise OSError(error, f"proc_listpids returned {needed}")
+        return {}
+    allocated = min(needed, max_bytes)
+    if needed > max_bytes:
+        report_warning(
+            "listing descendant processes via libproc",
+            ValueError(
+                f"process count {needed // pid_size} exceeds limit {_DARWIN_MAX_PROCESSES}"
+            ),
+        )
+    capacity = allocated // pid_size
+    if capacity <= 0:
+        raise OSError(errno.EINVAL, f"invalid pid buffer size {needed}")
+    buffer = ctypes.create_string_buffer(capacity * pid_size)
+    buffer_size = ctypes.sizeof(buffer)
+    buffer_pointer = ctypes.cast(buffer, ctypes.c_void_p)
+    ctypes.set_errno(0)
+    written = libproc.proc_listpids(
+        _DARWIN_PROC_ALL_PIDS, 0, buffer_pointer, buffer_size
+    )
+    if written < 0:
+        raise OSError(
+            ctypes.get_errno() or errno.EIO,
+            f"proc_listpids returned {written}",
+        )
+    if written == 0:
+        error = ctypes.get_errno()
+        if error not in (0, errno.ESRCH):
+            raise OSError(error, f"proc_listpids returned {written}")
+        return {}
+    if written > buffer_size:
+        report_warning(
+            "listing descendant processes via libproc",
+            ValueError(f"proc_listpids returned {written} bytes for {buffer_size}"),
+        )
+        written = buffer_size
+    count = written // pid_size
+    if count <= 0:
+        return {}
+    pids = (ctypes.c_int32 * count).from_buffer(buffer)
+    parent_of: Dict[int, int] = {}
+    info = ProcBsdInfo()
+    info_size = ctypes.sizeof(info)
+    info_pointer = ctypes.cast(ctypes.byref(info), ctypes.c_void_p)
+    for raw_pid in pids:
+        pid = int(raw_pid)
+        if pid <= 0:
+            continue
+        ctypes.set_errno(0)
+        copied = libproc.proc_pidinfo(
+            pid,
+            _DARWIN_PROC_PIDTBSDINFO,
+            0,
+            info_pointer,
+            info_size,
+        )
+        if copied == 0:
+            error = ctypes.get_errno()
+            if error in (0, errno.ESRCH, errno.ENOENT):
+                continue
+            report_warning(
+                "reading process table entry via libproc",
+                OSError(error, f"proc_pidinfo failed for pid {pid}"),
+            )
+            continue
+        if copied != info_size:
+            report_warning(
+                "reading process table entry via libproc",
+                RuntimeError(
+                    f"proc_pidinfo returned {copied} of {info_size} bytes for pid {pid}"
+                ),
+            )
+            continue
+        parent_of[pid] = int(info.pbi_ppid)
+    return parent_of
+
+
+def _ps_parent_map() -> Dict[int, int]:
+    parent_of: Dict[int, int] = {}
+    try:
+        output = subprocess.check_output(
+            ["ps", "-eo", "pid=,ppid="], text=True, timeout=5
+        )
+    except Exception as exc:
+        report_warning("listing descendant processes", exc)
+        return {}
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        try:
+            parent_of[int(parts[0])] = int(parts[1])
+        except ValueError as exc:
+            report_warning("parsing process table entry", exc)
+    return parent_of
+
+
+def _darwin_parent_map() -> Dict[int, int]:
+    try:
+        libproc = _load_darwin_libproc()
+        return _darwin_libproc_parent_map(libproc)
+    except Exception as exc:
+        report_warning("listing descendant processes via libproc", exc)
+    return _ps_parent_map()
+
+
 def _proc_parent_map() -> Dict[int, int]:
     if sys.platform == "win32":
         return _windows_parent_map()
+    if sys.platform == "darwin":
+        return _darwin_parent_map()
     parent_of: Dict[int, int] = {}
     proc = pathlib.Path("/proc")
     if proc.is_dir():
@@ -129,17 +315,7 @@ def _proc_parent_map() -> Dict[int, int]:
                 report_warning("reading process table entry", exc)
                 continue
     else:
-        try:
-            output = subprocess.check_output(
-                ["ps", "-eo", "pid=,ppid="], text=True, timeout=5
-            )
-            for line in output.splitlines():
-                parts = line.split()
-                if len(parts) == 2:
-                    parent_of[int(parts[0])] = int(parts[1])
-        except Exception as exc:
-            report_warning("listing descendant processes", exc)
-            return {}
+        return _ps_parent_map()
     return parent_of
 
 
@@ -203,6 +379,7 @@ def reported_kernel_pid_for(pid: Optional[int]) -> Optional[int]:
         if nspid is not None and len(nspid) > depth and nspid[depth] == pid:
             return host_pid
     return None
+
 
 def become_subreaper() -> None:
     if sys.platform == "win32":

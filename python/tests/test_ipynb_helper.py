@@ -1,6 +1,10 @@
+import ctypes
+import errno
 import io
 import json
+import struct
 import sys
+import types
 
 import pytest
 
@@ -53,8 +57,12 @@ def test_select_cell_indexes_basics():
             validation.select_cell_indexes({"mode": mode}, 0)
     assert validation.select_cell_indexes({"mode": "all"}, 3) == [0, 1, 2]
     assert validation.select_cell_indexes({"mode": "cell", "cellIndex": 2}, 3) == [2]
-    assert validation.select_cell_indexes({"mode": "range", "start": 1, "end": 2}, 5) == [1, 2]
-    assert validation.select_cell_indexes({"mode": "range", "start": 1, "end": 99}, 5) == [1, 2, 3, 4]
+    assert validation.select_cell_indexes(
+        {"mode": "range", "start": 1, "end": 2}, 5
+    ) == [1, 2]
+    assert validation.select_cell_indexes(
+        {"mode": "range", "start": 1, "end": 99}, 5
+    ) == [1, 2, 3, 4]
     assert validation.select_cell_indexes({"mode": "from", "cellIndex": 2}, 4) == [2, 3]
 
 
@@ -81,12 +89,12 @@ def test_select_cell_indexes_rejects_invalid_values():
 
 
 def test_summarize_output_streams():
-    assert outputs.summarize_output({"output_type": "stream", "name": "stdout", "text": "hi"}) == {
-        "stdout": "hi"
-    }
-    assert outputs.summarize_output({"output_type": "stream", "name": "stderr", "text": "e"}) == {
-        "stderr": "e"
-    }
+    assert outputs.summarize_output(
+        {"output_type": "stream", "name": "stdout", "text": "hi"}
+    ) == {"stdout": "hi"}
+    assert outputs.summarize_output(
+        {"output_type": "stream", "name": "stderr", "text": "e"}
+    ) == {"stderr": "e"}
     assert outputs.summarize_output(
         {"output_type": "stream", "name": "stdout", "text": ["a", "b"]}
     ) == {"stdout": "ab"}
@@ -135,14 +143,20 @@ def test_append_bounded_and_merge_summaries():
     bounded = outputs.append_bounded("a", "b" * 100, 80)
     assert bounded.startswith("a")
     assert "truncated" in bounded
-    assert outputs.append_bounded("a", "bcdef", 4).endswith("use maxOutputChars to increase)")
+    assert outputs.append_bounded("a", "bcdef", 4).endswith(
+        "use maxOutputChars to increase)"
+    )
     assert outputs.append_bounded("", "abc", 1, suffix="!") == "!"
     target = {"stdout": "old"}
-    outputs.merge_summaries(target, {"stdout": "new", "stderr": "e", "resultPreview": "p"}, 5)
+    outputs.merge_summaries(
+        target, {"stdout": "new", "stderr": "e", "resultPreview": "p"}, 5
+    )
     assert target["stdout"].endswith("use maxOutputChars to increase)")
     assert target["stderr"] == "e"
     assert target["resultPreview"] == "p"
-    outputs.merge_summaries(target, {"displayData": [{"mime": f"m{i}"} for i in range(60)]})
+    outputs.merge_summaries(
+        target, {"displayData": [{"mime": f"m{i}"} for i in range(60)]}
+    )
     assert len(target["displayData"]) == 50
     assert target["displayData"][0] == {"mime": "m10"}
     outputs.merge_summaries(target, {"errors": [{"ename": str(i)} for i in range(30)]})
@@ -167,7 +181,11 @@ def test_json_size_and_warning():
 def test_build_cell_summary():
     empty = outputs.build_cell_summary(
         1,
-        {"cell_type": "code", "outputs": [{"output_type": "stream", "text": "x"}], "execution_count": 7},
+        {
+            "cell_type": "code",
+            "outputs": [{"output_type": "stream", "text": "x"}],
+            "execution_count": 7,
+        },
         "ok",
         10,
         5,
@@ -181,7 +199,11 @@ def test_build_cell_summary():
     }
     skipped = outputs.build_cell_summary(
         0,
-        {"cell_type": "code", "outputs": [{"output_type": "stream", "text": "stale"}], "execution_count": 3},
+        {
+            "cell_type": "code",
+            "outputs": [{"output_type": "stream", "text": "stale"}],
+            "execution_count": 3,
+        },
         "skipped",
         10,
         9,
@@ -219,7 +241,17 @@ def test_build_cell_summary():
     assert err["traceback"][0].startswith("t" * 20)
     short_error = outputs.build_cell_summary(
         0,
-        {"cell_type": "code", "outputs": [{"output_type": "error", "ename": "E", "evalue": "V", "traceback": ["a", "b"]}]},
+        {
+            "cell_type": "code",
+            "outputs": [
+                {
+                    "output_type": "error",
+                    "ename": "E",
+                    "evalue": "V",
+                    "traceback": ["a", "b"],
+                }
+            ],
+        },
         "ok",
         10,
         0,
@@ -227,7 +259,10 @@ def test_build_cell_summary():
     assert short_error["errors"][0]["traceback"] == ["a", "b"]
     many = outputs.build_cell_summary(
         0,
-        {"cell_type": "code", "outputs": [{"output_type": "error", "ename": "E", "evalue": "V"}] * 25},
+        {
+            "cell_type": "code",
+            "outputs": [{"output_type": "error", "ename": "E", "evalue": "V"}] * 25,
+        },
         "ok",
         10,
         0,
@@ -247,7 +282,10 @@ def test_build_cell_summary_respects_raw_limits():
     assert "executionCount" not in raw
     big = outputs.build_cell_summary(
         0,
-        {"cell_type": "code", "outputs": [{"output_type": "stream", "text": "x" * 100}]},
+        {
+            "cell_type": "code",
+            "outputs": [{"output_type": "stream", "text": "x" * 100}],
+        },
         "ok",
         10,
         0,
@@ -286,11 +324,24 @@ def test_cell_skip_reason():
     assert outputs.cell_skip_reason({"source": [" ", ""]}) == "empty"
     assert outputs.cell_skip_reason({"source": 5}) == "empty"
     assert outputs.cell_skip_reason({"source": "x"}) is None
-    assert outputs.cell_skip_reason({"source": "x" * 2}, ) is None
-    assert outputs.cell_skip_reason(
-        {"source": "x", "metadata": {"tags": ["skip-execution"]}}
-    ) == "skip-execution"
-    assert outputs.cell_skip_reason({"source": "x", "metadata": {"tags": "skip-execution"}}) is None
+    assert (
+        outputs.cell_skip_reason(
+            {"source": "x" * 2},
+        )
+        is None
+    )
+    assert (
+        outputs.cell_skip_reason(
+            {"source": "x", "metadata": {"tags": ["skip-execution"]}}
+        )
+        == "skip-execution"
+    )
+    assert (
+        outputs.cell_skip_reason(
+            {"source": "x", "metadata": {"tags": "skip-execution"}}
+        )
+        is None
+    )
     assert outputs.cell_skip_reason({"source": ["a", "b"]}) is None
 
 
@@ -400,9 +451,14 @@ def test_cancel_ids_are_bounded():
     assert closed.is_set()
     assert len(cancelled) <= 1024
 
+
 def test_pid_namespace_mapping_for_descendants_and_reported_kernel_pid(monkeypatch):
     monkeypatch.setattr(processes, "_host_self_pid", lambda: 500)
-    monkeypatch.setattr(processes, "_proc_parent_map", lambda: {500: 400, 700: 500, 701: 700, 702: 700, 703: 701})
+    monkeypatch.setattr(
+        processes,
+        "_proc_parent_map",
+        lambda: {500: 400, 700: 500, 701: 700, 702: 700, 703: 701},
+    )
     nspids = {
         500: [500, 1],
         700: [700, 3],
@@ -410,7 +466,9 @@ def test_pid_namespace_mapping_for_descendants_and_reported_kernel_pid(monkeypat
         702: [702, 5],
         703: [703, 6],
     }
-    monkeypatch.setattr(processes, "_read_proc_nspid", lambda host_pid: nspids.get(host_pid))
+    monkeypatch.setattr(
+        processes, "_read_proc_nspid", lambda host_pid: nspids.get(host_pid)
+    )
     monkeypatch.setattr(processes.os, "getpid", lambda: 1)
     assert set(processes.descendant_pids(3)) == {4, 5, 6}
     assert processes.descendant_pids(4) == [6]
@@ -441,3 +499,390 @@ def test_watch_parent_tracks_host_parent_when_pid_namespace_parent_is_zero(monke
         sleep_fn=sleeps.append,
     )
     assert sleeps == [0.25]
+
+
+class _FakeLibproc:
+    def __init__(
+        self,
+        pids,
+        parents,
+        *,
+        missing=(),
+        denied=(),
+        bad_sizes=None,
+        list_negative=False,
+        write_overflow=0,
+    ):
+        self.pids = list(pids)
+        self.parents = parents
+        self.missing = set(missing)
+        self.denied = set(denied)
+        self.bad_sizes = dict(bad_sizes or {})
+        self.list_negative = list_negative
+        self.write_overflow = write_overflow
+        self.list_calls = []
+        self.info_calls = []
+
+    def proc_listpids(self, type_, typeinfo, buffer, buffersize):
+        self.list_calls.append((type_, typeinfo, buffer, buffersize))
+        assert type_ == 1 and typeinfo == 0
+        if self.list_negative and buffer is None:
+            return -1
+        total_bytes = len(self.pids) * 4
+        if buffer is None:
+            return total_bytes
+        if buffersize < 4:
+            ctypes.set_errno(errno.EINVAL)
+            return 0
+        count = min(len(self.pids), buffersize // 4)
+        raw = struct.pack(f"<{count}i", *self.pids[:count]) if count else b""
+        if raw:
+            ctypes.memmove(buffer.value, raw, len(raw))
+        if self.write_overflow:
+            return buffersize + self.write_overflow
+        return count * 4
+
+    def proc_pidinfo(self, pid, flavor, arg, buffer, buffersize):
+        self.info_calls.append((pid, flavor, arg, buffersize))
+        assert flavor == 3 and arg == 0
+        ctypes.set_errno(0)
+        if pid in self.missing:
+            ctypes.set_errno(errno.ESRCH)
+            return 0
+        if pid in self.denied:
+            ctypes.set_errno(errno.EPERM)
+            return 0
+        if pid in self.bad_sizes:
+            return self.bad_sizes[pid]
+        raw = bytearray(buffersize)
+        if len(raw) >= 20:
+            struct.pack_into("<II", raw, 12, pid, self.parents.get(pid, 0))
+        ctypes.memmove(buffer.value, bytes(raw), buffersize)
+        return buffersize
+
+
+def test_libproc_parent_map_parses_proc_bsdinfo(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
+    )
+    libproc = _FakeLibproc(
+        [1, 10, 11, 12, 0, -7],
+        {1: 0, 10: 1, 11: 10, 12: 10},
+    )
+    assert processes._darwin_libproc_parent_map(libproc) == {
+        1: 0,
+        10: 1,
+        11: 10,
+        12: 10,
+    }
+    assert warnings == []
+    assert all(call[3] == 136 for call in libproc.info_calls)
+    assert [call[0] for call in libproc.info_calls] == [1, 10, 11, 12]
+
+
+def test_libproc_parent_map_skips_missing_and_warns_on_unexpected_entries(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
+    )
+    libproc = _FakeLibproc(
+        [1, 2, 3, 4, 5],
+        {1: 0, 2: 1, 4: 1, 5: 1},
+        missing={2},
+        denied={3},
+        bad_sizes={4: -1, 5: 10},
+    )
+    assert processes._darwin_libproc_parent_map(libproc) == {1: 0}
+    assert len(warnings) == 3
+    assert all(
+        scope == "reading process table entry via libproc" for scope, _ in warnings
+    )
+
+
+def test_darwin_parent_map_falls_back_to_ps_with_warning(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
+    )
+
+    def missing_libproc():
+        raise OSError("libproc missing")
+
+    monkeypatch.setattr(processes, "_load_darwin_libproc", missing_libproc)
+    calls = []
+
+    def fake_check_output(args, **kwargs):
+        calls.append(args)
+        assert kwargs.get("timeout") == 5
+        return "1 0\n10 1\nbad data\n"
+
+    monkeypatch.setattr(processes.subprocess, "check_output", fake_check_output)
+    assert processes._darwin_parent_map() == {1: 0, 10: 1}
+    assert calls and calls[0][0] == "ps"
+    assert any("libproc" in scope for scope, _ in warnings)
+    assert any(scope == "parsing process table entry" for scope, _ in warnings)
+
+
+def test_darwin_parent_map_handles_negative_libproc_count(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
+    )
+    libproc = _FakeLibproc([1], {1: 0}, list_negative=True)
+    monkeypatch.setattr(processes, "_load_darwin_libproc", lambda: libproc)
+    monkeypatch.setattr(
+        processes.subprocess, "check_output", lambda args, **kwargs: "1 0\n"
+    )
+    assert processes._darwin_parent_map() == {1: 0}
+    assert any(
+        isinstance(exc, OSError) and "proc_listpids returned -1" in str(exc)
+        for _, exc in warnings
+    )
+
+
+def test_libproc_parent_map_bounds_process_count_and_clamps_overflow(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
+    )
+    monkeypatch.setattr(processes, "_DARWIN_MAX_PROCESSES", 2)
+    libproc = _FakeLibproc(
+        [1, 2, 3, 4],
+        {1: 0, 2: 1, 3: 2, 4: 3},
+        write_overflow=64,
+    )
+    assert processes._darwin_libproc_parent_map(libproc) == {1: 0, 2: 1}
+    assert libproc.list_calls[1][3] == 8
+    assert len(warnings) == 2
+    assert any("exceeds limit 2" in str(exc) for _, exc in warnings)
+    assert any("proc_listpids returned" in str(exc) for _, exc in warnings)
+
+
+def test_libproc_parent_map_rejects_invalid_pid_buffer_size(monkeypatch):
+    class TinyLibproc:
+        def proc_listpids(self, *args):
+            return 3
+
+    with pytest.raises(OSError):
+        processes._darwin_libproc_parent_map(TinyLibproc())
+
+
+def test_proc_parent_map_dispatches_darwin_to_libproc(monkeypatch):
+    monkeypatch.setattr(processes.sys, "platform", "darwin")
+    monkeypatch.setattr(processes, "_darwin_parent_map", lambda: {1: 0, 2: 1})
+    assert processes._proc_parent_map() == {1: 0, 2: 1}
+
+
+class _FakeKqueue:
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+        self.closed = False
+
+    def control(self, changelist, max_events, timeout=None):
+        self.calls.append((changelist, max_events, timeout))
+        return self.handler(changelist, max_events, timeout, len(self.calls))
+
+    def close(self):
+        self.closed = True
+
+
+class _FakeSelect:
+    KQ_FILTER_PROC = -2
+    KQ_EV_ADD = 1
+    KQ_EV_ENABLE = 2
+    KQ_EV_ONESHOT = 4
+    KQ_EV_ERROR = 0x4000
+    KQ_NOTE_EXIT = 0x80000000
+
+    def __init__(self, kqueue_factory):
+        self.kqueue_factory = kqueue_factory
+        self.events = []
+
+    def kqueue(self):
+        return self.kqueue_factory()
+
+    def kevent(self, ident, filter=None, flags=None, fflags=0, data=0, udata=0):
+        event = types.SimpleNamespace(
+            ident=ident,
+            filter=filter,
+            flags=flags,
+            fflags=fflags,
+            data=data,
+            udata=udata,
+        )
+        self.events.append(event)
+        return event
+
+
+def test_watch_parent_darwin_kqueue_wakes_on_parent_exit(monkeypatch):
+    parent = 42
+    stdin_closed = threading.Event()
+
+    def handler(changelist, max_events, timeout, call_index):
+        if changelist is not None:
+            return []
+        return [
+            types.SimpleNamespace(
+                ident=parent,
+                flags=0,
+                fflags=_FakeSelect.KQ_NOTE_EXIT,
+                data=0,
+            )
+        ]
+
+    kq = _FakeKqueue(handler)
+    fake_select = _FakeSelect(lambda: kq)
+    sleeps = []
+    warnings = []
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    runtime.watch_parent(
+        parent,
+        platform="darwin",
+        stdin_closed=stdin_closed,
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert sleeps == []
+    assert warnings == []
+    assert kq.closed
+    assert len(kq.calls) == 2
+    assert kq.calls[0][1] == 1 and kq.calls[0][2] == 0
+    assert kq.calls[1][0] is None
+    assert kq.calls[1][1] == 1
+    assert kq.calls[1][2] == runtime._PARENT_WATCH_TIMEOUT_SECONDS
+    event = fake_select.events[0]
+    assert event.ident == parent
+    assert event.filter == _FakeSelect.KQ_FILTER_PROC
+    assert event.fflags == _FakeSelect.KQ_NOTE_EXIT
+    flags = _FakeSelect.KQ_EV_ADD | _FakeSelect.KQ_EV_ENABLE | _FakeSelect.KQ_EV_ONESHOT
+    assert event.flags & flags == flags
+
+
+def test_watch_parent_darwin_kqueue_timeout_notices_stdin_closure(monkeypatch):
+    stdin_closed = threading.Event()
+
+    def handler(changelist, max_events, timeout, call_index):
+        if changelist is not None:
+            return []
+        stdin_closed.set()
+        return []
+
+    kq = _FakeKqueue(handler)
+    fake_select = _FakeSelect(lambda: kq)
+    sleeps = []
+    warnings = []
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    runtime.watch_parent(
+        42,
+        platform="darwin",
+        stdin_closed=stdin_closed,
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert sleeps == []
+    assert warnings == []
+    assert kq.closed
+    assert len(kq.calls) == 2
+    assert kq.calls[1][2] == runtime._PARENT_WATCH_TIMEOUT_SECONDS
+
+
+def test_watch_parent_darwin_kqueue_honors_preclosed_stdin(monkeypatch):
+    stdin_closed = threading.Event()
+    stdin_closed.set()
+    kq = _FakeKqueue(lambda *args: [])
+    fake_select = _FakeSelect(lambda: kq)
+    sleeps = []
+    warnings = []
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    runtime.watch_parent(
+        42,
+        platform="darwin",
+        stdin_closed=stdin_closed,
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert len(kq.calls) == 1
+    assert kq.closed
+    assert sleeps == []
+    assert warnings == []
+
+
+def test_watch_parent_darwin_kqueue_setup_failure_falls_back_to_polling(monkeypatch):
+    def fail_kqueue():
+        raise OSError(errno.ENOSYS, "kqueue unavailable")
+
+    fake_select = _FakeSelect(fail_kqueue)
+    sleeps = []
+    warnings = []
+    ppids = iter([42, 42, 1])
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    monkeypatch.setattr(runtime.os, "getppid", lambda: next(ppids))
+    runtime.watch_parent(
+        42,
+        platform="darwin",
+        stdin_closed=threading.Event(),
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert sleeps == [0.25, 0.25]
+    assert len(warnings) == 1
+    assert "kqueue" in warnings[0][0]
+
+
+def test_watch_parent_darwin_kqueue_registration_error_falls_back(monkeypatch):
+    def handler(changelist, max_events, timeout, call_index):
+        return [
+            types.SimpleNamespace(
+                ident=42,
+                flags=_FakeSelect.KQ_EV_ERROR,
+                fflags=0,
+                data=errno.ESRCH,
+            )
+        ]
+
+    kq = _FakeKqueue(handler)
+    fake_select = _FakeSelect(lambda: kq)
+    sleeps = []
+    warnings = []
+    ppids = iter([1])
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    monkeypatch.setattr(runtime.os, "getppid", lambda: next(ppids))
+    runtime.watch_parent(
+        42,
+        platform="darwin",
+        stdin_closed=threading.Event(),
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert kq.closed
+    assert sleeps == []
+    assert len(warnings) == 1
+    assert "kqueue" in warnings[0][0]
+
+
+def test_watch_parent_darwin_kqueue_wait_error_falls_back(monkeypatch):
+    def handler(changelist, max_events, timeout, call_index):
+        if changelist is not None:
+            return []
+        raise OSError(errno.EIO, "kqueue wait failed")
+
+    kq = _FakeKqueue(handler)
+    fake_select = _FakeSelect(lambda: kq)
+    sleeps = []
+    warnings = []
+    ppids = iter([42, 1])
+    monkeypatch.setattr(runtime, "_load_select_module", lambda: fake_select)
+    monkeypatch.setattr(runtime.os, "getppid", lambda: next(ppids))
+    runtime.watch_parent(
+        42,
+        platform="darwin",
+        stdin_closed=threading.Event(),
+        sleep_fn=sleeps.append,
+        report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+    )
+    assert kq.closed
+    assert sleeps == [0.25]
+    assert len(warnings) == 1
+    assert "kqueue" in warnings[0][0]

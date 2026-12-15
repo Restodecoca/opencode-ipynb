@@ -60,6 +60,7 @@ def _watch_parent(parent: int) -> None:
         platform=sys.platform,
         stdin_closed=_state.STDIN_CLOSED,
         sleep_fn=time.sleep,
+        report_warning_fn=_protocol.report_warning,
     )
 
 
