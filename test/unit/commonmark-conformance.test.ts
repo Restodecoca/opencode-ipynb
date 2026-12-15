@@ -270,6 +270,17 @@ describe("CommonMark image conformance", () => {
     expect(rendered).toContain("[r]: resolved:r.png")
   })
 
+  it("rewrites escaped reference labels without corrupting the definition", () => {
+    const escapedLabel = String.raw`[a\]:b]: attachment:x.png` + "\n\n" + String.raw`![alt][a\]:b]`
+    expect(
+      expandMarkdownAttachments(escapedLabel, (name) => `resolved:${name}`)
+    ).toBe(String.raw`[a\]:b]: resolved:x.png` + "\n\n" + String.raw`![alt][a\]:b]`)
+    const angleDestination = '[r]: <attachment:r.png> "title"\n\n![x][r]'
+    expect(
+      expandMarkdownAttachments(angleDestination, (name) => `resolved:${name}`)
+    ).toBe('[r]: resolved:r.png "title"\n\n![x][r]')
+  })
+
   it("decodes HTML numeric references with HTML5 replacement rules", () => {
     const names: string[] = []
     expandMarkdownAttachments(

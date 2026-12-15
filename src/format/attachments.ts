@@ -563,7 +563,6 @@ interface Definition {
   readonly title?: string | null | undefined
   readonly urlStart?: number | undefined
   readonly urlEnd?: number | undefined
-  expanded?: boolean
 }
 
 interface MarkdownNode {
@@ -653,53 +652,65 @@ const markdownDestination = (resolved: string): string =>
         .replace(/[\r\n]+/g, "%0A")}>`
     : resolved
 
-const definitionUrlStart = (
+const definitionUrlSpan = (
   source: string,
   start: number,
   end: number
-): number | undefined => {
+): { readonly start: number; readonly end: number } | undefined => {
   const raw = source.slice(start, end)
-  const colon = raw.indexOf("]:")
-  if (colon < 0) return undefined
-  let index = colon + 2
-  while (index < raw.length && /\s/.test(raw[index]!)) index += 1
-  if (raw[index] === "<") {
-    const close = raw.indexOf(">", index + 1)
-    return close < 0 ? undefined : start + index
+  const open = raw.indexOf("[")
+  if (open < 0) return undefined
+  let index = open + 1
+  let labelEnd = -1
+  while (index < raw.length) {
+    const char = raw[index]
+    if (char === "\\") {
+      index += 2
+      continue
+    }
+    if (char === "[") return undefined
+    if (char === "]") {
+      if (raw[index + 1] === ":") {
+        labelEnd = index
+        break
+      }
+      return undefined
+    }
+    index += 1
   }
-  return index < raw.length ? start + index : undefined
-}
-
-const definitionUrlEnd = (
-  source: string,
-  start: number,
-  end: number
-): number | undefined => {
-  const raw = source.slice(start, end)
-  const colon = raw.indexOf("]:")
-  if (colon < 0) return undefined
-  let index = colon + 2
+  if (labelEnd < 0) return undefined
+  index = labelEnd + 2
   while (index < raw.length && /\s/.test(raw[index]!)) index += 1
+  if (index >= raw.length) return undefined
   if (raw[index] === "<") {
     const close = raw.indexOf(">", index + 1)
-    return close < 0 ? undefined : start + close + 1
+    if (close < 0) return undefined
+    return { start: start + index, end: start + close + 1 }
   }
   const urlStart = index
   while (index < raw.length && !/\s/.test(raw[index]!)) index += 1
-  return index > urlStart ? start + index : undefined
+  if (index === urlStart) return undefined
+  return { start: start + urlStart, end: start + index }
 }
 
 const resolveImage = (
   node: MarkdownNode,
   resolve: AttachmentResolver,
   definitions: ReadonlyMap<string, Definition>,
-  positionOffset: number
+  positionOffset: number,
+  rewrittenDefinitions: Set<string>
 ): Replacement | undefined => {
   const definition =
     node.type === "imageReference" && node.identifier !== undefined
       ? definitions.get(node.identifier)
       : undefined
-  if (definition?.expanded === true) return undefined
+  if (
+    node.type === "imageReference" &&
+    node.identifier !== undefined &&
+    rewrittenDefinitions.has(node.identifier)
+  ) {
+    return undefined
+  }
   const url = node.type === "image" ? node.url : definition?.url
   if (url === undefined || !url.startsWith("attachment:")) {
     return undefined
@@ -718,11 +729,12 @@ const resolveImage = (
   }
   if (
     node.type === "imageReference" &&
+    node.identifier !== undefined &&
     definition !== undefined &&
     definition.urlStart !== undefined &&
     definition.urlEnd !== undefined
   ) {
-    definition.expanded = true
+    rewrittenDefinitions.add(node.identifier)
     return {
       start: definition.urlStart,
       end: definition.urlEnd,
@@ -1215,18 +1227,10 @@ const collectDefinitions = (
     ) {
       const nodeStart = node.position?.start.offset
       const nodeEnd = node.position?.end.offset
-      const urlStart =
+      const span =
         nodeStart === undefined || nodeEnd === undefined
           ? undefined
-          : definitionUrlStart(
-              source,
-              nodeStart + positionOffset,
-              nodeEnd + positionOffset
-            )
-      const urlEnd =
-        nodeStart === undefined || nodeEnd === undefined
-          ? undefined
-          : definitionUrlEnd(
+          : definitionUrlSpan(
               source,
               nodeStart + positionOffset,
               nodeEnd + positionOffset
@@ -1234,9 +1238,8 @@ const collectDefinitions = (
       out.set(node.identifier, {
         url: node.url,
         title: node.title,
-        urlStart,
-        urlEnd,
-        expanded: false
+        urlStart: span?.start,
+        urlEnd: span?.end
       })
     }
     const children = node.children
@@ -1257,6 +1260,7 @@ const collectReplacements = (
   positionOffset: number
 ): Replacement[] => {
   const replacements: Replacement[] = []
+  const rewrittenDefinitions = new Set<string>()
   const stack = [root]
   let rawTextTag: string | undefined
   while (stack.length > 0) {
@@ -1289,7 +1293,8 @@ const collectReplacements = (
           node,
           resolve,
           definitions,
-          positionOffset
+          positionOffset,
+          rewrittenDefinitions
         )
         if (replacement !== undefined) replacements.push(replacement)
       }
