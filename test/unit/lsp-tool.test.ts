@@ -379,6 +379,40 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("truncates diagnostics without splitting surrogate pairs", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-surrogate-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const payload = JSON.stringify({
+      generalDiagnostics: [
+        {
+          file: "__FILE__",
+          severity: "error",
+          message: "😀".repeat(200),
+          range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 1 }
+          }
+        }
+      ],
+      summary: { filesAnalyzed: 1 }
+    }).replace("__FILE__", "$last")
+    process.env[ENV] = JSON.stringify({
+      pyrightPath: fakePyright(dir, `for last; do :; done\ncat <<EOF\n${payload}\nEOF`)
+    })
+    try {
+      const result = (await ipynbLspTool.execute(
+        { filePath: file, operation: "diagnostics", maxOutputChars: 80 },
+        makeContext(dir)
+      )) as ObjectToolResult
+      expect((result.output as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+      expect(Array.from(result.output).length).toBeLessThanOrEqual(80)
+      expect(result.output).toContain("truncated")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("asks read/lsp (not edit) when pyright is missing", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-no-pyright-"))
     const file = path.join(dir, "notebook.ipynb")

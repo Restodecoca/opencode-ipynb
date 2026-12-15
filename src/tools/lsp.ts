@@ -173,16 +173,13 @@ export const ipynbLspTool = tool({
           input.maxOutputChars ?? 6_000,
           MAX_READ_RESPONSE_CHARS
         )
-        const output =
+        const output = truncateMarkdown(
+          text,
+          max,
           max >= MAX_READ_RESPONSE_CHARS
-            ? truncateMarkdown(
-                text,
-                max,
-                "\n... (truncated: hard response limit reached)"
-              )
-            : text.length > max
-              ? `${text.slice(0, max)}\n... (truncated, use maxOutputChars to increase)`
-              : text
+            ? "\n... (truncated: hard response limit reached)"
+            : "\n... (truncated, use maxOutputChars to increase)"
+        )
         return {
           title: `ipynb_lsp materialize ${input.filePath}`,
           output,
@@ -358,15 +355,13 @@ export const ipynbLspTool = tool({
         MAX_READ_RESPONSE_CHARS
       )
       const output =
-        max >= MAX_READ_RESPONSE_CHARS
-          ? truncateMarkdown(
-              result.text,
-              max,
-              "\n... (truncated: hard response limit reached)"
-            )
-          : result.text.length > max
-            ? `${result.text.slice(0, max)}\n... (truncated, use maxOutputChars to increase)`
-            : result.text || "No errors found."
+        truncateMarkdown(
+          result.text,
+          max,
+          max >= MAX_READ_RESPONSE_CHARS
+            ? "\n... (truncated: hard response limit reached)"
+            : "\n... (truncated, use maxOutputChars to increase)"
+        ) || "No errors found."
       return {
         title: `ipynb_lsp ${input.filePath}`,
         output,

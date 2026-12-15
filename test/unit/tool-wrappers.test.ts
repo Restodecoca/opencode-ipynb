@@ -191,6 +191,39 @@ describe("tool wrappers > happy paths", () => {
       ctx
     )
     expect(readError.output).toContain("NameError")
+
+    const longErrorNotebook = path.join(dir, "long-error.ipynb")
+    fs.writeFileSync(
+      longErrorNotebook,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: 1,
+            metadata: {},
+            outputs: [
+              {
+                output_type: "error",
+                ename: "ValueError",
+                evalue: "boom",
+                traceback: ["trace ".repeat(500)]
+              }
+            ],
+            source: "raise ValueError('boom')"
+          }
+        ]
+      })
+    )
+    const cappedError = await execute(
+      ipynbOutputsTool,
+      { filePath: longErrorNotebook, operation: "read_error", cellIndex: 0 },
+      { ...ctx, pluginOptions: { defaultMaxOutputChars: 50 } }
+    )
+    expect(cappedError.output.length).toBeLessThanOrEqual(50)
+    expect(cappedError.output).toContain("truncated")
   })
 
   it("doctor, kernel status and lsp diagnostics return structured output", async () => {

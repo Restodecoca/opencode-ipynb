@@ -122,11 +122,12 @@ export const ipynbOutputsTool = tool({
         if (input.cellIndex === undefined) {
           throw new Error("cellIndex is required for read_error operation")
         }
+        const pluginOpts = resolveToolOptions(context)
         const result = await runToolEffect(
           services.output.readError(
             readPath,
             input.cellIndex,
-            input.maxOutputChars
+            input.maxOutputChars ?? pluginOpts.defaultMaxOutputChars
           )
         )
         return {
