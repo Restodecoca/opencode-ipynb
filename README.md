@@ -4,7 +4,7 @@ A community [OpenCode](https://opencode.ai) plugin that adds robust support for 
 
 > **OpenCode 2.x only.** The plugin implements the V2 plugin API and does not load on OpenCode 1.x.
 
-The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes fourteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
+The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes sixteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
 
 > Repository: https://github.com/Restodecoca/opencode-ipynb
 > Issues: https://github.com/Restodecoca/opencode-ipynb/issues
@@ -57,6 +57,8 @@ Then add the **absolute path** to this checkout to the `plugins` array in your `
 | -------------------- | ------- |
 | `ipynb_inspect`      | Compact summary: kernel/language metadata, cell table, output stats, execution-order warnings, optional missing-package checks. |
 | `ipynb_read`         | Granular read of one cell or a range, with optional outputs/errors/metadata/images and truncation limits. |
+| `ipynb_create`       | Create a new nbformat 4.5 notebook with code/markdown/raw cells, optional tags/metadata/kernel, unique cell ids, atomic write, and no overwrite by default. |
+| `ipynb_import`       | Import a Jupytext percent-format Python script (`# %%`, `# %% [markdown]`, `# %% [raw]`) into a new notebook; asks `read` on the source and `edit` on the output; no overwrite by default. |
 | `ipynb_edit`         | Safe per-cell source edit with a concise confirmation, output clearing policy, permission gate, and in-process per-file lock. |
 | `ipynb_cell_insert`  | Insert a code/markdown/raw cell at a target index, or append when the index is omitted. |
 | `ipynb_cell_delete`  | Delete one cell by index and return a preview of the deleted source. |
@@ -64,7 +66,7 @@ Then add the **absolute path** to this checkout to the `plugins` array in your `
 | `ipynb_run`          | Execute one cell, a range, from a cell, or a full notebook via the Python helper. Supports save-to-notebook and optional warm kernels. |
 | `ipynb_outputs`      | List / read / read_error / clear_cell / clear_all outputs with pagination and permission gates for writes. |
 | `ipynb_clean`        | Strip outputs, execution counts, widget state, large images, and normalize `source` arrays for Git-friendly diffs. `clearOutputs` runs first; `stripLargeImages` only affects outputs that survive it. |
-| `ipynb_export`       | Export to Markdown, Python, or summary; optionally write to disk after permission. Markdown with `includeOutputs=false` starts with YAML front matter. Files are written with full text outputs and a fixed 8 000-character traceback cap; attachment images are inlined up to a cumulative 4 MiB budget and omitted with a notice beyond it. The tool output is capped by `maxExportChars` (default 60 000, hard cap 120 000). |
+| `ipynb_export`       | Export to Markdown, Python, or summary; Python supports `style="percent"` for round-trippable Jupytext markers (`# %% [markdown]`/`[raw]`). Optionally write to disk after permission. Markdown with `includeOutputs=false` starts with YAML front matter. Files are written with full text outputs and a fixed 8 000-character traceback cap; attachment images are inlined up to a cumulative 4 MiB budget and omitted with a notice beyond it. The tool output is capped by `maxExportChars` (default 60 000, hard cap 120 000). |
 | `ipynb_doctor`       | Diagnose Python, helper discovery, and required Jupyter dependencies. |
 | `ipynb_repro`        | Reproducibility report: kernel/env info, `pip freeze`, filesystem reads, random seeds, non-determinism, missing packages. |
 | `ipynb_kernel`       | Inspect/restart/shutdown warm kernels when the `warmKernel` plugin option is enabled. `restart` stops the current kernel; the next run starts a new one. |
@@ -112,13 +114,33 @@ Clean for a clean diff before commit:
 ipynb_clean({ filePath: "notebooks/eda.ipynb" })
 ```
 
-Export to a Python script next to the notebook:
+Create a new notebook from structured cells:
+
+```text
+ipynb_create({
+  filePath: "experiments/run_001.ipynb",
+  kernel: "python3",
+  cells: [
+    { cellType: "markdown", source: "# Experiment 01" },
+    { cellType: "code", source: "import torch" },
+    { cellType: "code", source: "LR = 1e-4", tags: ["parameters"] }
+  ]
+})
+```
+
+Export to a Jupytext-compatible percent Python script and import it back:
 
 ```text
 ipynb_export({
   filePath: "notebooks/eda.ipynb",
   format: "python",
+  style: "percent",
   outputPath: "notebooks/eda.py"
+})
+
+ipynb_import({
+  filePath: "notebooks/eda.py",
+  outputPath: "notebooks/eda_copy.ipynb"
 })
 ```
 
@@ -143,7 +165,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 
 ## Safety and permissions
 
-- Every write (`ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`, `ipynb_outputs clear_*`, `ipynb_export --outputPath`, and `ipynb_lsp operation=materialize` for its sidecar) calls `ctx.permission.assert` before touching the disk, and every execution (`ipynb_run`) asks with rich metadata: file path, mode (`cell` / `range` / `all` / `from`), cell range, save flag, working directory, timeout. When `save=true`, a second `edit` assert covers the notebook write.
+- Every write (`ipynb_create`, `ipynb_import`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`, `ipynb_outputs clear_*`, `ipynb_export --outputPath`, and `ipynb_lsp operation=materialize` for its sidecar) calls `ctx.permission.assert` before touching the disk, and every execution (`ipynb_run`) asks with rich metadata: file path, mode (`cell` / `range` / `all` / `from`), cell range, save flag, working directory, timeout. When `save=true`, a second `edit` assert covers the notebook write.
 - Permission requests use V2 action names: writes use `edit`, reads use `read`, and execution uses `shell`. Configure them with the ordered `permissions` array, for example `[{ "action": "edit", "resource": "*", "effect": "ask" }, { "action": "shell", "resource": "*", "effect": "ask" }, { "action": "lsp", "resource": "*", "effect": "ask" }]`. **Rules are evaluated in order and the last matching rule wins**: put a specific `deny` after a broad `allow`, otherwise the allow overrides it. The plugin sends absolute, real, and session-relative resource paths so relative rules such as `secrets/*` also apply. For example:
 
 ```json
@@ -158,7 +180,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 ```
 
 Note that a tool-level `edit: deny` also removes tools that declare `options.permission: "edit"` from the model catalog; mixed tools remain visible and fail when their write branch asserts `edit`.
-- Tools that always mutate (`ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`, and `ipynb_run` declares `"shell"`. `ipynb_lsp` declares `"lsp"`; diagnostics asks for `lsp`/`read` on the notebook and `edit` on its temporary analysis file; materialize asks for `read`/`lsp` on the notebook and `edit` on the sidecar path. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`. This ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` also asserts `shell` for the interpreter before probing it. Mixed read/write tools (`ipynb_outputs`, `ipynb_export`) do not declare a tool-level permission; their read branches assert `read` and their writes assert `edit`. `ipynb_doctor` declares no permission action. `ipynb_kernel` declares no tool-level action, but `restart`/`shutdown` assert `shell` on the kernel's notebook path before stopping it.
+- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`, and `ipynb_run` declares `"shell"`. `ipynb_lsp` declares `"lsp"`; diagnostics asks for `lsp`/`read` on the notebook and `edit` on its temporary analysis file; materialize asks for `read`/`lsp` on the notebook and `edit` on the sidecar path. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`. This ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` also asserts `shell` for the interpreter before probing it. Mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission; their read branches assert `read` and their writes assert `edit`. `ipynb_import` asks `read` on the source script and `edit` on the output notebook. `ipynb_doctor` declares no permission action. `ipynb_kernel` declares no tool-level action, but `restart`/`shutdown` assert `shell` on the kernel's notebook path before stopping it.
 - `PathService` rejects paths that resolve outside of the OpenCode worktree, and `NotebookFileService` pins the resolved real path inside the worktree before reading or writing. Symlink aliases share a lock and writes update the real target rather than replacing the link. The lock manager keys by real path and serializes per-file writes within one process to prevent accidental corruption. Independent processes do not share the lock: if two of them write the same notebook, the later rename wins, and the writer whose change was replaced now fails with a concurrent-replacement error instead of reporting success. Both a replacing rename and an in-place rewrite (what `nbformat.write` and most editors do) are detected: the write compares the target inode and re-reads the target's text after the rename.
 - The Python execution helper is an opt-in, isolated subprocess; it does not auto-install Jupyter. The user installs `python/requirements.txt` only when they want real execution.
 

@@ -12,6 +12,12 @@ const args = {
   format: z
     .enum(["markdown", "python", "summary"])
     .describe("Export format: markdown, python, or summary"),
+  style: z
+    .enum(["plain", "percent"])
+    .optional()
+    .describe(
+      "For python exports: plain keeps simple comment blocks; percent uses Jupytext percent markers including '# %% [markdown]' and '# %% [raw]' (default: plain)"
+    ),
   includeOutputs: z.boolean().optional().default(false).describe("For markdown: include outputs"),
   includeErrors: z
     .boolean()
@@ -35,7 +41,7 @@ const args = {
 
 export const ipynbExportTool = tool({
   description:
-    "Export a Jupyter Notebook to markdown, python, or a textual summary. Markdown exports without outputs prepend YAML front matter. Optionally write the result to a file (after permission).",
+    "Export a Jupyter Notebook to markdown, python, or a textual summary. Python supports plain or Jupytext percent style (use style=\"percent\" for round-trippable # %% [markdown]/[raw] markers). Markdown exports without outputs prepend YAML front matter. Optionally write the result to a file (after permission).",
   args,
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
@@ -47,7 +53,8 @@ export const ipynbExportTool = tool({
           includeOutputs: input.includeOutputs ?? false,
           includeErrors: input.includeErrors ?? true,
           outputPath: input.outputPath,
-          maxExportChars: input.maxExportChars
+          maxExportChars: input.maxExportChars,
+          style: input.style ?? "plain"
         })
       )
       const head = result.writtenTo
@@ -62,6 +69,7 @@ export const ipynbExportTool = tool({
           format: result.format,
           cellCount: result.cellCount,
           writtenTo: result.writtenTo,
+          style: result.style,
           length: result.rendered.length
         }
       }

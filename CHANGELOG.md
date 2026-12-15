@@ -170,6 +170,17 @@
 - JSON Schema defaults and mode-specific requirements now match the tool
   contracts.
 
+- Added `ipynb_create` for atomic nbformat 4.5 notebook creation with typed
+  cells, per-cell metadata/tags, unique cell ids, kernel metadata, permission
+  gating, and no overwrite by default. Added `ipynb_import` for Jupytext
+  percent Python scripts and `style="percent"` export support with
+  `# %% [markdown]`/`[raw]` markers for round-trips; `ipynb_export` Python
+  output remains compatible in plain mode.
+- Fixed the helper runner's duplicate definitions and stdio warning path,
+  removed the silent percent-decoding fallback in attachment names, buffered
+  warm-kernel stderr chunks for helper warnings, and added the negative
+  execution-count mutation regression.
+
 ### Tooling and assurance
 
 - Coverage now enforces a per-source-file line floor in addition to the

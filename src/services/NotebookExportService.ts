@@ -15,7 +15,7 @@ import {
   type PermissionServiceShape
 } from "./PermissionService.js"
 import { cellSource, type NotebookRaw } from "../domain/notebook.js"
-import { formatNotebookAsMarkdown, formatNotebookAsPython } from "../format/notebook.js"
+import { formatNotebookAsMarkdown, formatNotebookAsPython, type PythonExportStyle } from "../format/notebook.js"
 import { ATTACHMENT_OMIT_PREFIX, expandMarkdownAttachments } from "../format/attachments.js"
 import { isAttachableImageMime } from "../utils/mime.js"
 import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
@@ -38,12 +38,14 @@ export interface ExportOptions {
   readonly includeErrors: boolean
   readonly outputPath: string | undefined
   readonly maxExportChars: number
+  readonly style?: PythonExportStyle | undefined
 }
 
 export interface ExportResult {
   readonly displayPath: string
   readonly absPath: string
   readonly format: ExportFormat
+  readonly style?: PythonExportStyle | undefined
   readonly writtenTo: string | undefined
   readonly rendered: string
   readonly cellCount: number
@@ -331,7 +333,7 @@ const makeExportImpl = (
           rendered = `${frontMatter}\n\n${rendered}`
         }
       } else if (options.format === "python") {
-        rendered = formatNotebookAsPython({ cells })
+        rendered = formatNotebookAsPython({ cells, style: options.style ?? "plain" })
       } else {
         rendered = buildSummary(notebook)
       }
@@ -422,6 +424,9 @@ const makeExportImpl = (
         displayPath,
         absPath: abs,
         format: options.format,
+        ...(options.format === "python"
+          ? { style: options.style ?? "plain" }
+          : {}),
         writtenTo,
         rendered: finalRendered,
         cellCount: cells.length

@@ -6,14 +6,18 @@ export const notebookMutatingTools = new Set([
   "ipynb_cell_move",
   "ipynb_clean",
   "ipynb_outputs",
-  "ipynb_run"
+  "ipynb_run",
+  "ipynb_create",
+  "ipynb_import"
 ])
 
 export const diagnosableTools = new Set([
   "ipynb_edit",
   "ipynb_cell_insert",
   "ipynb_cell_delete",
-  "ipynb_cell_move"
+  "ipynb_cell_move",
+  "ipynb_create",
+  "ipynb_import"
 ])
 
 export function toolName(tool: string): string {
@@ -77,6 +81,9 @@ export const changesCode = (
       return metadata?.deletedType === "code"
     case "ipynb_cell_move":
       return metadata?.cellType === "code"
+    case "ipynb_create":
+    case "ipynb_import":
+      return metadata?.hasCodeCells === true
     default:
       return false
   }

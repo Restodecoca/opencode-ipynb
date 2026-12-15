@@ -155,6 +155,7 @@ export const makeNotebookWriteOperations = (options: {
       readonly format?: NotebookFormat
       readonly previousText?: string
       readonly trusted?: boolean
+      readonly createOnly?: boolean
     }
   ): Effect.Effect<
     WriteOutcome,
@@ -168,6 +169,13 @@ export const makeNotebookWriteOperations = (options: {
         options?.format !== undefined && options?.previousText !== undefined
           ? undefined
           : yield* readExistingText(filePath)
+      if (options?.createOnly === true && stored !== undefined) {
+        return yield* new NotebookValidationError({
+          message: "notebook already exists",
+          filePath,
+          issues: ["set overwrite=true to replace the existing notebook"]
+        })
+      }
       const format = options?.format ?? (stored === undefined ? DEFAULT_NOTEBOOK_FORMAT : detectNotebookFormat(stored))
       const previousText = options?.previousText ?? stored
       const rewrite = yield* Effect.try({

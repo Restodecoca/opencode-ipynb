@@ -15,6 +15,8 @@ import { makeEditImpl, type NotebookEditServiceShape } from "./NotebookEditServi
 import { makeCleanImpl, type NotebookCleanServiceShape } from "./NotebookCleanService.js"
 import { makeOutputImpl, type NotebookOutputServiceShape } from "./NotebookOutputService.js"
 import { makeExportImpl, type NotebookExportServiceShape } from "./NotebookExportService.js"
+import { makeCreateImpl, type NotebookCreateServiceShape } from "./NotebookCreateService.js"
+import { makeImportImpl, type NotebookImportServiceShape } from "./NotebookImportService.js"
 import { makeExecutionImpl, type NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
 import { makePythonService, type PythonServiceShape } from "./PythonService.js"
 import { makeKernelManager, type KernelManagerShape } from "./KernelManager.js"
@@ -29,6 +31,8 @@ export { type NotebookEditServiceShape, makeEditImpl } from "./NotebookEditServi
 export { type NotebookCleanServiceShape, makeCleanImpl } from "./NotebookCleanService.js"
 export { type NotebookOutputServiceShape, makeOutputImpl } from "./NotebookOutputService.js"
 export { type NotebookExportServiceShape, makeExportImpl } from "./NotebookExportService.js"
+export { type NotebookCreateServiceShape, makeCreateImpl } from "./NotebookCreateService.js"
+export { type NotebookImportServiceShape, makeImportImpl } from "./NotebookImportService.js"
 export { type NotebookExecutionServiceShape, makeExecutionImpl } from "./NotebookExecutionService.js"
 export {
   type PythonServiceShape,
@@ -62,6 +66,8 @@ export interface NotebookServices {
   readonly clean: NotebookCleanServiceShape
   readonly output: NotebookOutputServiceShape
   readonly export: NotebookExportServiceShape
+  readonly create: NotebookCreateServiceShape
+  readonly import: NotebookImportServiceShape
   readonly execution: NotebookExecutionServiceShape
 }
 
@@ -248,6 +254,8 @@ export const buildServices = (
   const cleanSvc = makeCleanImpl(pathSvc, fileSvc, permissionSvc)
   const outputSvc = makeOutputImpl(pathSvc, fileSvc, permissionSvc)
   const exportSvc = makeExportImpl(pathSvc, fileSvc, permissionSvc)
+  const createSvc = makeCreateImpl(pathSvc, fileSvc, permissionSvc)
+  const importSvc = makeImportImpl(pathSvc, fileSvc, createSvc)
   const executionSvc = makeExecutionImpl(pathSvc, fileSvc, permissionSvc, pythonSvc, {
     kernelManager: kernelMgr,
     warmKernel: resolved.warmKernel,
@@ -270,6 +278,8 @@ export const buildServices = (
     clean: cleanSvc,
     output: outputSvc,
     export: exportSvc,
+    create: createSvc,
+    import: importSvc,
     execution: executionSvc
   }
 }

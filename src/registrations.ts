@@ -14,6 +14,8 @@ import { ipynbDoctorTool } from "./tools/doctor.js"
 import { ipynbReproTool } from "./tools/repro.js"
 import { ipynbKernelTool } from "./tools/kernel.js"
 import { ipynbLspTool } from "./tools/lsp.js"
+import { ipynbCreateTool } from "./tools/create.js"
+import { ipynbImportTool } from "./tools/import.js"
 
 export const toolDefinitions: Record<string, AnyToolDefinition> = {
   ipynb_inspect: ipynbInspectTool,
@@ -29,7 +31,9 @@ export const toolDefinitions: Record<string, AnyToolDefinition> = {
   ipynb_doctor: ipynbDoctorTool,
   ipynb_repro: ipynbReproTool,
   ipynb_kernel: ipynbKernelTool,
-  ipynb_lsp: ipynbLspTool
+  ipynb_lsp: ipynbLspTool,
+  ipynb_create: ipynbCreateTool,
+  ipynb_import: ipynbImportTool
 }
 
 export const permissionByTool: Record<string, string> = {
@@ -42,7 +46,8 @@ export const permissionByTool: Record<string, string> = {
   ipynb_clean: "edit",
   ipynb_run: "shell",
   ipynb_repro: "read",
-  ipynb_lsp: "lsp"
+  ipynb_lsp: "lsp",
+  ipynb_create: "edit"
 }
 
 export const v2ToolRegistrations: ReadonlyArray<V2ToolRegistration> =

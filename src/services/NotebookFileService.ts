@@ -68,6 +68,7 @@ export interface NotebookFileServiceShape {
       readonly format?: NotebookFormat
       readonly previousText?: string
       readonly trusted?: boolean
+      readonly createOnly?: boolean
     }
   ) => Effect.Effect<
     WriteOutcome,

@@ -26,7 +26,9 @@ const TOOL_NAMES = [
   "ipynb_doctor",
   "ipynb_repro",
   "ipynb_kernel",
-  "ipynb_lsp"
+  "ipynb_lsp",
+  "ipynb_create",
+  "ipynb_import"
 ] as const
 
 const EXPECTED_PERMISSIONS: Record<(typeof TOOL_NAMES)[number], string | undefined> = {
@@ -43,7 +45,9 @@ const EXPECTED_PERMISSIONS: Record<(typeof TOOL_NAMES)[number], string | undefin
   ipynb_doctor: undefined,
   ipynb_repro: "read",
   ipynb_kernel: undefined,
-  ipynb_lsp: "lsp"
+  ipynb_lsp: "lsp",
+  ipynb_create: "edit",
+  ipynb_import: undefined
 }
 
 interface CapturedTool {
@@ -188,7 +192,7 @@ describe("V2 plugin entrypoint", () => {
     expect("server" in plugin).toBe(false)
   })
 
-  it("setup registers all fourteen tools with JSON Schema inputs", async () => {
+  it("setup registers all sixteen tools with JSON Schema inputs", async () => {
     const captured: CapturedTool[] = []
     const cleanup = await plugin.setup(makeContext(captured) as never)
 

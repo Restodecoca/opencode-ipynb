@@ -14,7 +14,7 @@ re-exports `dist/index.js`.
 `src/plugin.ts` is intentionally limited to lifecycle wiring:
 
 1. Parse and normalize per-instance options (`src/plugin-options.ts`).
-2. Register the 14 tools through `src/plugin-v2.ts` and
+2. Register the 16 tools through `src/plugin-v2.ts` and
    `src/registrations.ts`.
 3. Expose the RPC contract (`src/rpc.ts`): `document` and `changed`.
 4. Install the `execute.after` hook.
@@ -32,11 +32,12 @@ Zod args are converted to JSON Schema by `src/plugin-v2.ts`, and the tool runs
 as a native OpenCode tool (`codemode: false`) so permission prompts attach to
 the real call.
 
-- Always-mutating tools declare `permission: "edit"`; mixed tools (`ipynb_outputs`, `ipynb_export`) assert `edit` only on their write branches.
+- Always-mutating tools declare `permission: "edit"`; mixed tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) assert `edit` only on their write branches.
 - `ipynb_run` declares `"shell"`.
 - `ipynb_lsp` declares `"lsp"`; its `materialize` branch additionally calls
   `ctx.permission.assert` with action `edit` for the sidecar path, and
   diagnostics asks `edit` for its temp file.
+- `ipynb_create` writes new nbformat 4.5 notebooks and `ipynb_import` converts Jupytext percent scripts through the create service.
 - Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `read`;
   mixed tools assert `read`/`edit` per branch.
 - Tool executors must call `rethrowPermissionDenied` in their catch blocks so a
