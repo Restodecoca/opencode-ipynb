@@ -207,12 +207,12 @@ interface DisplayCollector {
   attachments: ToolAttachment[]
 }
 
-const formatDisplayWithAttachments = async (
+const formatDisplayWithAttachments = (
   data: Record<string, unknown>,
   opts: OutputFormatOptions,
   optsInput: Partial<OutputFormatOptions>,
   collector: DisplayCollector
-): Promise<string> => {
+): string => {
   const lines: string[] = []
   for (const [mime, rawValue] of Object.entries(data)) {
     const value = normalizeMimeValue(mime, rawValue)
@@ -296,87 +296,11 @@ const formatError = (
   return lines.join("\n")
 }
 
-export const formatOutputs = (
+const formatOutputsCore = (
   cell: CellRaw,
-  optsInput: Partial<OutputFormatOptions> = {}
-): string => {
-  const opts = defaultOpts(optsInput)
-  if (cell.cell_type !== "code") {
-    return ""
-  }
-  const sections: string[] = []
-  const stdoutParts: string[] = []
-  const stderrParts: string[] = []
-  const displaySections: string[] = []
-  const resultSections: string[] = []
-  const errorSections: string[] = []
-
-  for (const out of cell.outputs) {
-    const kind = detectOutputKind(out)
-    if (kind === "stream") {
-      const name = String(out["name"] ?? "")
-      const text = outputTextToString(out["text"])
-      if (name === "stderr") {
-        stderrParts.push(text)
-      } else {
-        stdoutParts.push(text)
-      }
-    } else if (kind === "display_data") {
-      const data = (out["data"] as Record<string, unknown> | undefined) ?? {}
-      displaySections.push(formatDisplay(data, opts))
-    } else if (kind === "execute_result") {
-      const data = (out["data"] as Record<string, unknown> | undefined) ?? {}
-      resultSections.push(formatDisplay(data, opts))
-    } else if (kind === "error") {
-      const ename = String(out["ename"] ?? "Error")
-      const evalue = String(out["evalue"] ?? "")
-      const traceback = Array.isArray(out["traceback"])
-        ? (out["traceback"] as ReadonlyArray<unknown>).filter(
-            (line): line is string => typeof line === "string"
-          )
-        : []
-      errorSections.push(formatError(ename, evalue, traceback, opts.maxTracebackChars, opts.includeFullTraceback))
-    }
-  }
-
-  const stdout = stdoutParts.join("")
-  const stderr = stderrParts.join("")
-
-  if (stdout) {
-    sections.push(`- **stdout**:\n${formatStream(stdout, opts.maxOutputChars)}`)
-  }
-  if (stderr) {
-    sections.push(`- **stderr**:\n${formatStream(stderr, opts.maxOutputChars)}`)
-  }
-  for (const d of displaySections) {
-    sections.push(`- **display_data**:\n${d}`)
-  }
-  for (const r of resultSections) {
-    sections.push(`- **execute_result**:\n${r}`)
-  }
-  for (const e of errorSections) {
-    sections.push(`- **error**:\n${e}`)
-  }
-
-  if (sections.length === 0) {
-    return "(no output)"
-  }
-  const rendered = sections.join("\n\n")
-  return opts.includeFullTraceback === true
-    ? wellFormedText(rendered.replace(/\r\n?/g, "\n"))
-    : truncateMarkdown(
-        rendered,
-        opts.maxOutputChars,
-        opts.hardCap === true
-          ? "\n... (truncated: hard response limit reached)"
-          : "\n... (truncated, use maxOutputChars to increase)"
-      )
-}
-
-export const formatOutputsDetailed = async (
-  cell: CellRaw,
-  optsInput: Partial<OutputFormatOptions> = {}
-): Promise<FormattedOutput> => {
+  optsInput: Partial<OutputFormatOptions>,
+  detailed: boolean
+): FormattedOutput => {
   const opts = defaultOpts(optsInput)
   if (cell.cell_type !== "code") {
     return { rendered: "", attachments: [] }
@@ -388,6 +312,10 @@ export const formatOutputsDetailed = async (
   const resultSections: string[] = []
   const errorSections: string[] = []
   const collector: DisplayCollector = { attachments: [] }
+  const display = (data: Record<string, unknown>): string =>
+    detailed
+      ? formatDisplayWithAttachments(data, opts, optsInput, collector)
+      : formatDisplay(data, opts)
 
   for (const out of cell.outputs) {
     const kind = detectOutputKind(out)
@@ -401,10 +329,10 @@ export const formatOutputsDetailed = async (
       }
     } else if (kind === "display_data") {
       const data = (out["data"] as Record<string, unknown> | undefined) ?? {}
-      displaySections.push(await formatDisplayWithAttachments(data, opts, optsInput, collector))
+      displaySections.push(display(data))
     } else if (kind === "execute_result") {
       const data = (out["data"] as Record<string, unknown> | undefined) ?? {}
-      resultSections.push(await formatDisplayWithAttachments(data, opts, optsInput, collector))
+      resultSections.push(display(data))
     } else if (kind === "error") {
       const ename = String(out["ename"] ?? "Error")
       const evalue = String(out["evalue"] ?? "")
@@ -419,7 +347,6 @@ export const formatOutputsDetailed = async (
 
   const stdout = stdoutParts.join("")
   const stderr = stderrParts.join("")
-
   if (stdout) {
     sections.push(`- **stdout**:\n${formatStream(stdout, opts.maxOutputChars)}`)
   }
@@ -435,7 +362,6 @@ export const formatOutputsDetailed = async (
   for (const e of errorSections) {
     sections.push(`- **error**:\n${e}`)
   }
-
   if (sections.length === 0) {
     return { rendered: "(no output)", attachments: collector.attachments }
   }
@@ -454,6 +380,16 @@ export const formatOutputsDetailed = async (
     attachments: collector.attachments
   }
 }
+
+export const formatOutputs = (
+  cell: CellRaw,
+  optsInput: Partial<OutputFormatOptions> = {}
+): string => formatOutputsCore(cell, optsInput, false).rendered
+
+export const formatOutputsDetailed = async (
+  cell: CellRaw,
+  optsInput: Partial<OutputFormatOptions> = {}
+): Promise<FormattedOutput> => formatOutputsCore(cell, optsInput, true)
 
 export const formatNotebookDiagnostics = (notebook: NotebookRaw, filePath: string): string => {
   const lines: string[] = []
