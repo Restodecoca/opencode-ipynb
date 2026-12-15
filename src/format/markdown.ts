@@ -68,18 +68,30 @@ const formatMetadata = (metadata: unknown, maxChars: number) =>
     }
   )
 
-const formatCodeCell = (cell: CodeCellRaw, index: number, opts: MarkdownReadOptions): string => {
+const appendMetadata = (
+  lines: string[],
+  metadata: unknown,
+  maxChars: number
+): void => {
+  const formatted = formatMetadata(metadata, maxChars)
+  const fence = codeFence(formatted.text)
+  lines.push("Metadata:")
+  lines.push(`${fence}json`)
+  lines.push(formatted.text)
+  lines.push(fence)
+}
+
+const formatCodePreamble = (
+  cell: CodeCellRaw,
+  index: number,
+  opts: MarkdownReadOptions
+): string[] => {
   const lines: string[] = []
   lines.push(`### Cell [${index}]`)
   lines.push(`Type: code`)
   lines.push(`Execution: ${cell.execution_count ?? "not run"}`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
-    const fence = codeFence(metadata.text)
-    lines.push("Metadata:")
-    lines.push(`${fence}json`)
-    lines.push(metadata.text)
-    lines.push(fence)
+    appendMetadata(lines, cell.metadata, opts.maxSourceChars)
   }
   const source = cellSource(cell)
   const t = truncate(sanitizeTerminal(source), opts.maxSourceChars, {
@@ -92,24 +104,61 @@ const formatCodeCell = (cell: CodeCellRaw, index: number, opts: MarkdownReadOpti
   lines.push(`${fence}python`)
   lines.push(t.text)
   lines.push(fence)
+  return lines
+}
+
+const visibleOutputs = (
+  cell: CodeCellRaw,
+  includeErrors: boolean
+): Record<string, unknown>[] =>
+  includeErrors
+    ? cell.outputs
+    : cell.outputs.filter((output) => output["output_type"] !== "error")
+
+const errorOutputs = (
+  cell: CodeCellRaw
+): Record<string, unknown>[] =>
+  cell.outputs.filter((output) => output["output_type"] === "error")
+
+const appendOutputSection = (
+  lines: string[],
+  label: "Outputs" | "Errors",
+  rendered: string
+): void => {
+  lines.push("")
+  lines.push(`${label}:`)
+  lines.push("")
+  lines.push(rendered)
+}
+
+const formatCodeCell = (
+  cell: CodeCellRaw,
+  index: number,
+  opts: MarkdownReadOptions
+): string => {
+  const lines = formatCodePreamble(cell, index, opts)
   if (opts.includeOutputs) {
-    const outputs = opts.includeErrors
-      ? cell.outputs
-      : cell.outputs.filter((output) => output["output_type"] !== "error")
-    const formatted = formatOutputs({ ...cell, outputs }, opts.output)
+    const formatted = formatOutputs(
+      { ...cell, outputs: visibleOutputs(cell, opts.includeErrors) },
+      opts.output
+    )
     if (formatted && formatted !== "(no output)") {
-      lines.push("")
-      lines.push("Outputs:")
-      lines.push("")
-      lines.push(formatted)
+      appendOutputSection(lines, "Outputs", formatted)
     }
   } else if (opts.includeErrors) {
-    const errOutputs = cell.outputs.filter((o) => o["output_type"] === "error")
+    const errOutputs = errorOutputs(cell)
     if (errOutputs.length > 0) {
-      lines.push("")
-      lines.push("Errors:")
-      lines.push("")
-      lines.push(formatOutputs({ ...cell, outputs: errOutputs }, { ...opts.output, maxOutputChars: opts.output.maxOutputChars ?? 6_000 }))
+      appendOutputSection(
+        lines,
+        "Errors",
+        formatOutputs(
+          { ...cell, outputs: errOutputs },
+          {
+            ...opts.output,
+            maxOutputChars: opts.output.maxOutputChars ?? 6_000
+          }
+        )
+      )
     }
   }
   return lines.join("\n")
@@ -121,72 +170,42 @@ const formatCodeCellDetailed = async (
   opts: MarkdownReadOptions,
   collector: CellCollector
 ): Promise<string> => {
-  const lines: string[] = []
-  lines.push(`### Cell [${index}]`)
-  lines.push(`Type: code`)
-  lines.push(`Execution: ${cell.execution_count ?? "not run"}`)
-  if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
-    const fence = codeFence(metadata.text)
-    lines.push("Metadata:")
-    lines.push(`${fence}json`)
-    lines.push(metadata.text)
-    lines.push(fence)
-  }
-  const source = cellSource(cell)
-  const t = truncate(sanitizeTerminal(source), opts.maxSourceChars, {
-    key: "source",
-    paramName: "maxSourceChars"
-  })
-  lines.push("")
-  lines.push("Source:")
-  const fence = codeFence(t.text)
-  lines.push(`${fence}python`)
-  lines.push(t.text)
-  lines.push(fence)
+  const lines = formatCodePreamble(cell, index, opts)
   if (opts.includeOutputs) {
-    const outputs = opts.includeErrors
-      ? cell.outputs
-      : cell.outputs.filter((output) => output["output_type"] !== "error")
     const formatted: FormattedOutput = await formatOutputsDetailed(
-      { ...cell, outputs },
+      { ...cell, outputs: visibleOutputs(cell, opts.includeErrors) },
       opts.output
     )
     if (formatted.rendered && formatted.rendered !== "(no output)") {
-      lines.push("")
-      lines.push("Outputs:")
-      lines.push("")
-      lines.push(formatted.rendered)
+      appendOutputSection(lines, "Outputs", formatted.rendered)
     }
     collector.attachments.push(...formatted.attachments)
   } else if (opts.includeErrors) {
-    const errOutputs = cell.outputs.filter((o) => o["output_type"] === "error")
+    const errOutputs = errorOutputs(cell)
     if (errOutputs.length > 0) {
       const formatted: FormattedOutput = await formatOutputsDetailed(
         { ...cell, outputs: errOutputs },
         { ...opts.output, maxOutputChars: opts.output.maxOutputChars ?? 6_000 }
       )
-      lines.push("")
-      lines.push("Errors:")
-      lines.push("")
-      lines.push(formatted.rendered)
+      appendOutputSection(lines, "Errors", formatted.rendered)
       collector.attachments.push(...formatted.attachments)
     }
   }
   return lines.join("\n")
 }
 
-const formatMarkdownCell = (cell: MarkdownCellRaw, index: number, opts: MarkdownReadOptions): string => {
+const formatTextCell = (
+  cell: MarkdownCellRaw | RawCellRaw,
+  index: number,
+  opts: MarkdownReadOptions,
+  type: "markdown" | "raw",
+  fenced: boolean
+): string => {
   const lines: string[] = []
   lines.push(`### Cell [${index}]`)
-  lines.push(`Type: markdown`)
+  lines.push(`Type: ${type}`)
   if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
-    const fence = codeFence(metadata.text)
-    lines.push("Metadata:")
-    lines.push(`${fence}json`)
-    lines.push(metadata.text)
-    lines.push(fence)
+    appendMetadata(lines, cell.metadata, opts.maxSourceChars)
   }
   const source = cellSource(cell)
   const text = truncateMarkdown(
@@ -195,34 +214,41 @@ const formatMarkdownCell = (cell: MarkdownCellRaw, index: number, opts: Markdown
     "\n... (source truncated, use maxSourceChars to increase)"
   )
   lines.push("")
-  lines.push(text)
+  if (fenced) {
+    const fence = codeFence(text)
+    lines.push(fence)
+    lines.push(text)
+    lines.push(fence)
+  } else {
+    lines.push(text)
+  }
   return lines.join("\n")
 }
 
-const formatRawCell = (cell: RawCellRaw, index: number, opts: MarkdownReadOptions): string => {
-  const lines: string[] = []
-  lines.push(`### Cell [${index}]`)
-  lines.push(`Type: raw`)
-  if (opts.includeMetadata && Object.keys(cell.metadata).length > 0) {
-    const metadata = formatMetadata(cell.metadata, opts.maxSourceChars)
-    const fence = codeFence(metadata.text)
-    lines.push("Metadata:")
-    lines.push(`${fence}json`)
-    lines.push(metadata.text)
-    lines.push(fence)
+const collectCellAttachments = (
+  cell: MarkdownCellRaw | RawCellRaw,
+  opts: MarkdownReadOptions,
+  collector: CellCollector
+): void => {
+  if (
+    !(opts.output.includeImages === true || opts.saveImages === true) ||
+    cell.attachments === undefined
+  ) {
+    return
   }
-  const source = cellSource(cell)
-  const text = truncateMarkdown(
-    sanitizeTerminal(source),
-    opts.maxSourceChars,
-    "\n... (source truncated, use maxSourceChars to increase)"
-  )
-  lines.push("")
-  const fence = codeFence(text)
-  lines.push(fence)
-  lines.push(text)
-  lines.push(fence)
-  return lines.join("\n")
+  for (const [name, data] of Object.entries(cell.attachments)) {
+    if (data === null || typeof data !== "object") continue
+    for (const [mime, rawValue] of Object.entries(
+      data as Record<string, unknown>
+    )) {
+      const value = normalizeMimeValue(mime, rawValue)
+      if (isAttachableImageMime(mime) && typeof value === "string") {
+        collector.attachments.push(
+          formatAttachment(mime, value, sanitizeAttachmentFilename(name))
+        )
+      }
+    }
+  }
 }
 
 export const formatCellMarkdown = (
@@ -235,9 +261,9 @@ export const formatCellMarkdown = (
     return formatCodeCell(cell, index, opts)
   }
   if (cell.cell_type === "markdown") {
-    return formatMarkdownCell(cell, index, opts)
+    return formatTextCell(cell, index, opts, "markdown", false)
   }
-  return formatRawCell(cell, index, opts)
+  return formatTextCell(cell, index, opts, "raw", true)
 }
 
 export const formatCellMarkdownDetailed = async (
@@ -251,38 +277,10 @@ export const formatCellMarkdownDetailed = async (
     const rendered = await formatCodeCellDetailed(cell, index, opts, collector)
     return { rendered, attachments: collector.attachments }
   }
-  if (cell.cell_type === "markdown") {
-    const rendered = formatMarkdownCell(cell, index, opts)
-    if (
-      (opts.output.includeImages === true || opts.saveImages === true) &&
-      cell.attachments !== undefined
-    ) {
-      for (const [name, data] of Object.entries(cell.attachments)) {
-        if (data === null || typeof data !== "object") continue
-        for (const [mime, rawValue] of Object.entries(data as Record<string, unknown>)) {
-          const value = normalizeMimeValue(mime, rawValue)
-          if (isAttachableImageMime(mime) && typeof value === "string") {
-            collector.attachments.push(formatAttachment(mime, value, sanitizeAttachmentFilename(name)))
-          }
-        }
-      }
-    }
-    return { rendered, attachments: collector.attachments }
-  }
-  const rendered = formatRawCell(cell, index, opts)
-  if (
-    (opts.output.includeImages === true || opts.saveImages === true) &&
-    cell.attachments !== undefined
-  ) {
-    for (const [name, data] of Object.entries(cell.attachments)) {
-      if (data === null || typeof data !== "object") continue
-      for (const [mime, rawValue] of Object.entries(data as Record<string, unknown>)) {
-        const value = normalizeMimeValue(mime, rawValue)
-        if (isAttachableImageMime(mime) && typeof value === "string") {
-          collector.attachments.push(formatAttachment(mime, value, sanitizeAttachmentFilename(name)))
-        }
-      }
-    }
-  }
+  const rendered =
+    cell.cell_type === "markdown"
+      ? formatTextCell(cell, index, opts, "markdown", false)
+      : formatTextCell(cell, index, opts, "raw", true)
+  collectCellAttachments(cell, opts, collector)
   return { rendered, attachments: collector.attachments }
 }
