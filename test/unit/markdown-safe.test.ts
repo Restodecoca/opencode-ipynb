@@ -7,6 +7,7 @@ import {
 } from "../../src/utils/markdown-safe.js"
 import { formatOutputs } from "../../src/format/outputs.js"
 import { sanitizeTerminal } from "../../src/utils/ansi.js"
+import { cpuMsSince } from "../helpers.js"
 
 const fenceCount = (text: string): number =>
   (text.match(/^[ ]{0,3}(?:`{3,}|~{3,})/gm) ?? []).length
@@ -45,17 +46,17 @@ describe("sanitizeTerminal", () => {
 describe("sanitizeTerminal performance", () => {
   it("handles many unterminated OSC introducers without quadratic scans", () => {
     const text = ("\u001b]" + "a".repeat(100)).repeat(5_000)
-    const started = Date.now()
+    const started = process.cpuUsage()
     const out = sanitizeTerminal(text)
-    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
     expect(out).not.toContain("\u001b")
   })
 
   it("strips a multi-megabyte unterminated OSC run in linear time", () => {
     const text = ("\u001b]" + "a".repeat(100)).repeat(40_000)
-    const started = Date.now()
+    const started = process.cpuUsage()
     const out = sanitizeTerminal(text)
-    const elapsed = Date.now() - started
+    const elapsed = cpuMsSince(started)
     expect(out).not.toContain("\u001b")
     expect(elapsed).toBeLessThan(300)
   })

@@ -5,6 +5,7 @@ import {
   toVirtualPosition,
   type NotebookLike
 } from "../../src/lsp.js"
+import { cpuMsSince } from "../helpers.js"
 
 const CELLS = 40_000
 const LINES_PER_CELL = 2
@@ -37,7 +38,7 @@ describe("virtual document cell spans", () => {
 describe("position mapping scale", () => {
   it("maps every line of a large notebook within a linear budget", () => {
     const document = buildDocument()
-    const started = Date.now()
+    const started = process.cpuUsage()
     for (let line = 0; line < CELLS * LINES_PER_CELL; line += 1) {
       const mapped = toCellPosition(document, line, 0)
       if (mapped === undefined) throw new Error(`unmapped line ${line}`)
@@ -54,6 +55,6 @@ describe("position mapping scale", () => {
       }
     }
     expect(toVirtualPosition(document, CELLS, 0, 0)).toBeUndefined()
-    expect(Date.now() - started).toBeLessThan(500)
+    expect(cpuMsSince(started)).toBeLessThan(500)
   })
 })

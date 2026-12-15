@@ -6,6 +6,7 @@ import {
 } from "../../src/services/NotebookExecutionService.js"
 import type { CellRaw, CodeCellRaw } from "../../src/domain/cell.js"
 import type { CellExecutionSummary } from "../../src/domain/execution.js"
+import { cpuMsSince } from "../helpers.js"
 
 const codeCell = (): CellRaw =>
   ({
@@ -76,11 +77,11 @@ describe("mergeExecutedOutputs", () => {
       executedCells.push(index)
       summaries.push(summaryAt(index, `out ${index}`))
     }
-    const started = Date.now()
+    const started = process.cpuUsage()
     const exit = await Effect.runPromiseExit(
       mergeExecutedOutputs("n.ipynb", cells, executedCells, summaries, shapes())
     )
-    const elapsed = Date.now() - started
+    const elapsed = cpuMsSince(started)
     if (exit._tag !== "Success") throw new Error("expected a success")
     expect(exit.value.size).toBe(32_000)
     expect([...exit.value.get(31_999)!.outputs][0]).toMatchObject({

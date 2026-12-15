@@ -17,6 +17,7 @@ import { detectNotebookFormat, stringifyNotebook } from "../../src/utils/json.js
 import type { KernelManagerShape } from "../../src/services/KernelManager.js"
 import type { PythonServiceShape } from "../../src/services/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
+import { cpuMsSince } from "../helpers.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 
@@ -824,7 +825,7 @@ describe("large notebooks stay linear", () => {
       try {
         const { pathSvc, fileSvc, permSvc } = setup(dir)
         const output = makeOutputImpl(pathSvc, fileSvc, permSvc)
-        const started = Date.now()
+        const started = process.cpuUsage()
         const result = await runOrThrow(output.clearAllOutputs(file))
         expect(result.clearedCells).toBe(cells)
         const after = JSON.parse(fs.readFileSync(file, "utf8")) as {
@@ -832,7 +833,7 @@ describe("large notebooks stay linear", () => {
         }
         expect(after.cells.every((cell) => cell.outputs.length === 0)).toBe(true)
         expect(after.cells.every((cell) => cell.execution_count === null)).toBe(true)
-        return Date.now() - started
+        return cpuMsSince(started)
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
       }

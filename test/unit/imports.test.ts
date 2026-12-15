@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { extractImportNames, isRelativeImport, isStdlibModule } from "../../src/utils/imports.js"
+import { cpuMsSince } from "../helpers.js"
 
 describe("extractImportNames > multi-import lines", () => {
   it("captures every module in 'import X, Y'", () => {
@@ -101,16 +102,16 @@ describe("extractImportNames > string bodies and statements", () => {
 
 describe("extractImportNames > linear parsing", () => {
   it("handles 200k blank lines without quadratic scanning", () => {
-    const started = Date.now()
+    const started = process.cpuUsage()
     expect(extractImportNames("\n".repeat(200_000))).toEqual([])
-    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 
   it("handles thousands of unclosed parenthesized imports", () => {
-    const started = Date.now()
+    const started = process.cpuUsage()
     const result = extractImportNames("from a import (\n".repeat(20_000))
     expect(result).toEqual(["a"])
-    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 })
 

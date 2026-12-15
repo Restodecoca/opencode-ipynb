@@ -12,6 +12,7 @@ import {
 import { buildServices, disposeSharedKernelManager } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
+import { cpuMsSince } from "../helpers.js"
 
 describe("PythonService", () => {
   it("candidates returns an array (possibly empty)", async () => {
@@ -85,9 +86,9 @@ describe("PythonService > checkDependencies cache", () => {
         helperRelativePath: "python/ipynb_runner.py"
       })
       const first = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
-      const start = Date.now()
+      const start = process.cpuUsage()
       const second = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
-      const elapsed = Date.now() - start
+      const elapsed = cpuMsSince(start)
       expect(second).toBe(first)
       // The cached call should be effectively instant; allow a generous
       // bound for slow CI but flag the obvious case where we re-spawned.

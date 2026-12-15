@@ -34,6 +34,11 @@ export const realHelperEnabled = (): boolean => {
   return realHelperAvailable()
 }
 
+export const cpuMsSince = (start: ReturnType<typeof process.cpuUsage>): number => {
+  const used = process.cpuUsage(start)
+  return (used.user + used.system) / 1000
+}
+
 export const describeIf = (cond: boolean, name: string, fn: () => void): void => {
   if (cond) describe(name, fn)
   else describe.skip(name, fn)

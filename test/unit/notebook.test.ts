@@ -20,6 +20,7 @@ import { makeWarningSink } from "../../src/utils/warnings.js"
 import { inspectCell } from "../../src/format/diagnostics.js"
 import { formatOutputs } from "../../src/format/outputs.js"
 import type { ToolContext } from "../../src/tool.js"
+import { cpuMsSince } from "../helpers.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 
@@ -116,7 +117,7 @@ describe("NotebookSchema validation", () => {
     } finally {
       fs.closeSync(descriptor)
     }
-    const started = Date.now()
+    const started = process.cpuUsage()
     try {
       const result = await Effect.runPromise(
         fileSvc.read(file).pipe(Effect.flip)
@@ -125,7 +126,7 @@ describe("NotebookSchema validation", () => {
       expect(String((result as { message?: string }).message)).toContain(
         "byte read limit"
       )
-      expect(Date.now() - started).toBeLessThan(2_000)
+      expect(cpuMsSince(started)).toBeLessThan(2_000)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -308,15 +309,11 @@ describe("NotebookSchema validation", () => {
       expect(fs.statSync(resolved).ino).toBe(fs.statSync(file).ino)
       expect(fs.statSync(resolved).dev).toBe(fs.statSync(file).dev)
       const missing = path.join(dir, "missing.ipynb")
-      // A wall-clock budget here only measures runner load: on a loaded
-      // single-process suite run the three setImmediate-spaced attempts took
-      // 1.2 s for identical code, so the old 1 s ceiling was a lottery. The
-      // miss path itself is pinned structurally by the code (three attempts,
-      // no sleeps); this ceiling is a hang guard, far above any loaded runner
-      // and far below an actual spin.
-      const started = Date.now()
+      // A missing path must fail after a single realpath attempt, so this
+      // CPU budget only guards the miss path against a spin or hang.
+      const started = process.cpuUsage()
       await expect(realpathWithRetry(missing)).rejects.toMatchObject({ code: "ENOENT" })
-      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(cpuMsSince(started)).toBeLessThan(5_000)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
