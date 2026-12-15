@@ -33,6 +33,7 @@ import {
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
 import { codeFence } from "../utils/fence.js"
+import type { WarningSink } from "../utils/warnings.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file")
@@ -194,7 +195,8 @@ const formatSeeds = (
 const run = (
   services: ReturnType<typeof buildServices>,
   input: z.infer<z.ZodObject<typeof args>>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  warningSink?: WarningSink
 ): Effect.Effect<
   {
     readonly output: string
@@ -240,7 +242,7 @@ const run = (
       always: absAliases,
       metadata: { filePath: abs }
     })
-    const probe = yield* services.python.probe()
+    const probe = yield* services.python.probe({ warningSink })
     if (probe.from !== "none") {
       if (
         !pythonInterpreterResources(services.pythonPath).includes(
@@ -258,7 +260,8 @@ const run = (
       const exit = yield* Effect.exit(
         services.execution.reportEnv(abs, {
           signal,
-          skipShellPermission: true
+          skipShellPermission: true,
+          warningSink
         })
       )
       if (exit._tag === "Success") {
@@ -297,7 +300,8 @@ const run = (
         env.pythonExecutable,
         services.python.checkImport,
         services.python.checkImports,
-        signal
+        signal,
+        warningSink
       )
     }
 
@@ -364,7 +368,9 @@ export const ipynbReproTool = tool({
         }
       }
       const readPath = await assertReadPermission(context, input.filePath)
-      const result = await runToolEffect(run(services, { ...input, filePath: readPath }, context.abort))
+      const result = await runToolEffect(
+        run(services, { ...input, filePath: readPath }, context.abort, context.warningSink)
+      )
       return {
         title: `ipynb_repro ${input.filePath}`,
         output: result.output,

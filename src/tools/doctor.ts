@@ -54,16 +54,18 @@ export const ipynbDoctorTool = tool({
       }
       const resources = pythonInterpreterResources(services.pythonPath)
       const doctor = await runToolEffect(
-        services.python.doctor((selected) =>
-          resources.includes(selected.pythonPath)
-            ? Effect.void
-            : services.permission.ask({
-                kind: "shell",
-                action: "ipynb_doctor_python",
-                patterns: [selected.pythonPath],
-                always: [selected.pythonPath],
-                metadata: { pythonPath: selected.pythonPath }
-              })
+        services.python.doctor(
+          (selected) =>
+            resources.includes(selected.pythonPath)
+              ? Effect.void
+              : services.permission.ask({
+                  kind: "shell",
+                  action: "ipynb_doctor_python",
+                  patterns: [selected.pythonPath],
+                  always: [selected.pythonPath],
+                  metadata: { pythonPath: selected.pythonPath }
+                }),
+          { warningSink: context.warningSink }
         )
       )
       const lines: string[] = []

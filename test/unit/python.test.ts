@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, spyOn } from "bun:test"
+import { ChildProcess } from "node:child_process"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -10,6 +11,7 @@ import {
 } from "../../src/services/PythonService.js"
 import { buildServices, disposeSharedKernelManager } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 
 describe("PythonService", () => {
   it("candidates returns an array (possibly empty)", async () => {
@@ -267,4 +269,62 @@ describe("PythonService > project shadowing", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+describe("PythonService > probe warning sinks", () => {
+  it.skipIf(process.platform === "win32")(
+    "reports kill failures from aborted batch probes to the provided sink",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-probe-sink-"))
+      const fake = path.join(dir, "fake-python")
+      const pidFile = path.join(dir, "child.pid")
+      fs.writeFileSync(
+        fake,
+        `#!/bin/sh\necho $$ > ${JSON.stringify(pidFile)}\nexec sleep 30\n`
+      )
+      fs.chmodSync(fake, 0o755)
+      const svc = makePythonService({
+        pythonPath: fake,
+        preferUv: false,
+        helperRelativePath: "python/ipynb_runner.py"
+      })
+      const sink = makeWarningSink()
+      const controller = new AbortController()
+      const killSpy = spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" })
+      })
+      const childKillSpy = spyOn(ChildProcess.prototype, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" })
+      })
+      let childPid: number | undefined
+      try {
+        const pending = Effect.runPromise(
+          svc.checkImports!(fake, ["demo_module"], controller.signal, {
+            warningSink: sink
+          })
+        )
+        const deadline = Date.now() + 5_000
+        while (!fs.existsSync(pidFile) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        expect(fs.existsSync(pidFile)).toBe(true)
+        childPid = Number(fs.readFileSync(pidFile, "utf8").trim())
+        controller.abort()
+        const checks = await pending
+        expect(checks[0]?.detail).toBe("aborted")
+        const warnings = sink.drain()
+        expect(warnings.some((warning) => warning.source === "cleanup")).toBe(true)
+      } finally {
+        killSpy.mockRestore()
+        childKillSpy.mockRestore()
+        if (childPid !== undefined && Number.isInteger(childPid)) {
+          try {
+            process.kill(-childPid, "SIGKILL")
+          } catch {}
+        }
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    15_000
+  )
 })

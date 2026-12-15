@@ -26,6 +26,7 @@ import {
   analyzeExecutionOrder,
   type ExecutionOrderEntry
 } from "../utils/execution-order.js"
+import type { WarningSink } from "../utils/warnings.js"
 
 export interface InspectSummary {
   readonly filePath: string
@@ -62,21 +63,28 @@ export interface NotebookInspectServiceShape {
 
 const LONG_SOURCE_LINE_THRESHOLD = 500
 
+interface PackageCheckOptions {
+  readonly warningSink?: WarningSink | undefined
+}
+
 export interface AnalyzeMissingPackagesOptions {
   readonly pythonPath: string
   readonly checkImport: (
     pythonPath: string,
-    module: string
+    module: string,
+    options?: PackageCheckOptions
   ) => Effect.Effect<{ name: string; available: boolean; detail: string }, never>
   readonly checkImports?: (
     pythonPath: string,
     modules: ReadonlyArray<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: PackageCheckOptions
   ) => Effect.Effect<
     ReadonlyArray<{ name: string; available: boolean; detail: string }>,
     never
   >
   readonly signal?: AbortSignal | undefined
+  readonly warningSink?: WarningSink | undefined
 }
 
 const MISSING_PACKAGES_CONCURRENCY = 4
@@ -118,11 +126,15 @@ export const analyzeMissingPackages = (
           ]
         : []
     }
+    const checkOptions: PackageCheckOptions | undefined =
+      options.warningSink === undefined
+        ? undefined
+        : { warningSink: options.warningSink }
     const checks = yield* (options.checkImports === undefined
       ? Effect.all(
           pending.map((p) =>
             options
-              .checkImport(options.pythonPath, p.name)
+              .checkImport(options.pythonPath, p.name, checkOptions)
               .pipe(Effect.map((result) => ({ ...p, result })))
           ),
           { concurrency: MISSING_PACKAGES_CONCURRENCY }
@@ -131,7 +143,8 @@ export const analyzeMissingPackages = (
           .checkImports(
             options.pythonPath,
             pending.map((p) => p.name),
-            options.signal
+            options.signal,
+            checkOptions
           )
           .pipe(
             Effect.map((results) =>
@@ -312,23 +325,27 @@ export const analyzeMissingPackagesForPython = (
   pythonPath: string,
   checkImport: (
     pythonPath: string,
-    module: string
+    module: string,
+    options?: PackageCheckOptions
   ) => Effect.Effect<{ name: string; available: boolean; detail: string }, never>,
   checkImports?: (
     pythonPath: string,
     modules: ReadonlyArray<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: PackageCheckOptions
   ) => Effect.Effect<
     ReadonlyArray<{ name: string; available: boolean; detail: string }>,
     never
   >,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  warningSink?: WarningSink
 ): Effect.Effect<ReadonlyArray<string>, never> =>
   analyzeMissingPackages(notebook, {
     pythonPath,
     checkImport,
     ...(checkImports === undefined ? {} : { checkImports }),
-    ...(signal === undefined ? {} : { signal })
+    ...(signal === undefined ? {} : { signal }),
+    ...(warningSink === undefined ? {} : { warningSink })
   })
 
 export { build as makeInspectImpl }

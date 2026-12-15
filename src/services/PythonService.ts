@@ -67,22 +67,26 @@ export interface PythonServiceShape {
   readonly probe: (options?: ProbeOptions) => Effect.Effect<PythonProbeResult, never>
   readonly candidates: () => Effect.Effect<ReadonlyArray<PythonProbeResult>, never>
   readonly checkDependencies: (
-    pythonPath: string
+    pythonPath: string,
+    options?: ProbeOptions
   ) => Effect.Effect<ReadonlyArray<DependencyCheck>, never>
   readonly checkImport: (
     pythonPath: string,
-    module: string
+    module: string,
+    options?: ProbeOptions
   ) => Effect.Effect<DependencyCheck, never>
   readonly checkImports?: (
     pythonPath: string,
     modules: ReadonlyArray<string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: ProbeOptions
   ) => Effect.Effect<ReadonlyArray<DependencyCheck>, never>
   readonly findHelper: () => Effect.Effect<string | undefined, never>
   readonly doctor: (
     beforeDependencies?: (
       selected: PythonProbeResult
-    ) => Effect.Effect<void, PermissionDeniedError>
+    ) => Effect.Effect<void, PermissionDeniedError>,
+    options?: ProbeOptions
   ) => Effect.Effect<PythonDoctor, PermissionDeniedError>
 }
 
@@ -198,7 +202,11 @@ const probeWithFrom = async (
   return { ...result, from }
 }
 
-const checkImport = (pythonPath: string, module: string): Promise<DependencyCheck> =>
+const checkImport = (
+  pythonPath: string,
+  module: string,
+  warningSink?: WarningSink
+): Promise<DependencyCheck> =>
   new Promise((resolve) => {
     const child = spawn(
       pythonPath,
@@ -231,7 +239,8 @@ except Exception:
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
-    const kill = (): void => killProbeTree(child, undefined, "killing the Python import probe")
+    const kill = (): void =>
+      killProbeTree(child, warningSink, "killing the Python import probe")
     const timer = setTimeout(() => {
       kill()
       resolve({ name: module, available: false, detail: "timeout" })
@@ -268,7 +277,8 @@ except Exception:
 const checkImportsChunk = (
   pythonPath: string,
   modules: ReadonlyArray<string>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  warningSink?: WarningSink
 ): Promise<ReadonlyArray<DependencyCheck>> =>
   new Promise((resolve) => {
     if (modules.length === 0) {
@@ -314,7 +324,8 @@ print(json.dumps(out))`
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
-    const kill = (): void => killProbeTree(child, undefined, "killing the Python batch probe")
+    const kill = (): void =>
+      killProbeTree(child, warningSink, "killing the Python batch probe")
     const unavailable = (detail: string): ReadonlyArray<DependencyCheck> =>
       roots.map((name) => ({ name, available: false, detail }))
     const timeoutMs = Math.min(
@@ -322,6 +333,7 @@ print(json.dumps(out))`
       PROBE_TIMEOUT_MS + roots.length * 100
     )
     const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
       kill()
       resolve(unavailable("timeout"))
     }, timeoutMs)
@@ -383,7 +395,8 @@ const IMPORTS_BATCH_SIZE = 128
 const checkImportsBatch = async (
   pythonPath: string,
   modules: ReadonlyArray<string>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  warningSink?: WarningSink
 ): Promise<ReadonlyArray<DependencyCheck>> => {
   const roots = [...new Set(modules.map((m) => m.split(".")[0]!))]
   const checks: DependencyCheck[] = []
@@ -418,7 +431,9 @@ const checkImportsBatch = async (
   for (const chunk of chunks) {
     if (signal?.aborted) break
     try {
-      checks.push(...(await checkImportsChunk(pythonPath, chunk, signal)))
+      checks.push(
+        ...(await checkImportsChunk(pythonPath, chunk, signal, warningSink))
+      )
     } catch (error) {
       checks.push(
         ...chunk.map((name) => ({
@@ -730,14 +745,17 @@ const makePythonImpl = (
   const depsCache = new Map<string, DepsCacheEntry>()
 
   const checkDeps = (
-    pythonPath: string
+    pythonPath: string,
+    warningSink?: WarningSink
   ): Effect.Effect<ReadonlyArray<DependencyCheck>, never> =>
     Effect.promise(async () => {
       const cached = depsCache.get(pythonPath)
       if (cached && Date.now() - cached.checkedAt < DEPS_TTL_MS) {
         return cached.results
       }
-      const results = await Promise.all(REQUIRED_DEPS.map((m) => checkImport(pythonPath, m)))
+      const results = await Promise.all(
+        REQUIRED_DEPS.map((m) => checkImport(pythonPath, m, warningSink))
+      )
       depsCache.set(pythonPath, { checkedAt: Date.now(), results })
       if (depsCache.size > 32) {
         let oldest: string | undefined
@@ -759,7 +777,8 @@ const makePythonImpl = (
   const doctor = (
     beforeDependencies?: (
       selected: PythonProbeResult
-    ) => Effect.Effect<void, PermissionDeniedError>
+    ) => Effect.Effect<void, PermissionDeniedError>,
+    options?: ProbeOptions
   ): Effect.Effect<PythonDoctor, PermissionDeniedError> =>
     Effect.gen(function* () {
       const cands = yield* allCandidates()
@@ -768,7 +787,7 @@ const makePythonImpl = (
         yield* beforeDependencies(selected)
       }
       const deps = selected
-        ? yield* checkDeps(selected.pythonPath)
+        ? yield* checkDeps(selected.pythonPath, options?.warningSink)
         : (REQUIRED_DEPS.map((name) => ({ name, available: false, detail: "no python selected" })) as ReadonlyArray<DependencyCheck>)
       const helper = yield* findHelperEff()
       const draft: Omit<PythonDoctor, "suggestions"> = {
@@ -784,10 +803,14 @@ const makePythonImpl = (
   return {
     probe,
     candidates: allCandidates,
-    checkDependencies: checkDeps,
-    checkImport: (pythonPath, module) => Effect.promise(() => checkImport(pythonPath, module)),
-    checkImports: (pythonPath, modules, signal) =>
-      Effect.promise(() => checkImportsBatch(pythonPath, modules, signal)),
+    checkDependencies: (pythonPath, options) =>
+      checkDeps(pythonPath, options?.warningSink),
+    checkImport: (pythonPath, module, options) =>
+      Effect.promise(() => checkImport(pythonPath, module, options?.warningSink)),
+    checkImports: (pythonPath, modules, signal, options) =>
+      Effect.promise(() =>
+        checkImportsBatch(pythonPath, modules, signal, options?.warningSink)
+      ),
     findHelper: findHelperEff,
     doctor,
     _invalidateDepsCache: (pythonPath?: string) => {

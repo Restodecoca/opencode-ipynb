@@ -13,6 +13,7 @@ import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
 import { pythonInterpreterResources } from "../services/PythonService.js"
 import { MAX_DIAGNOSTICS_METADATA } from "../utils/limits.js"
+import type { WarningSink } from "../utils/warnings.js"
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -40,7 +41,8 @@ const args = {
 const run = (
   services: NotebookServices,
   input: z.infer<z.ZodObject<typeof args>>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  warningSink?: WarningSink
 ) =>
   Effect.gen(function* () {
     const summary = yield* services.inspect.inspect(input.filePath, {
@@ -50,7 +52,7 @@ const run = (
     })
     let missingPackageWarnings: ReadonlyArray<string> = []
     if (input.checkMissingPackages === true) {
-      const probe = yield* services.python.probe()
+      const probe = yield* services.python.probe({ warningSink })
       if (probe.from !== "none") {
         if (
           !pythonInterpreterResources(services.pythonPath).includes(
@@ -70,7 +72,8 @@ const run = (
           probe.pythonPath,
           services.python.checkImport,
           services.python.checkImports,
-          signal
+          signal,
+          warningSink
         )
       }
     }
@@ -144,7 +147,9 @@ export const ipynbInspectTool = tool({
           })
         }
       }
-      const result = await runToolEffect(run(services, { ...input, filePath: readPath }, context.abort))
+      const result = await runToolEffect(
+        run(services, { ...input, filePath: readPath }, context.abort, context.warningSink)
+      )
       return {
         title: `Inspect ${input.filePath}`,
         output: result.output,

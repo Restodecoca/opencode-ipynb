@@ -910,7 +910,9 @@ const makeExecutionImpl = (
             }
           })
         }
-        const deps = yield* pythonSvc.checkDependencies(probe.pythonPath)
+        const deps = yield* pythonSvc.checkDependencies(probe.pythonPath, {
+          warningSink: requestedSink
+        })
         const missing = deps.filter((d) => !d.available).map((d) => d.name)
         if (missing.length > 0) {
           return yield* new NotebookNotImplementedError({
