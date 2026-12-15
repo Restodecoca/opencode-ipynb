@@ -1,0 +1,161 @@
+import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+import { makeExecutionImpl } from "../../src/services/NotebookExecutionService.js"
+import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makePathService } from "../../src/services/PathService.js"
+import type { PermissionServiceShape } from "../../src/services/PermissionService.js"
+import type { KernelManagerShape } from "../../src/services/KernelManager.js"
+import type { PythonServiceShape } from "../../src/services/PythonService.js"
+
+const notebook = (cells: unknown[]) => ({
+  nbformat: 4,
+  nbformat_minor: 5,
+  metadata: { kernelspec: { name: "python3", language: "python" } },
+  cells
+})
+
+const setup = (filePath: string, onKernel: () => void) => {
+  const dir = path.dirname(filePath)
+  const pathSvc = makePathService({
+    directory: dir,
+    worktree: dir,
+    platform: process.platform
+  })
+  const fileSvc = makeNotebookFileService({ worktree: dir })
+  const permSvc = {
+    aliases: (file: string) => Effect.succeed([file]),
+    ask: () => Effect.void
+  } as unknown as PermissionServiceShape
+  const pythonSvc = {
+    probe: () =>
+      Effect.succeed({
+        pythonPath: "/usr/bin/python3",
+        version: "3",
+        executable: "/usr/bin/python3",
+        from: "options" as const
+      }),
+    findHelper: () => Effect.succeed("/tmp/ipynb_runner.py"),
+    checkDependencies: () => Effect.succeed([]),
+    candidates: () => Effect.succeed([]),
+    checkImport: () =>
+      Effect.succeed({ name: "x", available: true, detail: "ok" }),
+    doctor: () => Effect.succeed({} as never)
+  } as unknown as PythonServiceShape
+  let kernelCalls = 0
+  const kernelManager = {
+    execute: () => {
+      kernelCalls += 1
+      onKernel()
+      return Effect.succeed({
+        success: true,
+        executedCells: [0],
+        durationMs: 1,
+        outputs: [{ cellIndex: 0, status: "ok" as const, stdout: "ok\n" }]
+      })
+    }
+  } as unknown as KernelManagerShape
+  const execution = makeExecutionImpl(
+    pathSvc,
+    fileSvc,
+    permSvc,
+    pythonSvc,
+    { kernelManager, warmKernel: true, defaultTimeoutMs: 30_000 }
+  )
+  return { execution, kernelCalls: () => kernelCalls }
+}
+
+describe("warm kernel empty selections", () => {
+  it("skips starting the kernel when every selected cell is empty or skipped", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-skip-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        notebook([
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: ""
+          },
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: { tags: ["skip-execution"] },
+            outputs: [],
+            source: "raise RuntimeError('must not run')"
+          },
+          { cell_type: "markdown", metadata: {}, source: "# title" }
+        ])
+      )
+    )
+    const { execution, kernelCalls } = setup(file, () => {})
+    try {
+      const result = await Effect.runPromise(
+        execution.execute(file, {
+          mode: "all",
+          cellIndex: undefined,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 30_000,
+          save: false,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(kernelCalls()).toBe(0)
+      expect(result.executedCells).toEqual([])
+      expect(result.saved).toBe(false)
+      expect(result.response.outputs).toEqual([
+        { cellIndex: 0, status: "skipped", durationMs: 0 },
+        { cellIndex: 1, status: "skipped", durationMs: 0 }
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("still uses the warm kernel when a selected cell is executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-run-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        notebook([
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "x = 1"
+          }
+        ])
+      )
+    )
+    const { execution, kernelCalls } = setup(file, () => {})
+    try {
+      const result = await Effect.runPromise(
+        execution.execute(file, {
+          mode: "all",
+          cellIndex: undefined,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 30_000,
+          save: false,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(kernelCalls()).toBe(1)
+      expect(result.executedCells).toEqual([0])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
