@@ -334,17 +334,23 @@ print(json.dumps(out))`
       30_000,
       PROBE_TIMEOUT_MS + roots.length * 100
     )
-    const timer = setTimeout(() => {
+    let timer: NodeJS.Timeout | undefined
+    let settled = false
+    const settle = (
+      checks: ReadonlyArray<DependencyCheck>,
+      terminate: boolean
+    ): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
       signal?.removeEventListener("abort", onAbort)
-      kill()
-      resolve(unavailable("timeout"))
-    }, timeoutMs)
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      kill()
-      resolve(unavailable("aborted"))
+      if (terminate) kill()
+      resolve(checks)
     }
+    const onAbort = (): void => settle(unavailable("aborted"), true)
+    timer = setTimeout(() => settle(unavailable("timeout"), true), timeoutMs)
     signal?.addEventListener("abort", onAbort, { once: true })
+    if (signal?.aborted) onAbort()
     child.stdout.on("data", (chunk: Buffer) => {
       if (stdoutBytes >= MAX_PROBE_STDOUT_BYTES) return
       const take = chunk.subarray(0, MAX_PROBE_STDOUT_BYTES - stdoutBytes)
@@ -358,25 +364,21 @@ print(json.dumps(out))`
       stderrChunks.push(take)
     })
     child.on("error", (err) => {
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", onAbort)
-      resolve(unavailable(err.message))
+      settle(unavailable(err.message), false)
     })
     child.on("close", (code) => {
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", onAbort)
       if (code !== 0) {
         const detail =
           Buffer.concat(stderrChunks).toString("utf8").trim().split("\n").slice(-1)[0] ??
           "missing"
-        resolve(unavailable(detail))
+        settle(unavailable(detail), false)
         return
       }
       try {
         const parsed = JSON.parse(
           Buffer.concat(stdoutChunks).toString("utf8").trim()
         ) as Record<string, { available?: boolean; detail?: unknown }>
-        resolve(
+        settle(
           roots.map((name) => ({
             name,
             available: parsed[name]?.available === true,
@@ -384,10 +386,11 @@ print(json.dumps(out))`
               typeof parsed[name]?.detail === "string"
                 ? String(parsed[name]!.detail)
                 : "ok"
-          }))
+          })),
+          false
         )
       } catch {
-        resolve(unavailable("invalid output"))
+        settle(unavailable("invalid output"), false)
       }
     })
   })
