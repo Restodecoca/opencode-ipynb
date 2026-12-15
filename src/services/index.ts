@@ -125,6 +125,8 @@ const getOrCreateSharedKernelManager = (
     readonly helperPath: string
     readonly workingDirectory: string
     readonly defaultTimeoutMs: number
+    readonly warmKernelIdleTimeoutMs: number
+    readonly warmKernelMaxKernels: number
     readonly warningSink?: WarningSink | undefined
   },
   scope?: object
@@ -139,7 +141,9 @@ const getOrCreateSharedKernelManager = (
     opts.pythonPath ?? "",
     opts.helperPath,
     opts.workingDirectory,
-    opts.defaultTimeoutMs
+    opts.defaultTimeoutMs,
+    opts.warmKernelIdleTimeoutMs,
+    opts.warmKernelMaxKernels
   ])
   const existing = managers.get(key)
   if (existing) {
@@ -158,6 +162,8 @@ const getOrCreateSharedKernelManager = (
     helperPath: opts.helperPath,
     workingDirectory: opts.workingDirectory,
     defaultTimeoutMs: opts.defaultTimeoutMs,
+    warmKernelIdleTimeoutMs: opts.warmKernelIdleTimeoutMs,
+    warmKernelMaxKernels: opts.warmKernelMaxKernels,
     sinkTarget
   })
   managers.set(key, manager)
@@ -244,6 +250,8 @@ export const buildServices = (
       helperPath: resolved.helperRelativePath,
       workingDirectory: ctx.directory,
       defaultTimeoutMs: resolved.defaultTimeoutMs,
+      warmKernelIdleTimeoutMs: resolved.warmKernelIdleTimeoutMs,
+      warmKernelMaxKernels: resolved.warmKernelMaxKernels,
       warningSink
     },
     ctx.pluginScope

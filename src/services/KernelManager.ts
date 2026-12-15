@@ -15,6 +15,11 @@ import {
   warningFrom
 } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
+import {
+  DEFAULT_WARM_KERNEL_IDLE_TIMEOUT_MS,
+  DEFAULT_WARM_KERNEL_MAX_KERNELS,
+  timerDelayMs
+} from "../utils/limits.js"
 import { spawnKernelProcess } from "./kernel-process.js"
 import {
   executeKernelRequest,
@@ -39,13 +44,51 @@ export type {
 } from "./kernel-types.js"
 
 
+const positiveIntegerOption = (
+  value: number | undefined,
+  fallback: number,
+  name: string
+): number => {
+  if (value === undefined) return fallback
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer`)
+  }
+  return value
+}
+
 export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShape => {
+  const idleTimeoutMs = positiveIntegerOption(
+    opts.warmKernelIdleTimeoutMs,
+    DEFAULT_WARM_KERNEL_IDLE_TIMEOUT_MS,
+    "warmKernelIdleTimeoutMs"
+  )
+  const maxKernels = positiveIntegerOption(
+    opts.warmKernelMaxKernels,
+    DEFAULT_WARM_KERNEL_MAX_KERNELS,
+    "warmKernelMaxKernels"
+  )
   const states = new Map<string, KernelState>()
   const canonicalAliases = new Map<string, string>()
   const activeSpawns = new Set<Promise<KernelState>>()
+  const idleTimers = new Map<KernelState, NodeJS.Timeout>()
   let disposed = false
 
+  const clearIdleTimer = (state: KernelState): void => {
+    const timer = idleTimers.get(state)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      idleTimers.delete(state)
+    }
+  }
+
+  const clearAllIdleTimers = (): void => {
+    for (const timer of idleTimers.values()) clearTimeout(timer)
+    idleTimers.clear()
+  }
+
   const forgetState = (filePath: string): void => {
+    const state = states.get(filePath)
+    if (state !== undefined) clearIdleTimer(state)
     states.delete(filePath)
     for (const [alias, target] of canonicalAliases) {
       if (target === filePath) canonicalAliases.delete(alias)
@@ -77,6 +120,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
 
   const stopKernelIfIdle = (filePath: string, state: KernelState): void => {
     if (states.get(filePath) !== state || state.pending.size > 0 || state.inflight > 0) return
+    clearIdleTimer(state)
     void killKernel(filePath, state).catch((error: unknown) => {
       currentSink()?.add(warningFrom("cleanup", error, `stopping the warm kernel for ${filePath}`))
     })
@@ -164,11 +208,13 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     runtimeInput?: KernelRuntimeOptions
   ): Promise<KernelState> => {
     const key = await canonicalPathForKernel(filePath)
-    return withKernelLock(key, async () => {
-      const state = await getOrStartUnlocked(key, request, runtimeFromRequest(runtimeInput))
-      state.reportedPath = filePath
-      return state
+    const state = await withKernelLock(key, async () => {
+      const next = await getOrStartUnlocked(key, request, runtimeFromRequest(runtimeInput))
+      next.reportedPath = filePath
+      return next
     })
+    await enforceKernelLimit()
+    return state
   }
 
   const getOrStartUnlocked = async (
@@ -184,6 +230,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       existing.helperPath === runtime.helperPath &&
       existing.requestedKernel === request.kernel
     ) {
+      clearIdleTimer(existing)
       existing.inflight += 1
       return existing
     }
@@ -376,6 +423,96 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     }
   }
 
+  const scheduleIdleReap = (state: KernelState): void => {
+    clearIdleTimer(state)
+    if (disposed || !state.alive || states.get(state.filePath) !== state) return
+    if (state.pending.size > 0 || state.inflight > 0) return
+    const rawElapsed = Date.now() - state.lastUsed
+    const elapsed = rawElapsed > 0 ? rawElapsed : 0
+    const rawDelay = idleTimeoutMs - elapsed
+    const delay = rawDelay > 0 ? rawDelay : 0
+    const timer = setTimeout(() => {
+      if (idleTimers.get(state) !== timer) return
+      idleTimers.delete(state)
+      if (disposed || states.get(state.filePath) !== state) return
+      if (!state.alive || state.pending.size > 0 || state.inflight > 0) return
+      if (Date.now() - state.lastUsed < idleTimeoutMs) {
+        scheduleIdleReap(state)
+        return
+      }
+      void killKernel(state.filePath, state).catch((error: unknown) => {
+        currentSink()?.add(
+          warningFrom(
+            "cleanup",
+            error,
+            `idle timeout shutdown for ${state.reportedPath}`
+          )
+        )
+      })
+    }, timerDelayMs(delay))
+    timer.unref?.()
+    idleTimers.set(state, timer)
+  }
+
+  let evictionQueue: Promise<void> = Promise.resolve()
+
+  const enforceKernelLimit = (): Promise<void> => {
+    const run = evictionQueue.then(async () => {
+      try {
+        const attempted = new Set<KernelState>()
+        while (!disposed) {
+          const live = Array.from(states.values()).filter((state) => state.alive)
+          if (live.length <= maxKernels) return
+          const candidates = live
+            .filter(
+              (state) =>
+                state.pending.size === 0 &&
+                state.inflight === 0 &&
+                !attempted.has(state)
+            )
+            .sort(
+              (a, b) => a.lastUsed - b.lastUsed || a.startedAt - b.startedAt
+            )
+          const victim = candidates[0]
+          if (victim === undefined) return
+          attempted.add(victim)
+          clearIdleTimer(victim)
+          try {
+            await killKernel(victim.filePath, victim)
+          } catch (error) {
+            currentSink()?.add(
+              warningFrom(
+                "cleanup",
+                error,
+                `evicting the least recently used warm kernel for ${victim.reportedPath}`
+              )
+            )
+          }
+        }
+      } catch (error) {
+        currentSink()?.add(
+          warningFrom("cleanup", error, "enforcing the warm kernel limit")
+        )
+      }
+    })
+    evictionQueue = run
+    return run
+  }
+
+  const noteRequestFinished = (state: KernelState): void => {
+    if (disposed) {
+      clearIdleTimer(state)
+      return
+    }
+    if (states.get(state.filePath) !== state || !state.alive) {
+      clearIdleTimer(state)
+      return
+    }
+    state.lastUsed = Date.now()
+    scheduleIdleReap(state)
+    void enforceKernelLimit()
+  }
+
   let activeExecutions = 0
 
   const executionHost: KernelExecutionHost = {
@@ -384,6 +521,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     getOrStart,
     record,
     stopKernelIfIdle,
+    onRequestFinished: noteRequestFinished,
     canonicalAliases,
     defaultTimeoutMs: opts.defaultTimeoutMs,
     markResponse: () => {
@@ -458,6 +596,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     })
 
   const disposeStates = async (): Promise<void> => {
+    clearAllIdleTimers()
     const all = Array.from(states.keys())
     await Promise.all(all.map((k) => killKernel(k)))
     states.clear()
@@ -467,6 +606,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   const disposeAll = (): Effect.Effect<void, never> =>
     Effect.promise(async () => {
       disposed = true
+      clearAllIdleTimers()
       await Promise.allSettled([...activeSpawns])
       await disposeStates()
     })
@@ -474,6 +614,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   const retire = (): Effect.Effect<void, never> =>
     Effect.promise(async () => {
       disposed = true
+      clearAllIdleTimers()
       while (
         activeExecutions > 0 ||
         activeSpawns.size > 0 ||

@@ -78,6 +78,37 @@ describe("kernel manager lifecycle", () => {
     await disposeSharedKernelManager(scope)
   })
 
+  it("retires the stale manager when warm kernel lifecycle options change", async () => {
+    const scope = {}
+    const oldManager = buildServices(
+      contextFor(scope, { warmKernelIdleTimeoutMs: 1_000 })
+    ).kernel
+    let retired = 0
+    ;(oldManager as unknown as { retire?: () => Effect.Effect<void> }).retire =
+      () => {
+        retired += 1
+        return Effect.void
+      }
+    const nextManager = buildServices(
+      contextFor(scope, {
+        warmKernelIdleTimeoutMs: 1_000,
+        warmKernelMaxKernels: 2
+      })
+    ).kernel
+    expect(nextManager).not.toBe(oldManager)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(retired).toBe(1)
+    expect(
+      buildServices(
+        contextFor(scope, {
+          warmKernelIdleTimeoutMs: 1_000,
+          warmKernelMaxKernels: 2
+        })
+      ).kernel
+    ).toBe(nextManager)
+    await disposeSharedKernelManager(scope)
+  })
+
   it("keeps managers for different working directories in the same scope", async () => {
     const scope = {}
     const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-a-"))

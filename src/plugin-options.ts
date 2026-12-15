@@ -3,6 +3,10 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { isMissingPathError, isPermissionError } from "./utils/fs-errors.js"
 import { isExecutableFile } from "./utils/fs-probe.js"
+import {
+  DEFAULT_WARM_KERNEL_IDLE_TIMEOUT_MS,
+  DEFAULT_WARM_KERNEL_MAX_KERNELS
+} from "./utils/limits.js"
 
 export const PluginOptionsSchema = z.object({
   pythonPath: z
@@ -49,6 +53,24 @@ export const PluginOptionsSchema = z.object({
     .default(false)
     .describe(
       "Keep a long-lived Python kernel per notebook path so successive ipynb_run calls reuse the same kernel state. Default: false (one-shot subprocess per call). Requires nbformat/nbclient/jupyter_client/ipykernel in the user's Python."
+    ),
+  warmKernelIdleTimeoutMs: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .default(DEFAULT_WARM_KERNEL_IDLE_TIMEOUT_MS)
+    .describe(
+      "Idle timeout (ms) before an unused warm kernel is shut down. Default: 1800000 (30 minutes). Busy kernels with pending requests are never reaped."
+    ),
+  warmKernelMaxKernels: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .default(DEFAULT_WARM_KERNEL_MAX_KERNELS)
+    .describe(
+      "Maximum number of live warm kernels per plugin scope. Default: 8. When exceeded, the least recently used idle kernels are evicted; busy kernels are never evicted."
     ),
   lspDiagnostics: z
     .boolean()

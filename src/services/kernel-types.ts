@@ -13,6 +13,8 @@ export interface KernelManagerOptions {
   readonly helperPath: string
   readonly workingDirectory: string | undefined
   readonly defaultTimeoutMs: number
+  readonly warmKernelIdleTimeoutMs?: number | undefined
+  readonly warmKernelMaxKernels?: number | undefined
   readonly warningSink?: WarningSink
   readonly sinkTarget?: { sink?: WarningSink | undefined }
 }

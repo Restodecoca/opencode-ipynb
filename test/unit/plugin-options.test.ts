@@ -28,6 +28,8 @@ describe("PluginOptions defaults", () => {
     expect(parsed.defaultTimeoutMs).toBe(120_000)
     expect(parsed.defaultMaxOutputChars).toBe(6_000)
     expect(parsed.allowOutsideWorktree).toBeUndefined()
+    expect(parsed.warmKernelIdleTimeoutMs).toBe(1_800_000)
+    expect(parsed.warmKernelMaxKernels).toBe(8)
   })
 
   it("treats null and undefined input the same as empty", () => {
@@ -60,6 +62,35 @@ describe("PluginOptions overrides", () => {
     expect(parsed.preferUv).toBe(false)
     expect(parsed.helperRelativePath).toBe("alt/helper.py")
     expect(parsed.defaultMaxOutputChars).toBe(6_000)
+  })
+
+  it("honors custom warm kernel lifecycle options", () => {
+    const parsed = parsePluginOptions({
+      warmKernelIdleTimeoutMs: 5_000,
+      warmKernelMaxKernels: 2
+    })
+    expect(parsed.warmKernelIdleTimeoutMs).toBe(5_000)
+    expect(parsed.warmKernelMaxKernels).toBe(2)
+  })
+
+  it("rejects invalid warm kernel lifecycle options", () => {
+    for (const raw of [
+      { warmKernelIdleTimeoutMs: 0 },
+      { warmKernelIdleTimeoutMs: -1 },
+      { warmKernelIdleTimeoutMs: 1.5 },
+      { warmKernelMaxKernels: 0 },
+      { warmKernelMaxKernels: -2 },
+      { warmKernelMaxKernels: 2.5 },
+      { warmKernelMaxKernels: "4" }
+    ]) {
+      let caught: unknown
+      try {
+        parsePluginOptions(raw)
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(Error)
+    }
   })
 
   it("rejects a negative defaultMaxOutputChars", () => {

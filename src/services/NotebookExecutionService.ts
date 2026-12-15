@@ -109,8 +109,8 @@ const makeExecutionImpl = (
   const defaultTimeoutMs = execOpts?.defaultTimeoutMs ?? 120_000
   const defaultSink = execOpts?.warningSink
 
-  const useWarmKernel = (mode: ExecutionMode): boolean =>
-    warmKernel && kernelManager !== undefined && (mode === "all" || mode === "cell")
+  const useWarmKernel = (): boolean =>
+    warmKernel && kernelManager !== undefined
   const reportEnv = makeReportEnv({
     pathSvc,
     fileSvc,
@@ -195,11 +195,11 @@ const makeExecutionImpl = (
           ...(kernelEnv === undefined ? {} : { kernelEnv })
         }
 
-        const useWarm = useWarmKernel(request.mode)
+        const useWarm = useWarmKernel()
         if (useWarm && request.workingDirectory !== undefined) {
           return yield* new NotebookValidationError({
             message:
-              "workingDirectory is not supported with the warm kernel; use mode=range/from or disable warmKernel",
+              "workingDirectory is not supported with the warm kernel; disable warmKernel to set workingDirectory",
             filePath: abs,
             issues: ["workingDirectory cannot be changed for a warm kernel"]
           })

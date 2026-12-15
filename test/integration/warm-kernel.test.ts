@@ -355,4 +355,91 @@ describeIf(realHelperEnabled(), "integration > warm kernel > source reload", () 
       120_000
     )
 
+  it(
+    "executes range and from on a warm kernel with state reuse across calls",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-modes-"))
+      const file = path.join(dir, "modes.ipynb")
+      const notebook = {
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "base = 10\nprint('base')"
+          },
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "mid = base + 5\nprint(f'mid={mid}')"
+          },
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "print(f'total={mid + 1}')"
+          }
+        ]
+      }
+      fs.writeFileSync(file, JSON.stringify(notebook))
+      const { exec, kernel } = buildExecution(dir)
+      try {
+        const rangeResult = await Effect.runPromise(
+          exec.execute("modes.ipynb", {
+            mode: "range",
+            cellIndex: undefined,
+            start: 0,
+            end: 1,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        expect(rangeResult.response.success).toBe(true)
+        expect(rangeResult.executedCells).toEqual([0, 1])
+        expect(rangeResult.response.outputs.map((o) => o.stdout ?? "").join("")).toContain("mid=15")
+        const pid = kernel.list()[0]?.pid ?? -1
+        expect(pid).toBeGreaterThan(0)
+        const handledAfterRange = kernel.list()[0]?.requestsHandled ?? 0
+
+        const fromResult = await Effect.runPromise(
+          exec.execute("modes.ipynb", {
+            mode: "from",
+            cellIndex: 2,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 60_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          })
+        )
+        expect(fromResult.response.success).toBe(true)
+        expect(fromResult.executedCells).toEqual([2])
+        expect(fromResult.response.outputs[0]?.stdout).toContain("total=16")
+        const live = kernel.list()
+        expect(live).toHaveLength(1)
+        expect(live[0]?.pid).toBe(pid)
+        expect(live[0]?.requestsHandled ?? 0).toBeGreaterThan(handledAfterRange)
+      } finally {
+        await Effect.runPromise(kernel.disposeAll())
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    120_000
+  )
+
 })
