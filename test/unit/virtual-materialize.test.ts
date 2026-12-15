@@ -813,4 +813,73 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("falls back to fresh directory checks when the pinned directory fd is unavailable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-fallback-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const originalOpen = fs.promises.open
+    const openSpy = spyOn(fs.promises, "open").mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      if (typeof args[1] === "number") {
+        return Promise.reject(
+          Object.assign(new Error("directory pin unavailable"), { code: "EACCES" })
+        )
+      }
+      return (originalOpen as unknown as (...callArgs: unknown[]) => Promise<unknown>)(
+        ...args
+      )
+    }) as unknown as typeof fs.promises.open)
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      expect(fs.readFileSync(materialized.path, "utf8")).toBe(document.text)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+      await cleanupVirtualDocuments(dir)
+      expect(fs.existsSync(materialized.path)).toBe(false)
+    } finally {
+      openSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("removes stale legacy sidecars and keeps fresh or unrelated files", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-legacy-"))
+    const legacy = path.join(dir, ".opencode", "ipynb-lsp")
+    fs.mkdirSync(legacy, { recursive: true })
+    const stale = path.join(legacy, ".0123456789abcdef.py")
+    const fresh = path.join(legacy, ".fedcba9876543210.py")
+    const keep = path.join(legacy, "keep.txt")
+    fs.writeFileSync(stale, "old")
+    fs.writeFileSync(fresh, "new")
+    fs.writeFileSync(keep, "keep")
+    const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    fs.utimesSync(stale, oldTime, oldTime)
+    try {
+      await cleanupVirtualDocuments(dir)
+      expect(fs.existsSync(stale)).toBe(false)
+      expect(fs.existsSync(fresh)).toBe(true)
+      expect(fs.existsSync(keep)).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("removes a symlinked legacy directory without following it", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-legacy-link-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-legacy-out-"))
+    const keep = path.join(outside, "keep.py")
+    fs.writeFileSync(keep, "keep")
+    fs.mkdirSync(path.join(dir, ".opencode"))
+    const link = path.join(dir, ".opencode", "ipynb-lsp")
+    fs.symlinkSync(outside, link)
+    try {
+      await cleanupVirtualDocuments(dir)
+      expect(fs.existsSync(link)).toBe(false)
+      expect(fs.readFileSync(keep, "utf8")).toBe("keep")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
 })
