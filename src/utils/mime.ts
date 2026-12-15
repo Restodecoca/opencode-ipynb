@@ -11,8 +11,11 @@ export const isImageMime = (mime: string): boolean =>
   mime.toLowerCase().startsWith("image/")
 
 export const estimateBase64Bytes = (data: string): number => {
-  const dataUri = /^data:[^,]*;base64,/i.exec(data)
-  const payload = (dataUri === null ? data : data.slice(dataUri[0].length)).replace(/\s+/g, "")
+  const trimmed = data.trimStart()
+  const dataUri = /^data:[^,]*;base64,/i.exec(trimmed)
+  const payload = (
+    dataUri === null ? trimmed : trimmed.slice(dataUri[0].length)
+  ).replace(/\s+/g, "")
   if (!payload) {
     return 0
   }
