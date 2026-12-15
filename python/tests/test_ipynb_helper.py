@@ -4,7 +4,10 @@ import sys
 
 import pytest
 
-from python.ipynb_helper import outputs, protocol, validation
+import os
+import threading
+
+from python.ipynb_helper import outputs, protocol, runtime, validation
 
 
 def test_is_int_rejects_bool():
@@ -353,3 +356,23 @@ def test_error_response_and_warning(capsys):
     protocol.report_warning("scope", ValueError("bad"))
     err = capsys.readouterr().err
     assert err == "opencode-ipynb helper: scope: ValueError: bad\n"
+
+
+def test_start_parent_watchdog_resolves_exit_at_call_time(monkeypatch):
+    calls = []
+    done = threading.Event()
+
+    def fake_exit(code):
+        calls.append(code)
+        done.set()
+
+    monkeypatch.setattr(os, "_exit", fake_exit)
+    monkeypatch.setattr(runtime.os, "getppid", lambda: 123)
+    runtime.start_parent_watchdog(
+        watch_parent_fn=lambda parent: calls.append(parent),
+        active_client_getter=lambda: None,
+        kill_kernel_process_group_fn=lambda client: None,
+        report_warning_fn=lambda *args: None,
+    )
+    assert done.wait(2)
+    assert calls == [123, 0]

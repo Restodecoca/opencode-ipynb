@@ -81,17 +81,20 @@ reports an invalid `OPENCODE_IPYNB_OPTIONS` through the services'
 `test/unit/silence-allowlist.test.ts` enforces it across `src/`.
 
 Large services keep their public entry modules while delegating to focused
-modules: `NotebookFileService` (`notebook-file-{read,write}`),
-`KernelManager` (`kernel-{process,execution,types}` and
-`utils/process-tree`), `NotebookExecutionService`
-(`execution-{one-shot,truncate,shapes,skip}`), `PythonService`
+modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize,placement}`),
+`NotebookEditService` (`notebook-edit-{build,edit,insert,delete,move,impl}`),
+`NotebookOutputService` (`notebook-output-{list,read,clear}`),
+`NotebookExecutionService` (`execution-{one-shot,truncate,shapes,skip,result,save,env-report}`),
+`PathService` (`path-{resolution,confinement,write}`), `KernelManager`
+(`kernel-{process,execution,types}` and `utils/process-tree`), `PythonService`
 (`python-{probe,runtime}`), `virtual-materialize`
 (`virtual-materialize-{sidecar,write,cleanup}`), `json-patch`
-(`json-patch-{model,parse,equal,format}`), attachment parsing
-(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
-(`notebook-sanitize`, `notebook-pyright`), and the Python helper
-(`python/ipynb_helper/*`). Keep original module re-exports intact for callers
-and tests.
+(`json-patch-{model,parse,equal,format}`), notebook formatting
+(`notebook-{markdown,percent}`), attachment parsing
+(`attachments-{bound,limits,protect,scan,code,entities,html,markdown,types}`),
+diagnostics (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`),
+and the Python helper (`python/ipynb_helper/*`). Keep original module re-exports
+intact for callers and tests.
 
 Path checks happen before work, and the file service resolves and verifies the
 real path at use time (reads use the resolved path; writes target the resolved

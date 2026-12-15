@@ -114,7 +114,7 @@ def start_parent_watchdog(
     active_client_getter: Callable[[], Any],
     kill_kernel_process_group_fn: Callable[[Any], None],
     report_warning_fn: Callable[[str, BaseException], None],
-    exit_fn: Callable[[int], None] = os._exit,
+    exit_fn: Callable[[int], None] | None = None,
 ) -> None:
     def watch() -> None:
         try:
@@ -127,7 +127,7 @@ def start_parent_watchdog(
                 kill_kernel_process_group_fn(client)
             except Exception as exc:
                 report_warning_fn("cleaning up kernel after parent exit", exc)
-        exit_fn(0)
+        (exit_fn if exit_fn is not None else os._exit)(0)
 
     thread = threading.Thread(target=watch, name="parent-watchdog", daemon=True)
     thread.start()

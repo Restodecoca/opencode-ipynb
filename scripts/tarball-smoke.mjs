@@ -39,6 +39,7 @@ try {
     "python/ipynb_helper/outputs.py",
     "python/ipynb_helper/processes.py",
     "python/ipynb_helper/protocol.py",
+    "python/ipynb_helper/runtime.py",
     "python/ipynb_helper/serve_loop.py",
     "python/ipynb_helper/serve_request.py",
     "python/ipynb_helper/state.py",
