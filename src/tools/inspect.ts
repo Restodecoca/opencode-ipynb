@@ -122,7 +122,7 @@ export const ipynbInspectTool = tool({
         const patterns = await permissionAliases(input.filePath, [
           context.directory,
           context.worktree
-        ])
+        ], { scope: context.pluginScope })
         try {
           await context.ask({
             permission: "shell",

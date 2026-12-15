@@ -170,7 +170,8 @@ export const buildServices = (
   const fileSvc: NotebookFileServiceShape = makeNotebookFileService({
     ...(resolved.allowOutsideWorktree ? {} : { worktree: ctx.worktree }),
     warningSink,
-    signal: ctx.abort
+    signal: ctx.abort,
+    scope: ctx.pluginScope
   })
   let pythonPath: string | undefined
   let pythonPathError: string | undefined

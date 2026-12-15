@@ -88,6 +88,7 @@ export const ipynbLspTool = tool({
           worktree: context.worktree,
           allowOutsideWorktree: pluginOpts.allowOutsideWorktree === true,
           options: pluginOpts,
+          scope: context.pluginScope,
           resolvePython: input.operation !== "materialize",
           assertReadPermission: async (canonicalPath) => {
             if (canonicalPath !== approvedPath) {
@@ -114,10 +115,11 @@ export const ipynbLspTool = tool({
       }
       if (input.operation === "materialize") {
         context.abort.throwIfAborted()
-        const materializeLspPaths = await permissionAliases(absolute, [
-          context.directory,
-          context.worktree
-        ])
+        const materializeLspPaths = await permissionAliases(
+          absolute,
+          [context.directory, context.worktree],
+          { scope: context.pluginScope }
+        )
         try {
           await context.ask({
             permission: "lsp",
@@ -133,10 +135,11 @@ export const ipynbLspTool = tool({
           })
         }
         const virtualPath = materializedPath(absolute, context.directory)
-        const sidecarPaths = await permissionAliases(virtualPath, [
-          context.directory,
-          context.worktree
-        ])
+        const sidecarPaths = await permissionAliases(
+          virtualPath,
+          [context.directory, context.worktree],
+          { scope: context.pluginScope }
+        )
         try {
           await context.ask({
             permission: "edit",
@@ -194,10 +197,11 @@ export const ipynbLspTool = tool({
           }
         }
       }
-      const lspPaths = await permissionAliases(absolute, [
-        context.directory,
-        context.worktree
-      ])
+      const lspPaths = await permissionAliases(
+        absolute,
+        [context.directory, context.worktree],
+        { scope: context.pluginScope }
+      )
       try {
         await context.ask({
           permission: "lsp",
@@ -229,10 +233,11 @@ export const ipynbLspTool = tool({
         pyrightBinary !== undefined &&
         !lspPaths.includes(pyrightBinary)
       ) {
-        const binaryPaths = await permissionAliases(pyrightBinary, [
-          context.directory,
-          context.worktree
-        ])
+        const binaryPaths = await permissionAliases(
+          pyrightBinary,
+          [context.directory, context.worktree],
+          { scope: context.pluginScope }
+        )
         try {
           await context.ask({
             permission: "lsp",
@@ -269,10 +274,11 @@ export const ipynbLspTool = tool({
       }
       const tempFile = diagnosticTempPath(absolute)
       const fallbackTemp = diagnosticFallbackTempPath(absolute)
-      const tempPaths = await permissionAliases(tempFile, [
-        context.directory,
-        context.worktree
-      ])
+      const tempPaths = await permissionAliases(
+        tempFile,
+        [context.directory, context.worktree],
+        { scope: context.pluginScope }
+      )
       try {
         await context.ask({
           permission: "edit",
@@ -287,10 +293,11 @@ export const ipynbLspTool = tool({
           cause: err
         })
       }
-      const fallbackPaths = await permissionAliases(fallbackTemp, [
-        context.directory,
-        context.worktree
-      ])
+      const fallbackPaths = await permissionAliases(
+        fallbackTemp,
+        [context.directory, context.worktree],
+        { scope: context.pluginScope }
+      )
       const result = await diagnoseNotebook({
         filePath: absolute,
         document,

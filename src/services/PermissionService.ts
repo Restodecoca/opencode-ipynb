@@ -21,20 +21,38 @@ const reportUnlessMissing = (
 
 export interface AliasResolutionOptions {
   readonly warningSink?: WarningSink | undefined
+  readonly scope?: object | undefined
 }
 
-const approvedAliasRegistry = new Map<string, Set<string>>()
+const defaultAliasRegistry = new Map<string, Set<string>>()
+const scopedAliasRegistry = new WeakMap<object, Map<string, Set<string>>>()
 const MAX_ALIAS_REGISTRY = 2_048
 
-export const clearPermissionAliases = (): void => {
-  approvedAliasRegistry.clear()
+const aliasRegistryFor = (scope?: object): Map<string, Set<string>> => {
+  if (scope === undefined) return defaultAliasRegistry
+  let registry = scopedAliasRegistry.get(scope)
+  if (registry === undefined) {
+    registry = new Map()
+    scopedAliasRegistry.set(scope, registry)
+  }
+  return registry
+}
+
+export const clearPermissionAliases = (scope?: object): void => {
+  if (scope === undefined) {
+    defaultAliasRegistry.clear()
+    return
+  }
+  scopedAliasRegistry.delete(scope)
 }
 
 export const recordPermissionAlias = (
   canonical: string,
   requested: string,
-  base: string
+  base: string,
+  scope?: object
 ): void => {
+  const registry = aliasRegistryFor(scope)
   const key = path.resolve(canonical)
   const absoluteRequested = path.isAbsolute(requested)
     ? path.resolve(requested)
@@ -43,14 +61,14 @@ export const recordPermissionAlias = (
   const relative = path.relative(base, absoluteRequested)
   if (relative.length > 0 && relative !== ".") values.add(relative)
   if (!path.isAbsolute(requested)) values.add(requested)
-  let aliases = approvedAliasRegistry.get(key)
+  let aliases = registry.get(key)
   if (aliases === undefined) {
-    if (approvedAliasRegistry.size >= MAX_ALIAS_REGISTRY) {
-      const oldest = approvedAliasRegistry.keys().next().value
-      if (oldest !== undefined) approvedAliasRegistry.delete(oldest)
+    if (registry.size >= MAX_ALIAS_REGISTRY) {
+      const oldest = registry.keys().next().value
+      if (oldest !== undefined) registry.delete(oldest)
     }
     aliases = new Set()
-    approvedAliasRegistry.set(key, aliases)
+    registry.set(key, aliases)
   }
   for (const value of values) {
     if (value === key) continue
@@ -94,6 +112,7 @@ export const permissionAliases = async (
   options: AliasResolutionOptions = {}
 ): Promise<ReadonlyArray<string>> => {
   const sink = options.warningSink
+  const registry = aliasRegistryFor(options.scope)
   const base = bases[0] ?? process.cwd()
   const absolute = path.isAbsolute(filePath)
     ? filePath
@@ -108,7 +127,7 @@ export const permissionAliases = async (
   addWithSlashes(absolute)
   if (resolved !== absolute) addWithSlashes(resolved)
   for (const candidate of [absolute, resolved]) {
-    const recorded = approvedAliasRegistry.get(path.resolve(candidate))
+    const recorded = registry.get(path.resolve(candidate))
     if (recorded === undefined) continue
     for (const alias of recorded) addWithSlashes(alias)
   }
@@ -160,7 +179,8 @@ const build = (
     aliases: (filePath) =>
       Effect.promise(() =>
         permissionAliases(filePath, [ctx.directory, ctx.worktree], {
-          warningSink: sink
+          warningSink: sink,
+          scope: ctx.pluginScope
         })
       ),
     ask: (req) =>

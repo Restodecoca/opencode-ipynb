@@ -36,7 +36,7 @@ export const assertReadPermission = async (
   const patterns = await permissionAliases(absolute, [
     context.directory,
     context.worktree
-  ], { warningSink: context.warningSink })
+  ], { warningSink: context.warningSink, scope: context.pluginScope })
   try {
     await context.ask({
       permission: "read",
@@ -51,9 +51,19 @@ export const assertReadPermission = async (
       cause: error
     })
   }
-  recordPermissionAlias(canonical, filePath, context.directory)
+  recordPermissionAlias(
+    canonical,
+    filePath,
+    context.directory,
+    context.pluginScope
+  )
   if (identity !== undefined) {
-    recordReadIdentity(canonical, identity.dev, identity.ino)
+    recordReadIdentity(
+      canonical,
+      identity.dev,
+      identity.ino,
+      context.pluginScope
+    )
   }
   return canonical
 }

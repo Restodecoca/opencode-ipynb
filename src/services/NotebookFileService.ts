@@ -40,6 +40,7 @@ export interface NotebookFileServiceOptions {
   readonly worktree?: string
   readonly warningSink?: WarningSink | undefined
   readonly signal?: AbortSignal | undefined
+  readonly scope?: object | undefined
 }
 
 const locateTemp = async (
@@ -277,6 +278,7 @@ const buildFileService = (
   const worktree = options.worktree
   const warningSink = options.warningSink
   const abortSignal = options.signal
+  const scope = options.scope
   const assertNotAborted = (): void => {
     if (abortSignal?.aborted === true) {
       throw new NotebookValidationError({
@@ -393,7 +395,8 @@ const buildFileService = (
               })
             }
             const expectedIdentity =
-              consumeReadIdentity(target) ?? consumeReadIdentity(openedReal)
+              consumeReadIdentity(target, scope) ??
+              consumeReadIdentity(openedReal, scope)
             if (
               expectedIdentity !== undefined &&
               opened.dev !== 0 &&

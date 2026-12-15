@@ -13,6 +13,7 @@ export interface LoadDocumentContext {
   readonly options: PluginOptions
   readonly resolvePython?: boolean
   readonly assertReadPermission?: (canonicalPath: string) => Promise<void>
+  readonly scope?: object | undefined
 }
 
 export const loadNotebookDocument = async (
@@ -30,11 +31,12 @@ export const loadNotebookDocument = async (
   const canonical = await realpathWithRetry(absolute).catch(() => absolute)
   await context.assertReadPermission?.(canonical)
   const notebook = await runToolEffect(
-    makeNotebookFileService(
-      context.allowOutsideWorktree === true
+    makeNotebookFileService({
+      ...(context.allowOutsideWorktree === true
         ? {}
-        : { worktree: context.worktree }
-    ).read(canonical)
+        : { worktree: context.worktree }),
+      ...(context.scope === undefined ? {} : { scope: context.scope })
+    }).read(canonical)
   )
   const notebookUri = pathToFileURL(canonical).href
   let pythonPath: string | undefined

@@ -87,7 +87,8 @@ const plugin: Plugin.Plugin = {
           directory: location.directory,
           worktree: location.worktree,
           allowOutsideWorktree: effectiveOptions.allowOutsideWorktree === true,
-          options: effectiveOptions
+          options: effectiveOptions,
+          scope: context
         },
         filePath
       )
@@ -184,10 +185,11 @@ const plugin: Plugin.Plugin = {
             document.filePath,
             location.directory
           )
-          const sidecarPaths = await permissionAliases(sidecar, [
-            location.directory,
-            location.worktree
-          ])
+          const sidecarPaths = await permissionAliases(
+            sidecar,
+            [location.directory, location.worktree],
+            { scope: context }
+          )
           await context.permission.assert({
             sessionID: event.sessionID,
             agent: event.agent,
@@ -237,18 +239,21 @@ const plugin: Plugin.Plugin = {
           document.filePath
         const tempFile = diagnosticTempPath(document.filePath)
         const fallbackTemp = diagnosticFallbackTempPath(document.filePath)
-        const tempPaths = await permissionAliases(tempFile, [
-          location.directory,
-          location.worktree
-        ])
-        const fallbackPaths = await permissionAliases(fallbackTemp, [
-          location.directory,
-          location.worktree
-        ])
-        const lspPaths = await permissionAliases(document.filePath, [
-          location.directory,
-          location.worktree
-        ])
+        const tempPaths = await permissionAliases(
+          tempFile,
+          [location.directory, location.worktree],
+          { scope: context }
+        )
+        const fallbackPaths = await permissionAliases(
+          fallbackTemp,
+          [location.directory, location.worktree],
+          { scope: context }
+        )
+        const lspPaths = await permissionAliases(
+          document.filePath,
+          [location.directory, location.worktree],
+          { scope: context }
+        )
         try {
           await context.permission.assert({
             sessionID: event.sessionID,
@@ -438,8 +443,8 @@ const plugin: Plugin.Plugin = {
             )
         )
       } finally {
-        clearPermissionAliases()
-        clearReadIdentities()
+        clearPermissionAliases(context)
+        clearReadIdentities(context)
         for (const warning of sink.drain()) {
           console.warn(
             `[opencode-ipynb] ${warning.source}: ${warning.message}` +
