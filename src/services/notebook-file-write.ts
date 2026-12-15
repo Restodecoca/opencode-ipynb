@@ -30,7 +30,7 @@ import {
 import { MAX_NOTEBOOK_BYTES } from "../utils/limits.js"
 import { replaceFile } from "../utils/atomic-replace.js"
 import { afterRenameHook, beforeRenameHook } from "../utils/rename-hook.js"
-import type { WriteOutcome } from "./notebook-file-types.js"
+import type { WriteOutcome } from "./NotebookFileService.js"
 import {
   isMissingPath,
   locateTemp,

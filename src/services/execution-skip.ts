@@ -1,7 +1,7 @@
 import type { CellRaw } from "../domain/cell.js"
 import { cellSource, type NotebookRaw } from "../domain/notebook.js"
 import type { RunResponse } from "../domain/execution.js"
-import type { ExecutionRequest } from "./execution-types.js"
+import type { ExecutionRequest } from "./NotebookExecutionService.js"
 
 export const skipReasonForCell = (cell: CellRaw): string | undefined => {
   if (cell.cell_type !== "code") return undefined
