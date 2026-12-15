@@ -143,6 +143,17 @@
   `THIRD_PARTY_NOTICES.md` now lists every bundled dependency and the tarball
   smoke test fails if `tsc` is unavailable instead of silently skipping the
   consumer typecheck.
+- Plugin and V2 registration disposal is idempotent under concurrent cleanup;
+  metadata progress failures reach the warning sink; batch dependency probes
+  settle immediately when abort races listener setup; warm kernels classify
+  fatal errors only by explicit protocol ename and reserve in-flight accounting
+  before lookup returns; the Windows parent watchdog configures kernel32 ctypes
+  signatures. Python sanitization preserves backslash-continued lines before
+  magic-like tokens, Lean extraction accepts `local`/`scoped` modifiers, and
+  release gates enforce each required check's policy `app_id`. The ast-grep
+  rules also reject `console.error`, synchronous child processes,
+  `eval`/`new Function`, `process.exit`, and `any`/`never` casts in `src/`;
+  coverage gates now require 90 % aggregate and a 70 % per-file line floor.
 - Release gates require the tagged commit to be on the default-branch history
   (`identical`/`behind`) and branch protection pins the GitHub Actions app id;
   coverage enumerates `src/` from the repository root; the tarball ships
