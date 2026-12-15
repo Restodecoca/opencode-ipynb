@@ -1,7 +1,12 @@
 import { pathToFileURL } from "node:url"
 import type { PluginOptions } from "./plugin-options.js"
 import { probePythonPath } from "./plugin-options.js"
-import { buildNotebookVirtualDocument, type NotebookVirtualDocument } from "./lsp.js"
+import {
+  buildNotebookVirtualDocument,
+  defaultNotebookCellUri,
+  type NotebookVirtualDocument
+} from "./lsp.js"
+import type { NotebookRaw } from "./domain/notebook.js"
 import { makeNotebookFileService, makePathService } from "./services/index.js"
 import { realpathOrUndefined } from "./utils/realpath.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
@@ -18,10 +23,17 @@ export interface LoadDocumentContext {
   readonly warningSink?: WarningSink | undefined
 }
 
-export const loadNotebookDocument = async (
+export interface NotebookDocumentModel {
+  readonly filePath: string
+  readonly notebook: NotebookRaw
+  readonly notebookUri: string
+  readonly pythonPath?: string | undefined
+}
+
+export const loadNotebookModel = async (
   context: LoadDocumentContext,
   filePath: string
-): Promise<NotebookVirtualDocument> => {
+): Promise<NotebookDocumentModel> => {
   const paths = makePathService({
     directory: context.directory,
     worktree: context.worktree,
@@ -63,10 +75,31 @@ export const loadNotebookDocument = async (
       )
     }
   }
-  return buildNotebookVirtualDocument(notebook, {
+  return {
     filePath: canonical,
+    notebook,
     notebookUri,
-    cellUri: (cellIndex) => `${notebookUri}#cell=${cellIndex}`,
     ...(pythonPath === undefined ? {} : { pythonPath })
-  })
+  }
 }
+
+export const documentFromNotebookModel = (
+  model: NotebookDocumentModel
+): NotebookVirtualDocument =>
+  buildNotebookVirtualDocument(model.notebook, {
+    filePath: model.filePath,
+    notebookUri: model.notebookUri,
+    cellUri: (cellIndex) =>
+      defaultNotebookCellUri(
+        model.notebookUri,
+        model.notebook.cells[cellIndex]!,
+        cellIndex
+      ),
+    ...(model.pythonPath === undefined ? {} : { pythonPath: model.pythonPath })
+  })
+
+export const loadNotebookDocument = async (
+  context: LoadDocumentContext,
+  filePath: string
+): Promise<NotebookVirtualDocument> =>
+  documentFromNotebookModel(await loadNotebookModel(context, filePath))

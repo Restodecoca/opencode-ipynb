@@ -123,9 +123,15 @@ exact OS boundaries are recorded in `docs/assurance.md`.
 
 The notebook is never sent to pyright as JSON. `src/lsp.ts` builds one virtual
 Python document from code cells, and `toCellPosition`/`toVirtualPosition` map
-positions both ways.
+positions both ways. It also builds LSP 3.17 `notebookDocument` snapshots
+(`buildNotebookDocument`) with stable cell URIs from nbformat cell ids
+(`defaultNotebookCellUri`, falling back to cell index), and computes
+`didChangeNotebookDocument` diffs (`diffNotebookDocuments`) that reopen/close
+only added/removed cell documents and send text changes only for cells whose
+text differs; the RPC exposes that snapshot as `notebookDocument`. Cell ids are
+preserved on virtual cells when present.
 
-There are two consumers:
+There are two virtual-document consumers:
 
 - `src/notebook-diagnostics.ts` runs the pyright CLI on the virtual document,
   filters errors, maps them to cells, and formats a wrapper-compatible block
@@ -146,6 +152,9 @@ There are two consumers:
 `ipynb_lsp` diagnostics is a built-in fallback; materialization is deliberately
 a two-step workflow (`ipynb_lsp` → external `lsp`) because OpenCode 2 has no
 native LSP runtime and the external plugin only understands real files.
+Third-party notebook-aware servers can consume `notebookDocument` snapshots
+and `diffNotebookDocuments` changes over the RPC instead of the concatenated
+file.
 
 ## Options and precedence
 
@@ -194,7 +203,10 @@ in-flight requests). `range` and `from` executions reuse the warm kernel too;
   and CI runs the same gates plus platform and package checks.
 - Custom tool names cannot use OpenCode's native edit renderer; the plugin
   keeps edit results concise instead of shipping a renderer patch.
-- Materialization is file-based, not LSP 3.17 notebook synchronization.
+- Materialization for the external `lsp` tool is file-based; the RPC exposes
+  LSP 3.17 notebook snapshots and cell-level diffs for notebook-aware clients,
+  while the built-in pyright CLI diagnostics still analyze the whole virtual
+  file.
 
 ## Coordinate systems
 

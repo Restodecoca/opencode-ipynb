@@ -11,7 +11,11 @@ import {
   probePyrightCommand,
   sanitizeNotebookText
 } from "./notebook-diagnostics.js"
-import { loadNotebookDocument } from "./load-document.js"
+import {
+  documentFromNotebookModel,
+  loadNotebookModel
+} from "./load-document.js"
+import { buildNotebookDocument } from "./lsp.js"
 import {
   clearPermissionAliases,
   permissionAliases
@@ -90,12 +94,12 @@ const plugin: Plugin.Plugin = {
       directory: context.location.directory,
       worktree: context.location.project.directory
     }
-    const loadDocument = (
+    const loadModel = (
       filePath: string,
       location: typeof pluginLocation = pluginLocation,
       warningSink?: WarningSink
     ) =>
-      loadNotebookDocument(
+      loadNotebookModel(
         {
           directory: location.directory,
           worktree: location.worktree,
@@ -106,7 +110,13 @@ const plugin: Plugin.Plugin = {
         },
         filePath
       )
+    const loadDocument = async (
+      filePath: string,
+      location: typeof pluginLocation = pluginLocation,
+      warningSink?: WarningSink
+    ) => documentFromNotebookModel(await loadModel(filePath, location, warningSink))
 
+    const notebookVersions = new Map<string, number>()
     const rpcRegistration = await context.rpc.register(NotebookRpc, {
       document: async (input, rpcContext) => {
         try {
@@ -116,6 +126,34 @@ const plugin: Plugin.Plugin = {
           return {
             ...document,
             sanitizedText: sanitizeNotebookText(document)
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          const tag = (error as { _tag?: string } | undefined)?._tag
+          if (tag === "PathOutsideWorktree") {
+            return rpcContext.error("outside_worktree", message, { message })
+          }
+          if (tag === "NotebookNotFound") {
+            return rpcContext.error("not_found", message, { message })
+          }
+          return rpcContext.error("invalid_notebook", message, { message })
+        }
+      },
+      notebookDocument: async (input, rpcContext) => {
+        try {
+          const model = await loadModel((input as { filePath: string }).filePath)
+          const version = (notebookVersions.get(model.filePath) ?? 0) + 1
+          notebookVersions.set(model.filePath, version)
+          const snapshot = buildNotebookDocument(model.notebook, {
+            filePath: model.filePath,
+            notebookUri: model.notebookUri,
+            version,
+            ...(model.pythonPath === undefined ? {} : { pythonPath: model.pythonPath })
+          })
+          return {
+            filePath: model.filePath,
+            notebookDocument: snapshot.notebookDocument,
+            cellTextDocuments: snapshot.cellTextDocuments
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -476,6 +514,7 @@ const plugin: Plugin.Plugin = {
               )
           )
         } finally {
+          notebookVersions.clear()
           clearPermissionAliases(context)
           clearReadIdentities(context)
           logPluginWarnings(sink.drain())

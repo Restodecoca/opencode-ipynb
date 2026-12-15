@@ -798,6 +798,61 @@ describe("LSP integration", () => {
         }
       ])
 
+      const firstNotebook = (await rpc?.handlers.notebookDocument?.(
+        { filePath: file },
+        {}
+      )) as {
+        filePath: string
+        notebookDocument: {
+          uri: string
+          notebookType: string
+          version: number
+          cells: Array<{ kind: number; document: { uri: string } }>
+        }
+        cellTextDocuments: Array<{
+          uri: string
+          languageId: string
+          version: number
+          text: string
+        }>
+      }
+      expect(firstNotebook.filePath).toBe(fs.realpathSync(file))
+      expect(firstNotebook.notebookDocument).toEqual({
+        uri: notebookUri,
+        notebookType: "jupyter-notebook",
+        version: 1,
+        cells: [
+          { kind: 1, document: { uri: `${notebookUri}#cell=0` } },
+          { kind: 2, document: { uri: `${notebookUri}#cell=1` } },
+          { kind: 2, document: { uri: `${notebookUri}#cell=2` } }
+        ]
+      })
+      expect(firstNotebook.cellTextDocuments).toEqual([
+        {
+          uri: `${notebookUri}#cell=0`,
+          languageId: "markdown",
+          version: 1,
+          text: "# Title"
+        },
+        {
+          uri: `${notebookUri}#cell=1`,
+          languageId: "python",
+          version: 1,
+          text: "x = 1\nprint(x)"
+        },
+        {
+          uri: `${notebookUri}#cell=2`,
+          languageId: "python",
+          version: 1,
+          text: "y = 2"
+        }
+      ])
+      const secondNotebook = (await rpc?.handlers.notebookDocument?.(
+        { filePath: file },
+        {}
+      )) as { notebookDocument: { version: number } }
+      expect(secondNotebook.notebookDocument.version).toBe(2)
+
       const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
       const sidecar = await materializeVirtualDocument(
         buildNotebookVirtualDocument(
@@ -1203,6 +1258,7 @@ describe("RPC document errors", () => {
     const cleanup = await plugin.setup(context as never)
     const dispose = typeof cleanup === "function" ? cleanup : async () => {}
     const document = setup.rpc[0]!.handlers.document!
+    const notebookDocument = setup.rpc[0]!.handlers.notebookDocument!
     const errors: Array<{ code: string; message: string; data: unknown }> = []
     const rpcContext = {
       error: (code: string, message: string, data: unknown) => {
@@ -1214,7 +1270,8 @@ describe("RPC document errors", () => {
       dir,
       cleanup: dispose,
       errors,
-      call: (filePath: string) => document({ filePath }, rpcContext)
+      call: (filePath: string) => document({ filePath }, rpcContext),
+      callNotebook: (filePath: string) => notebookDocument({ filePath }, rpcContext)
     }
   }
 
@@ -1265,6 +1322,44 @@ describe("RPC document errors", () => {
       })
       expect(rpc.errors[0]?.code).toBe("invalid_notebook")
       expect(rpc.errors[0]?.data).toEqual({ message: rpc.errors[0]?.message })
+    } finally {
+      await rpc.cleanup()
+      fs.rmSync(rpc.dir, { recursive: true, force: true })
+    }
+  })
+
+  it("maps notebookDocument errors to the same portable RPC codes", async () => {
+    const rpc = await setupRpc()
+    try {
+      const outside = await rpc.callNotebook(
+        path.join(rpc.dir, "..", "outside.ipynb")
+      )
+      expect(outside).toEqual({
+        error: "outside_worktree",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      const missing = await rpc.callNotebook(
+        path.join(rpc.dir, "missing.ipynb")
+      )
+      expect(missing).toEqual({
+        error: "not_found",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      const brokenFile = path.join(rpc.dir, "broken.ipynb")
+      fs.writeFileSync(brokenFile, "{not json")
+      const broken = await rpc.callNotebook(brokenFile)
+      expect(broken).toEqual({
+        error: "invalid_notebook",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      expect(rpc.errors.map((error) => error.code)).toEqual([
+        "outside_worktree",
+        "not_found",
+        "invalid_notebook"
+      ])
     } finally {
       await rpc.cleanup()
       fs.rmSync(rpc.dir, { recursive: true, force: true })

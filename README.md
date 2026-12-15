@@ -204,14 +204,15 @@ Most limits live in `src/utils/limits.ts`; the traceback cap is fixed in `src/fo
 
 The plugin does not ship or require a language server, but it exposes a stable, provider-agnostic bridge so an OpenCode LSP or a third-party plugin can consume notebook edits.
 
-The compatibility model is the **file-based virtual document** used by jupyter-lsp, jedi-language-server, Ruff, and Pyrefly: code cells are concatenated into one virtual source file, and positions are mapped back to `(cellIndex, line, character)`. Clients that implement LSP 3.17 `notebookDocument` synchronization can build on the per-cell `text`/`uri` fields; they still need to supply notebook type, versions, and stable cell identity themselves.
+The compatibility model is the **file-based virtual document** used by jupyter-lsp, jedi-language-server, Ruff, and Pyrefly: code cells are concatenated into one virtual source file, and positions are mapped back to `(cellIndex, line, character)`. For clients that implement LSP 3.17 `notebookDocument` synchronization, the plugin also exposes notebook snapshots and cell-level change diffs: stable cell URIs use the nbformat 4.5 cell `id` when present (otherwise the 0-based cell index), so notebook-aware servers can receive only the changed cell text and structure instead of reanalyzing a whole concatenated file.
 
-- `opencode-ipynb/lsp` exports `buildNotebookVirtualDocument()` plus `toCellPosition()` / `toVirtualPosition()` / `makePositionMapper()`. The document also carries `languageId`, `fileExtension`, `kernelName`, and the configured `pythonPath` so a client can select the right environment (including a conda or uv environment) before starting pyright/pylsp/jedi.
+- `opencode-ipynb/lsp` exports `buildNotebookVirtualDocument()`, `buildNotebookDocument()`, `diffNotebookDocuments()`, and `defaultNotebookCellUri()` plus `toCellPosition()` / `toVirtualPosition()` / `makePositionMapper()`. The virtual document also carries `languageId`, `fileExtension`, `kernelName`, and the configured `pythonPath` so a client can select the right environment (including a conda or uv environment) before starting pyright/pylsp/jedi. `buildNotebookDocument()` returns LSP 3.17-compatible `notebookDocument` and `cellTextDocuments` open params (including markdown/raw cells unless `includeMarkdown: false`), and `diffNotebookDocuments(previous, next)` returns a `didChangeNotebookDocument` payload with structural `didOpen`/`didClose` entries only for added/removed cell documents and full `textContent` updates only for cells whose text changed.
 - The `opencode-ipynb` RPC contract (`opencode-ipynb/rpc`) exposes:
   - `document({ filePath })` → `{ filePath, notebookUri, languageId, fileExtension, kernelName, pythonPath, text, sanitizedText, cells }`
+  - `notebookDocument({ filePath })` → `{ filePath, notebookDocument, cellTextDocuments }` with a per-plugin monotonic document version for LSP 3.17 sync
   - `changed({ filePath })` → emitted after tools that modify the notebook (`ipynb_edit`, cell insert/delete/move, `ipynb_create`, `ipynb_import`, `ipynb_clean`, output clearing, and `ipynb_run` when `save` is not `false`).
 
-The RPC document is client-facing and is not routed through model tool permissions; it resolves relative paths against the plugin location, so callers should pass absolute paths when sessions live elsewhere. A third-party server plugin can subscribe to `changed`, call `document`, and feed `sanitizedText` to pyright/jedi (`text` is the raw concatenation; `sanitizedText` blanks IPython magics and `?`/`!!` help syntax). The per-cell `text`/`uri` fields are a starting point for an LSP 3.17 notebook client, which remains responsible for notebook/cell versions and stable cell identity.
+The RPC document is client-facing and is not routed through model tool permissions; it resolves relative paths against the plugin location, so callers should pass absolute paths when sessions live elsewhere. A third-party server plugin can subscribe to `changed`, call `document`, and feed `sanitizedText` to pyright/jedi (`text` is the raw concatenation; `sanitizedText` blanks IPython magics and `?`/`!!` help syntax). For notebook-aware servers, keep the previous `notebookDocument` snapshot, call `notebookDocument` on `changed`, and pass `buildNotebookDocument(...)` as `notebookDocument/didOpen` and `diffNotebookDocuments(previous, next).change` as `notebookDocument/didChange`; the server receives only changed cell documents and text.
 
 The plugin also ships a small built-in consumer so diagnostics are useful without a third-party plugin:
 
@@ -248,16 +249,25 @@ lsp({ operation: "goToDefinition", path: "...", line: 10, character: 12 })
 The result is a normal LSP location (for the virtual file, e.g. `opencode-ipynb-lsp-4f2c1a9b7d3e5f60.py:10:5`); use the cell map to report it as `[cell 1, line 2:5]`. Coordinate contract: tool `cellIndex` is 0-based; the external `lsp` tool's line/character are 1-based; `metadata.notebookDiagnostics` and RPC cells are 0-based LSP positions; the `metadata.cells` start/end lines from `materialize` are 1-based for the external tool (cell indices remain 0-based). The same works for `findReferences`, `documentSymbol`, and the other operations supported by that plugin. The cell map contains code cells only. Materialized files are refreshed automatically after plugin notebook edits (`ipynb_*`); edits made outside the plugin require re-running `materialize`. `ipynb_edit` changes that add or remove source lines, and `ipynb_cell_insert`, `ipynb_cell_delete`, or `ipynb_cell_move`, shift code-cell line numbers. Re-run `materialize` after any such edit if you need an updated cell map. Sidecars are removed when the plugin unloads, so run `materialize` and the `lsp` calls in the same session. Add `opencode-ipynb-lsp-*.py` to `.gitignore` (this repository already does).
 
 ```ts
+import { diffNotebookDocuments } from "opencode-ipynb/lsp"
 import { NotebookRpc } from "opencode-ipynb/rpc"
 
 export default {
   id: "my-notebook-lsp",
   async setup(ctx: any) {
     const notebook = ctx.rpc(NotebookRpc)
+    const snapshots = new Map()
     notebook.events.on("changed", async (event) => {
-      const doc = await notebook.document({ filePath: event.data.filePath })
-      // Analyze doc.sanitizedText as a virtual .py file, then map diagnostics back with
-      // the exported position helpers; or use doc.cells with notebook sync.
+      const filePath = event.data.filePath
+      const next = await notebook.notebookDocument({ filePath })
+      const previous = snapshots.get(next.filePath)
+      snapshots.set(next.filePath, next)
+      if (previous === undefined) {
+        // send notebookDocument/didOpen with next.notebookDocument and next.cellTextDocuments
+        return
+      }
+      const { change } = diffNotebookDocuments(previous, next)
+      // send notebookDocument/didChange with next.notebookDocument.uri, next.notebookDocument.version, change
     })
   }
 }
@@ -265,7 +275,7 @@ export default {
 
 Conda itself does not provide a notebook language server. `conda-lsp`/YAML language servers target conda/YAML files, not Python cells. Use conda or uv to select the interpreter (`pythonPath`/`kernelName`) and a Python language server for the code. Do not add `.ipynb` to pyright's `extensions`: pyright must receive the virtual `.py` text, not the notebook JSON.
 
-Known limitations of the virtual-document model: the whole notebook is re-analyzed when any cell changes; Python-bodied cell magics (`%%time`, `%%capture`) keep their body, while shell/non-Python cell magics are blanked; shell assignment forms (`x = !ls`) are not analyzed; top-level `await` and kernel-only state are not understood by static servers; diagnostics may differ from runtime behavior.
+Known limitations of these LSP models: the built-in pyright CLI diagnostics and the file-based materialized sidecar still analyze the whole concatenated notebook on any code change; use the `notebookDocument` snapshot/diff path with a notebook-aware server to get cell-level updates (the server then decides how much to reanalyze). Python-bodied cell magics (`%%time`, `%%capture`) keep their body, while shell/non-Python cell magics are blanked in `sanitizedText`; shell assignment forms (`x = !ls`) are not analyzed; top-level `await` and kernel-only state are not understood by static servers; diagnostics may differ from runtime behavior.
 
 ## Python execution
 

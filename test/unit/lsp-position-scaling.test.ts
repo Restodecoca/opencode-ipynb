@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import {
+  buildNotebookDocument,
   buildNotebookVirtualDocument,
+  diffNotebookDocuments,
   toCellPosition,
   toVirtualPosition,
   type NotebookLike
@@ -55,6 +57,42 @@ describe("position mapping scale", () => {
       }
     }
     expect(toVirtualPosition(document, CELLS, 0, 0)).toBeUndefined()
+    expect(cpuMsSince(started)).toBeLessThan(500)
+  })
+
+  it("diffs a large notebook by sending only changed cell content", () => {
+    const cells = Array.from({ length: 5_000 }, (_, index) => ({
+      id: `cell-${index}`,
+      cell_type: "code",
+      source: `value_${index} = ${index}`
+    }))
+    const previousNotebook = {
+      metadata: { language_info: { name: "python" } },
+      cells
+    } as unknown as NotebookLike
+    const nextNotebook = {
+      metadata: { language_info: { name: "python" } },
+      cells: cells.map((cell, index) =>
+        index === 2_500 ? { ...cell, source: "value_2500 = changed" } : cell
+      )
+    } as unknown as NotebookLike
+    const previous = buildNotebookDocument(previousNotebook, {
+      notebookUri: "file:///notebook.ipynb",
+      version: 1
+    })
+    const next = buildNotebookDocument(nextNotebook, {
+      notebookUri: "file:///notebook.ipynb",
+      version: 2
+    })
+    const started = process.cpuUsage()
+    const change = diffNotebookDocuments(previous, next)
+    expect(change.change.cells?.structure).toBeUndefined()
+    expect(change.change.cells?.textContent).toEqual([
+      {
+        document: { uri: "file:///notebook.ipynb#cell=cell-2500" },
+        changes: [{ text: "value_2500 = changed" }]
+      }
+    ])
     expect(cpuMsSince(started)).toBeLessThan(500)
   })
 })

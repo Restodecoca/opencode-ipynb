@@ -78,6 +78,17 @@
   platform paths (no untagged root addon; the loader rejects unsupported
   platforms clearly). Windows arm64 is intentionally unsupported.
 
+### LSP notebook synchronization
+
+- Added LSP 3.17 `notebookDocument` support: `buildNotebookDocument` builds
+  snapshots with stable cell URIs from nbformat cell ids (fallback index),
+  `diffNotebookDocuments` emits structural `didOpen`/`didClose` changes only for
+  added/removed cell documents and full `textContent` updates only for changed
+  cells, and the RPC exposes `notebookDocument({ filePath })` with monotonic
+  per-plugin versions while `document`/`changed` remain compatible. Built-in
+  pyright CLI diagnostics and external file materialization remain whole-file
+  fallbacks; notebook-aware servers can consume the cell-level sync path.
+
 ### Tooling and assurance
 
 - Removed the separate specification-model and proof tooling, its CI job, and

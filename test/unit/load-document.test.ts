@@ -92,6 +92,26 @@ describe("loadNotebookDocument pythonPath", () => {
     }
   })
 
+  it("uses stable cell ids in virtual cell URIs when present", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-cellid-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        ...notebook,
+        cells: [{ ...notebook.cells[0], id: "cell id" }]
+      })
+    )
+    try {
+      const doc = await loadNotebookDocument(context(dir, {}), file)
+      const notebookUri = pathToFileURL(fs.realpathSync(file)).href
+      expect(doc.cells[0]?.id).toBe("cell id")
+      expect(doc.cells[0]?.uri).toBe(`${notebookUri}#cell=cell%20id`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("returns the canonical notebook path for an alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-alias-"))
     const file = path.join(dir, process.platform === "win32" ? "Real.ipynb" : "real.ipynb")
