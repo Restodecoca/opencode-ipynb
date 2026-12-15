@@ -295,6 +295,79 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("refuses a symlink when noFollowFinal is requested", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-nofollow-"))
+    const target = path.join(worktree, "target.txt")
+    const link = path.join(worktree, "link.txt")
+    fs.writeFileSync(target, "ORIGINAL")
+    fs.symlinkSync(target, link)
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    try {
+      const result = await Effect.runPromiseExit(
+        pathSvc.writeFileSafe(link, "NEW", { noFollowFinal: true })
+      )
+      expect(result._tag).toBe("Failure")
+      expect(fs.readFileSync(target, "utf8")).toBe("ORIGINAL")
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("wraps unexpected temp-file write failures as NotebookWriteError", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-error-"))
+    const target = path.join(worktree, "notes.md")
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    const original = fs.promises.open
+    const spy = spyOn(fs.promises, "open").mockImplementation((async (
+      candidate: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (path.basename(String(candidate)).endsWith(".tmp")) {
+        throw Object.assign(new Error("simulated disk failure"), { code: "EIO" })
+      }
+      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
+        candidate,
+        ...rest
+      )
+    }) as unknown as typeof fs.promises.open)
+    try {
+      const result = await Effect.runPromiseExit(
+        pathSvc.writeFileSafe(target, "content")
+      )
+      expect(result._tag).toBe("Failure")
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses to overwrite a directory", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-dir-"))
+    const target = path.join(worktree, "dir")
+    fs.mkdirSync(target)
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform
+    })
+    try {
+      const result = await Effect.runPromiseExit(
+        pathSvc.writeFileSafe(target, "NEW")
+      )
+      expect(result._tag).toBe("Failure")
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("writes through a symlink whose target stays inside the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-safe-"))
     const target = path.join(worktree, "target.txt")
