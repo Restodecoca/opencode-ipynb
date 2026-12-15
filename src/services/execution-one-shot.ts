@@ -40,7 +40,9 @@ export const runPython = (
             detached: process.platform !== "win32"
           }
         )
-        child.stdin.on("error", () => {})
+        child.stdin.on("error", (error) => {
+          warningSink?.add(warningFrom("cleanup", error, "writing to python runner stdin"))
+        })
         const stdoutChunks: Buffer[] = []
         const stderrChunks: Buffer[] = []
         let stdoutBytes = 0

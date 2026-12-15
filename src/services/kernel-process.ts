@@ -65,7 +65,6 @@ export const spawnKernelProcess = (
         stdio: ["pipe", "pipe", "pipe"]
       }
     )
-    proc.stdin?.on("error", () => {})
     const startedAt = Date.now()
     const readyDeferred = createDeferred<void, PythonRunnerError>()
     const state: KernelState = {
@@ -93,6 +92,10 @@ export const spawnKernelProcess = (
       startedAt,
       shutdownRequestId: undefined
     }
+
+    proc.stdin?.on("error", (error) => {
+      options.record(state, warningFrom("cleanup", error, "writing to kernel stdin"))
+    })
 
     const handleLine = (line: string): void => {
       if (!line.trim()) return
