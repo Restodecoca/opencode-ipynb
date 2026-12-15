@@ -212,7 +212,7 @@ const runPython = (
         })
         child.on("close", (code) => {
           clearTimeout(timer)
-          if (forceTimer !== undefined) {
+          if (forceTimer !== undefined && process.platform !== "win32") {
             signalTree("SIGKILL", notifyKill)
           }
           cleanup()

@@ -31,7 +31,7 @@ export const killWindowsTree = (
       report(error)
     })
     child.on("exit", (code, signal) => {
-      if (!failed && code !== 0) {
+      if (!failed && code !== 0 && code !== 128) {
         report(
           new Error(
             `taskkill exited with code ${code === null ? "null" : code}` +

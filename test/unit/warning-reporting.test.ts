@@ -316,6 +316,68 @@ describe("PathService.writeFileSafe > mode probing", () => {
   })
 })
 
+describe("windows.killWindowsTree > exit codes", () => {
+  it.skipIf(process.platform === "win32")("silently ignores taskkill exit 128 for a missing process", async () => {
+    const root = makeTmpDir("ipynb-taskkill-128-")
+    const previousSystemRoot = process.env.SystemRoot
+    const previousWindir = process.env.WINDIR
+    const bin = path.join(root, "System32")
+    fs.mkdirSync(bin, { recursive: true })
+    const marker = path.join(root, "done")
+    const script = path.join(bin, "taskkill.exe")
+    fs.writeFileSync(
+      script,
+      `#!/bin/sh\n: > ${JSON.stringify(marker)}\nexit 128\n`
+    )
+    fs.chmodSync(script, 0o755)
+    process.env.SystemRoot = root
+    delete process.env.WINDIR
+    const sink = makeWarningSink()
+    try {
+      killWindowsTree(4242, sink)
+      const deadline = Date.now() + 3_000
+      while (!fs.existsSync(marker) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(fs.existsSync(marker)).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(sink.drain()).toEqual([])
+    } finally {
+      if (previousSystemRoot === undefined) delete process.env.SystemRoot
+      else process.env.SystemRoot = previousSystemRoot
+      if (previousWindir === undefined) delete process.env.WINDIR
+      else process.env.WINDIR = previousWindir
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("reports other non-zero taskkill exits", async () => {
+    const root = makeTmpDir("ipynb-taskkill-fail-")
+    const previousSystemRoot = process.env.SystemRoot
+    const previousWindir = process.env.WINDIR
+    const bin = path.join(root, "System32")
+    fs.mkdirSync(bin, { recursive: true })
+    const script = path.join(bin, "taskkill.exe")
+    fs.writeFileSync(script, "#!/bin/sh\nexit 1\n")
+    fs.chmodSync(script, 0o755)
+    process.env.SystemRoot = root
+    delete process.env.WINDIR
+    const sink = makeWarningSink()
+    try {
+      killWindowsTree(4242, sink)
+      const warnings = await waitForWarnings(sink.drain)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]?.message).toContain("taskkill exited with code 1")
+    } finally {
+      if (previousSystemRoot === undefined) delete process.env.SystemRoot
+      else process.env.SystemRoot = previousSystemRoot
+      if (previousWindir === undefined) delete process.env.WINDIR
+      else process.env.WINDIR = previousWindir
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("windows.killWindowsTree > spawn failures", () => {
   it.skipIf(process.platform === "win32")("reports a taskkill process that could not be started", async () => {
     const sink = makeWarningSink()

@@ -145,12 +145,15 @@ const killProcessTree = (
   kernelPid?: number,
   notify?: (error: unknown) => void
 ): void => {
-  killPidTree(kernelPid, signal, notify)
-  if (proc.pid === undefined) return
   if (process.platform === "win32") {
-    killWindowsTree(proc.pid, notify)
+    const pids = new Set<number>()
+    if (kernelPid !== undefined && kernelPid > 1) pids.add(kernelPid)
+    if (proc.pid !== undefined && proc.pid > 1) pids.add(proc.pid)
+    for (const pid of pids) killWindowsTree(pid, notify)
     return
   }
+  killPidTree(kernelPid, signal, notify)
+  if (proc.pid === undefined) return
   try {
     process.kill(-proc.pid, signal)
   } catch {
@@ -948,9 +951,21 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
             options?.signal?.addEventListener("abort", onAbort, { once: true })
             cleanupAbort = () =>
               options?.signal?.removeEventListener("abort", onAbort)
+            let payload: string
             try {
-              const payload =
+              payload =
                 JSON.stringify({ ...request, filePath: kernelPath, id, nonce }) + "\n"
+            } catch (err) {
+              cleanupRequest()
+              reject(
+                new PythonRunnerError({
+                  message: "failed to serialize warm kernel request",
+                  detail: err instanceof Error ? err.message : String(err)
+                })
+              )
+              return
+            }
+            try {
               const stdin = state.proc.stdin
               if (!stdin || !stdin.writable) {
                 cleanupRequest()

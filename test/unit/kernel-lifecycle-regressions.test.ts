@@ -162,6 +162,8 @@ setTimeout(() => {
         })
       )
       expect(malformed._tag).toBe("Failure")
+      expect(manager.isRunning(file)).toBe(true)
+      expect(manager.list()).toHaveLength(1)
 
       const controller = new AbortController()
       const slow = Effect.runPromiseExit(
