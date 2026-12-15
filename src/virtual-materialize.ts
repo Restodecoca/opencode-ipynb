@@ -220,6 +220,7 @@ const writeSidecar = async (
     writeDir,
     `${SIDECAR_PREFIX}${randomBytes(6).toString("hex")}.tmp`
   )
+  const extraCleanup: string[] = []
   try {
     const handle = await fsp.open(temp, "wx", 0o600)
     try {
@@ -265,6 +266,7 @@ const writeSidecar = async (
       if (freshTarget !== safeTarget) {
         const moved = path.join(freshDir, path.basename(temp))
         await fsp.rename(temp, moved)
+        extraCleanup.push(moved)
         await replaceFile(moved, freshTarget, sink)
         writtenTarget = freshTarget
       } else {
@@ -337,9 +339,11 @@ const writeSidecar = async (
       await visiblePath(target, writtenTarget, sink)
     )
   } catch (error) {
-    await fsp.rm(temp, { force: true }).catch((cleanupError: unknown) => {
-      sink?.add(warningFrom("temp-unlink", cleanupError, `left ${temp}`))
-    })
+    for (const candidate of new Set([temp, ...extraCleanup])) {
+      await fsp.rm(candidate, { force: true }).catch((cleanupError: unknown) => {
+        sink?.add(warningFrom("temp-unlink", cleanupError, `left ${candidate}`))
+      })
+    }
     throw error
   } finally {
     await stable?.close().catch((error: unknown) => {
@@ -511,7 +515,7 @@ export const hasMaterializedDocument = async (
     }
     return undefined
   })
-  return stat !== undefined
+  return stat !== undefined && !stat.isDirectory()
 }
 
 export const cleanupVirtualDocuments = async (

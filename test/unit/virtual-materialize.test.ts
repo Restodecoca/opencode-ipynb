@@ -377,6 +377,7 @@ describe("virtual notebook materialization", () => {
       await expect(materializeVirtualDocument(document, dir)).rejects.toThrow(
         "Refusing to replace a directory"
       )
+      await expect(hasMaterializedDocument(dir, file)).resolves.toBe(false)
       expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
