@@ -42,6 +42,7 @@ export type {
 export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShape => {
   const states = new Map<string, KernelState>()
   const canonicalAliases = new Map<string, string>()
+  const activeSpawns = new Set<Promise<KernelState>>()
   let disposed = false
 
   const forgetState = (filePath: string): void => {
@@ -198,11 +199,41 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     if (existing && !existing.alive) {
       forgetState(filePath)
     }
-    const state = await spawnKernel(filePath, runtime, request.kernel)
-    states.set(filePath, state)
-    writeInit(state, request)
-    state.inflight += 1
-    return state
+    const operation = (async (): Promise<KernelState> => {
+      const spawned = await spawnKernel(filePath, runtime, request.kernel)
+      if (disposed) {
+        spawned.readyResolved = true
+        if (spawned.alive) {
+          killProcessTree(spawned.proc, "SIGKILL", spawned.kernelPid, killFailure(spawned))
+          await new Promise<void>((resolve) => {
+            if (!spawned.alive) {
+              resolve()
+              return
+            }
+            const timer = setTimeout(resolve, 1_000)
+            timer.unref?.()
+            spawned.proc.once("close", () => {
+              clearTimeout(timer)
+              resolve()
+            })
+          })
+        }
+        throw new PythonRunnerError({
+          message: "kernel manager was disposed",
+          detail: `filePath=${filePath}`
+        })
+      }
+      states.set(filePath, spawned)
+      writeInit(spawned, request)
+      spawned.inflight += 1
+      return spawned
+    })()
+    activeSpawns.add(operation)
+    try {
+      return await operation
+    } finally {
+      activeSpawns.delete(operation)
+    }
   }
 
   const sendShutdown = (state: KernelState): Promise<void> =>
@@ -323,6 +354,10 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     if (expectedState !== undefined && state !== expectedState) return
     if (expectedState !== undefined && (state.pending.size > 0 || state.inflight > 0)) return
     forgetState(filePath)
+    await terminateState(state)
+  }
+
+  const terminateState = async (state: KernelState): Promise<void> => {
     if (!state.alive) return
     await sendShutdown(state)
     if (state.alive) {
@@ -432,6 +467,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   const disposeAll = (): Effect.Effect<void, never> =>
     Effect.promise(async () => {
       disposed = true
+      await Promise.allSettled([...activeSpawns])
       await disposeStates()
     })
 
@@ -440,6 +476,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       disposed = true
       while (
         activeExecutions > 0 ||
+        activeSpawns.size > 0 ||
         Array.from(states.values()).some(
           (state) => state.pending.size > 0 || state.inflight > 0
         )

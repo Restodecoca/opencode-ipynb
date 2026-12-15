@@ -5,7 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { setAfterRenameHook } from "../../src/utils/rename-hook.js"
+import { setAfterRenameHook } from "../native-write-hooks.js"
 
 const notebook = (source: string): string =>
   `${JSON.stringify(

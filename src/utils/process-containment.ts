@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
-import { statSync } from "node:fs"
 import * as path from "node:path"
+import { isExecutableFile } from "./fs-probe.js"
 
 export type ContainmentMode =
   | "linux-pidns"
@@ -11,10 +11,9 @@ export type ContainmentMode =
 const findExecutable = (name: string): string | undefined => {
   const pathValue = process.env.PATH ?? ""
   for (const entry of pathValue.split(path.delimiter)) {
-    if (entry.length === 0) continue
+    if (entry.length === 0 || !path.isAbsolute(entry)) continue
     const candidate = path.join(entry, name)
-    const info = statSync(candidate, { throwIfNoEntry: false })
-    if (info?.isFile() === true) return candidate
+    if (isExecutableFile(candidate)) return candidate
   }
   return undefined
 }

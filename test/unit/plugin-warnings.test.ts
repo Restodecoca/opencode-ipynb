@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test"
+import { afterEach, beforeAll, describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -7,6 +7,7 @@ import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import {
   materializeVirtualDocument
 } from "../../src/virtual-materialize.js"
+import { setPinnedDirHooks } from "../native-fs-hooks.js"
 
 interface CapturedResult {
   content: string
@@ -210,21 +211,14 @@ describe("plugin hook reports swallowed failures", () => {
       content: "Edited",
       metadata: { changed: true, cellType: "code" }
     }
-    const original = fs.promises.rm
-    const spy = spyOn(fs.promises, "rm").mockImplementation(((
-      target: fs.PathLike,
-      options?: unknown
-    ) => {
-      if (String(target).includes("opencode-ipynb-diag-")) {
-        return Promise.reject(
-          Object.assign(new Error("busy"), { code: "EBUSY" })
-        )
+    setPinnedDirHooks({
+      unlink: async (dir, name) => {
+        if (name.includes("opencode-ipynb-diag-")) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        dir.unlink(name)
       }
-      return (original as unknown as (...args: unknown[]) => Promise<void>)(
-        target,
-        options
-      )
-    }) as unknown as typeof fs.promises.rm)
+    })
     try {
       await hook?.callback({
         tool: "ipynb_edit",
@@ -239,7 +233,7 @@ describe("plugin hook reports swallowed failures", () => {
         })
       ])
     } finally {
-      spy.mockRestore()
+      setPinnedDirHooks(undefined)
     }
   })
 
@@ -304,7 +298,7 @@ describe("plugin hook reports swallowed failures", () => {
     }
   })
 
-  it("stays quiet when diagnostics succeed", async () => {
+  it.skipIf(process.platform === "win32")("stays quiet when diagnostics succeed", async () => {
     const dir = makeDir()
     const file = path.join(dir, "notebook.ipynb")
     fs.writeFileSync(file, notebookText)

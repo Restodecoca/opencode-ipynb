@@ -15,9 +15,9 @@ import { samePhysicalPath } from "../helpers.js"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { DEFAULT_NOTEBOOK_FORMAT } from "../../src/utils/json.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
-import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
+import { setPinnedDirHooks } from "../native-fs-hooks.js"
 
-import { sidecarCleanupOps } from "../../src/virtual-materialize-cleanup.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -664,16 +664,15 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     fs.writeFileSync(file, JSON.stringify(notebook))
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     const materialized = await materializeVirtualDocument(document, dir)
-    const original = sidecarCleanupOps.unlink
-    const spy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
-      async (dir, name) => {
+    setPinnedDirHooks({
+      unlink: async (dir, name) => {
         if (name.includes(path.basename(materialized.path))) {
           throw Object.assign(new Error("busy"), { code: "EBUSY" })
         }
-        return original(dir, name)
+        dir.unlink(name)
       }
-    )
-    restore.push(() => spy.mockRestore())
+    })
+    restore.push(() => setPinnedDirHooks(undefined))
     const sink = makeWarningSink()
     try {
       await cleanupVirtualDocuments(dir, { warningSink: sink })
@@ -690,24 +689,15 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-legacy-"))
     const legacy = path.join(dir, ".opencode", "ipynb-lsp")
     fs.mkdirSync(legacy, { recursive: true })
-    const original = fs.promises.readdir
-    const spy = spyOn(fs.promises, "readdir").mockImplementation(((
-      target: fs.PathLike,
-      options?: unknown
-    ) => {
-      // Same as above: the legacy directory is listed through its resolved
-      // spelling, so match the physical directory.
-      if (samePhysicalPath(String(target), legacy)) {
-        return Promise.reject(
-          Object.assign(new Error("denied"), { code: "EACCES" })
-        )
+    setPinnedDirHooks({
+      list: async (target) => {
+        if (samePhysicalPath(target.dirPath(), legacy)) {
+          throw Object.assign(new Error("denied"), { code: "EACCES" })
+        }
+        return target.list()
       }
-      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(
-        target,
-        options
-      )
-    }) as unknown as typeof fs.promises.readdir)
-    restore.push(() => spy.mockRestore())
+    })
+    restore.push(() => setPinnedDirHooks(undefined))
     const sink = makeWarningSink()
     try {
       await cleanupVirtualDocuments(dir, { warningSink: sink })
@@ -726,22 +716,15 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     fs.writeFileSync(file, JSON.stringify(notebook))
     const pyright = writeScript(dir, "fake-pyright", '#!/bin/sh\necho \'{"generalDiagnostics":[]}\'\n')
     const temp = diagnosticTempPath(file)
-    const original = fs.promises.rm
-    const spy = spyOn(fs.promises, "rm").mockImplementation(((
-      target: fs.PathLike,
-      options?: unknown
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(temp)) {
-        return Promise.reject(
-          Object.assign(new Error("busy"), { code: "EBUSY" })
-        )
+    setPinnedDirHooks({
+      unlink: async (dir, name) => {
+        if (name === path.basename(temp)) {
+          throw Object.assign(new Error("busy"), { code: "EBUSY" })
+        }
+        dir.unlink(name)
       }
-      return (original as unknown as (...args: unknown[]) => Promise<void>)(
-        target,
-        options
-      )
-    }) as unknown as typeof fs.promises.rm)
-    restore.push(() => spy.mockRestore())
+    })
+    restore.push(() => setPinnedDirHooks(undefined))
     try {
       const result = await diagnoseNotebook({
         filePath: file,

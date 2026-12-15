@@ -201,7 +201,7 @@ export const relativeSidecarPath = (
   ) {
     return undefined
   }
-  return relative
+  return relative.split(path.sep).join("/")
 }
 
 export const resolveLeaseSidecarPath = (
@@ -263,7 +263,32 @@ const validateLease = (value: unknown, expectedToken: string): SidecarLease | un
   }
 }
 
-export const writeOwnedLease = async (
+const leaseLocks = new Map<string, Promise<void>>()
+
+const withLeaseLock = async <T>(
+  key: string,
+  task: () => Promise<T>
+): Promise<T> => {
+  const previous = leaseLocks.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = previous.then(
+    () => gate,
+    () => gate
+  )
+  leaseLocks.set(key, tail)
+  await previous
+  try {
+    return await task()
+  } finally {
+    release()
+    if (leaseLocks.get(key) === tail) leaseLocks.delete(key)
+  }
+}
+
+const writeOwnedLeaseUnlocked = async (
   rootReal: string,
   identity: OwnerIdentity,
   entries: ReadonlyArray<SidecarLeaseEntry>,
@@ -301,6 +326,16 @@ export const writeOwnedLease = async (
     return false
   }
 }
+
+export const writeOwnedLease = (
+  rootReal: string,
+  identity: OwnerIdentity,
+  entries: ReadonlyArray<SidecarLeaseEntry>,
+  sink: WarningSink | undefined
+): Promise<boolean> =>
+  withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), () =>
+    writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
+  )
 
 export const readOwnerLeases = async (
   rootReal: string,
@@ -383,7 +418,7 @@ export const readOwnerLeases = async (
   return loaded
 }
 
-export const removeLeaseFile = async (
+const removeLeaseFileUnlocked = async (
   file: string,
   sink: WarningSink | undefined
 ): Promise<boolean> => {
@@ -397,28 +432,37 @@ export const removeLeaseFile = async (
   }
 }
 
+export const removeLeaseFile = (
+  file: string,
+  sink: WarningSink | undefined
+): Promise<boolean> =>
+  withLeaseLock(path.resolve(file), () => removeLeaseFileUnlocked(file, sink))
+
 export const syncScopeLease = async (
   scope: object,
   rootReal: string,
   sink: WarningSink | undefined
 ): Promise<void> => {
   const identity = await ownerIdentityFor(scope, sink)
-  const tracked = activeSidecars.get(scope)?.get(rootReal)
-  const entries: SidecarLeaseEntry[] = []
-  if (tracked !== undefined) {
-    for (const [safeTarget, hash] of tracked) {
-      const base = path.basename(safeTarget)
-      if (!SIDECAR_FILE.test(base) && !QUARANTINE_FILE.test(base)) continue
-      const relative = relativeSidecarPath(rootReal, safeTarget)
-      if (relative === undefined) continue
-      entries.push({ path: relative, hash })
+  const file = leaseFileForToken(rootReal, identity.token)
+  await withLeaseLock(path.resolve(file), async () => {
+    const tracked = activeSidecars.get(scope)?.get(rootReal)
+    const entries: SidecarLeaseEntry[] = []
+    if (tracked !== undefined) {
+      for (const [safeTarget, hash] of tracked) {
+        const base = path.basename(safeTarget)
+        if (!SIDECAR_FILE.test(base) && !QUARANTINE_FILE.test(base)) continue
+        const relative = relativeSidecarPath(rootReal, safeTarget)
+        if (relative === undefined) continue
+        entries.push({ path: relative, hash })
+      }
     }
-  }
-  if (entries.length === 0) {
-    await removeLeaseFile(leaseFileForToken(rootReal, identity.token), sink)
-    return
-  }
-  await writeOwnedLease(rootReal, identity, entries, sink)
+    if (entries.length === 0) {
+      await removeLeaseFileUnlocked(file, sink)
+      return
+    }
+    await writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
+  })
 }
 
 export const isLeaseOwnerAlive = async (

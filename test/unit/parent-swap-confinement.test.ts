@@ -7,7 +7,7 @@ import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
 import { makePathService } from "../../src/services/PathService.js"
-import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const fsp = fs.promises
 

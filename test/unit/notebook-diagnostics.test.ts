@@ -1,6 +1,5 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
-import { constants as fsConstants } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
@@ -15,6 +14,7 @@ import {
   scavengeStaleDiagnosticTemps
 } from "../../src/diagnostic-temp.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const notebook = {
   metadata: {
@@ -52,25 +52,29 @@ EOF
 
 describe("notebook diagnostics", () => {
 
-  it("recreates an owned temp exclusively so a swapped Windows link is not followed", async () => {
+  it("replaces a stale owned temp atomically without truncating it when rename fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-exclusive-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     const temp = diagnosticTempPath(file)
     fs.writeFileSync(temp, "stale")
     fs.chmodSync(temp, 0o600)
-    const original = fs.promises.open
-    let flags: number | undefined
-    const spy = spyOn(fs.promises, "open").mockImplementation(((
-      target: fs.PathLike,
-      openFlags: string | number,
-      ...rest: unknown[]
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(temp) && typeof openFlags === "number") {
-        flags = openFlags
-      }
-      return (original as unknown as (...args: unknown[]) => Promise<unknown>)(target, openFlags, ...rest)
-    }) as unknown as typeof fs.promises.open)
+    setBeforeRenameHook(() => {
+      throw Object.assign(new Error("refused before rename"), { code: "EIO" })
+    })
+    try {
+      const refused = await diagnoseNotebook({
+        filePath: file,
+        document,
+        tempFilePath: temp,
+        ownedTempFile: true,
+        pyrightPath: path.join(dir, "missing-pyright")
+      })
+      expect(refused.skipped).toBe("temp-unwritable")
+      expect(fs.readFileSync(temp, "utf8")).toBe("stale")
+    } finally {
+      setBeforeRenameHook(undefined)
+    }
     try {
       const result = await diagnoseNotebook({
         filePath: file,
@@ -80,13 +84,46 @@ describe("notebook diagnostics", () => {
         pyrightPath: path.join(dir, "missing-pyright")
       })
       expect(result.skipped).toBe("pyright-not-found")
-      expect(flags).toBeDefined()
-      expect((flags! & fsConstants.O_EXCL) !== 0).toBe(true)
-      expect((flags! & fsConstants.O_TRUNC) !== 0).toBe(false)
       expect(fs.existsSync(temp)).toBe(false)
     } finally {
-      spy.mockRestore()
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("does not follow a parent directory swapped for a symlink", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-swap-out-"))
+    const sub = path.join(root, "sub")
+    const parked = path.join(root, "sub-parked")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "notebook.ipynb")
+    fs.writeFileSync(file, "{}")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    let swapped = false
+    setBeforeRenameHook(() => {
+      if (!swapped) {
+        swapped = true
+        fs.renameSync(sub, parked)
+        fs.symlinkSync(outside, sub)
+      }
+    })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        ownedTempFile: true,
+        pyrightPath: path.join(root, "missing-pyright")
+      })
+      expect(swapped).toBe(true)
+      expect(result.skipped).toBe("temp-unwritable")
+      expect(fs.readdirSync(outside)).toEqual([])
+      expect(
+        fs.readdirSync(parked).filter((entry) => entry.startsWith("opencode-ipynb-diag-"))
+      ).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
     }
   })
 
@@ -1159,21 +1196,13 @@ exit 1
     fs.writeFileSync(file, "{}")
     const temp = path.join(dir, "caller-owned.py")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
-    const originalWrite = fs.promises.writeFile
-    const writeSpy = spyOn(fs.promises, "writeFile").mockImplementation((async (
-      target: fs.PathLike,
-      data: unknown,
-      options?: unknown
-    ) => {
-      if (path.resolve(String(target)) === path.resolve(temp)) {
+    let created = false
+    setBeforeRenameHook((target) => {
+      if (!created && path.resolve(target) === path.resolve(temp)) {
+        created = true
         fs.writeFileSync(temp, "external writer")
       }
-      return (originalWrite as unknown as (...args: unknown[]) => Promise<void>)(
-        target,
-        data,
-        options
-      )
-    }) as unknown as typeof fs.promises.writeFile)
+    })
     try {
       const result = await diagnoseNotebook({
         filePath: file,
@@ -1185,7 +1214,7 @@ exit 1
       expect(result.skipped).toBe("temp-unwritable")
       expect(fs.readFileSync(temp, "utf8")).toBe("external writer")
     } finally {
-      writeSpy.mockRestore()
+      setBeforeRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

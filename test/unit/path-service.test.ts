@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { makePathService } from "../../src/services/PathService.js"
-import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 

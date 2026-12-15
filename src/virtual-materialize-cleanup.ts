@@ -36,134 +36,221 @@ import {
   type SidecarLeaseEntry
 } from "./virtual-materialize-lease.js"
 
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
+
+type SidecarRemoval = "removed" | "skipped" | "failed"
+
 const cleanupLegacyDirectory = async (
   rootReal: string,
   sink: WarningSink | undefined
 ): Promise<void> => {
   const directory = path.join(rootReal, LEGACY_DIRECTORY)
-  const stat = await fsp.lstat(directory).catch((error: unknown) => {
+  const notify = (context: string, error: unknown): void => {
+    sink?.add(warningFrom("sidecar-cleanup", error, context))
+  }
+  let rootDir: NativePinnedDirectory
+  try {
+    rootDir = await openPinnedDirectoryNative(rootReal, rootReal, { notify })
+  } catch (error) {
     if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${directory}`))
+      notify(`inspecting ${directory}`, error)
     }
-    return undefined
-  })
-  if (stat === undefined) return
-  if (stat.isSymbolicLink()) {
-    await fsp.rm(directory, { force: true })
     return
   }
-  const real = await fsp.realpath(directory).catch((error: unknown) => {
-    if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${directory}`))
+  let opencodeDir: NativePinnedDirectory | undefined
+  let legacyDir: NativePinnedDirectory | undefined
+  try {
+    let opencodeStat: NativeStat
+    try {
+      opencodeStat = await rootDir.stat(".opencode")
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${directory}`))
+      }
+      return
     }
-    return undefined
-  })
-  if (real === undefined || !pathInside(rootReal, real)) {
-    throw new Error(`Refusing to clean a materialized directory outside the worktree`)
-  }
-  const now = Date.now()
-  const entries = await fsp.readdir(real, { withFileTypes: true }).catch((error: unknown) => {
-    sink?.add(warningFrom("sidecar-cleanup", error, `listing ${real}`))
-    return []
-  })
-  await Promise.all(
-    entries
-      .filter(
-        (entry) =>
-          entry.isFile() &&
-          (LEGACY_FILE.test(entry.name) || entry.name.endsWith(".tmp"))
+    if (opencodeStat.isSymbolicLink) {
+      throw new Error(`Refusing to clean a materialized directory outside the worktree`)
+    }
+    if (!opencodeStat.isDirectory) return
+    try {
+      opencodeDir = await openPinnedDirectoryNative(
+        rootReal,
+        path.join(rootReal, ".opencode"),
+        { notify }
       )
-      .map(async (entry) => {
-        const file = path.join(real, entry.name)
-        const info = await fsp.stat(file).catch((error: unknown) => {
-          if (!isMissingPathError(error)) {
-            sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
-          }
-          return undefined
-        })
-        if (info !== undefined && now - info.mtimeMs > MAX_AGE_MS) {
-          await fsp.rm(file, { force: true }).catch((error: unknown) => {
-            sink?.add(warningFrom("sidecar-cleanup", error, `removing ${file}`))
-          })
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${directory}`))
+      }
+      return
+    }
+    let legacyStat: NativeStat
+    try {
+      legacyStat = await opencodeDir.stat("ipynb-lsp")
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${directory}`))
+      }
+      return
+    }
+    if (legacyStat.isSymbolicLink) {
+      await opencodeDir.unlink("ipynb-lsp")
+      return
+    }
+    if (!legacyStat.isDirectory) return
+    legacyDir = await openPinnedDirectoryNative(rootReal, directory, { notify })
+    const now = Date.now()
+    let entries: ReadonlyArray<string>
+    try {
+      entries = await legacyDir.list()
+    } catch (error) {
+      sink?.add(warningFrom("sidecar-cleanup", error, `listing ${directory}`))
+      entries = []
+    }
+    for (const name of entries) {
+      if (!LEGACY_FILE.test(name) && !name.endsWith(".tmp")) continue
+      const file = path.join(directory, name)
+      let info: NativeStat
+      try {
+        info = await legacyDir.stat(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
         }
-      })
-  )
-  await fsp.rmdir(real).catch((error: unknown) => {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== "ENOTEMPTY" && code !== "ENOENT") {
-      sink?.add(warningFrom("sidecar-cleanup", error, `removing ${real}`))
+        continue
+      }
+      if (!info.isFile || now - info.mtimeMs <= MAX_AGE_MS) continue
+      try {
+        await legacyDir.unlink(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          sink?.add(warningFrom("sidecar-cleanup", error, `removing ${file}`))
+        }
+      }
     }
-  })
-  await fsp.rmdir(path.dirname(real)).catch((error: unknown) => {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== "ENOTEMPTY" && code !== "ENOENT") {
-      sink?.add(
-        warningFrom("sidecar-cleanup", error, `removing ${path.dirname(real)}`)
-      )
+    legacyDir.close()
+    legacyDir = undefined
+    try {
+      await opencodeDir.removeDir("ipynb-lsp")
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "ENOTEMPTY" && code !== "ENOENT") {
+        sink?.add(warningFrom("sidecar-cleanup", error, `removing ${directory}`))
+      }
     }
-  })
-}
-
-type SidecarRemoval = "removed" | "skipped" | "failed"
-
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
-
-export const sidecarCleanupOps = {
-  stat: async (dir: NativePinnedDirectory, name: string): Promise<NativeStat> =>
-    dir.stat(name),
-  read: async (dir: NativePinnedDirectory, name: string): Promise<Buffer> =>
-    dir.read(name),
-  rename: async (
-    dir: NativePinnedDirectory,
-    oldName: string,
-    newName: string,
-    replace: boolean
-  ): Promise<void> => {
-    dir.rename(oldName, newName, replace)
-  },
-  unlink: async (dir: NativePinnedDirectory, name: string): Promise<void> => {
-    dir.unlink(name)
+    opencodeDir.close()
+    opencodeDir = undefined
+    try {
+      await rootDir.removeDir(".opencode")
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code !== "ENOTEMPTY" && code !== "ENOENT") {
+        sink?.add(
+          warningFrom("sidecar-cleanup", error, `removing ${path.dirname(directory)}`)
+        )
+      }
+    }
+  } finally {
+    for (const [label, dir] of [
+      ["legacy", legacyDir],
+      ["opencode", opencodeDir],
+      ["root", rootDir]
+    ] as const) {
+      if (dir === undefined) continue
+      try {
+        dir.close()
+      } catch (error) {
+        sink?.add(
+          warningFrom("sidecar-cleanup", error, `closing ${label} directory handle`)
+        )
+      }
+    }
   }
 }
+
+type PinnedSidecarRead =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "skipped" }
+  | { readonly kind: "failed" }
 
 const readPinnedSidecar = async (
   dir: NativePinnedDirectory,
   name: string,
   displayPath: string,
   sink: WarningSink | undefined
-): Promise<string | undefined> => {
+): Promise<PinnedSidecarRead> => {
   let stat: NativeStat
   try {
-    stat = await sidecarCleanupOps.stat(dir, name)
+    stat = await dir.stat(name)
   } catch (error) {
-    if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${displayPath}`))
-    }
-    return undefined
+    if (isMissingPathError(error)) return { kind: "skipped" }
+    sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${displayPath}`))
+    return { kind: "failed" }
   }
   if (stat.isDirectory) {
-    throw new Error(`Refusing to replace a directory: ${displayPath}`)
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error("refusing to remove a directory sidecar entry"),
+        displayPath
+      )
+    )
+    return { kind: "failed" }
   }
-  if (!stat.isFile || stat.nlink > 1 || stat.size > MAX_NOTEBOOK_BYTES) {
-    return undefined
+  if (!stat.isFile) {
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error("refusing a non-regular sidecar entry"),
+        displayPath
+      )
+    )
+    return { kind: "skipped" }
+  }
+  if (stat.nlink > 1) {
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error("refusing a hardlinked sidecar entry"),
+        displayPath
+      )
+    )
+    return { kind: "skipped" }
+  }
+  if (stat.size > MAX_NOTEBOOK_BYTES) {
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error(`sidecar entry exceeds ${MAX_NOTEBOOK_BYTES} bytes`),
+        displayPath
+      )
+    )
+    return { kind: "skipped" }
   }
   let bytes: Buffer
   try {
-    bytes = await sidecarCleanupOps.read(dir, name)
+    bytes = await dir.read(name)
   } catch (error) {
-    if (!isMissingPathError(error)) {
-      sink?.add(warningFrom("sidecar-cleanup", error, `reading ${displayPath}`))
-    }
-    return undefined
+    if (isMissingPathError(error)) return { kind: "skipped" }
+    sink?.add(warningFrom("sidecar-cleanup", error, `reading ${displayPath}`))
+    return { kind: "failed" }
   }
   if (bytes.length > MAX_NOTEBOOK_BYTES || bytes.length !== stat.size) {
-    return undefined
+    sink?.add(
+      warningFrom(
+        "sidecar-cleanup",
+        new Error("sidecar entry changed while it was being read"),
+        displayPath
+      )
+    )
+    return { kind: "failed" }
   }
   try {
-    return utf8Decoder.decode(bytes)
+    return { kind: "text", text: utf8Decoder.decode(bytes) }
   } catch (error) {
     sink?.add(warningFrom("sidecar-cleanup", error, `decoding ${displayPath}`))
-    return undefined
+    return { kind: "failed" }
   }
 }
 
@@ -202,7 +289,7 @@ const removeSidecarTarget = async (params: {
   try {
     let stat: NativeStat
     try {
-      stat = await sidecarCleanupOps.stat(dir, base)
+      stat = await dir.stat(base)
     } catch (error) {
       if (!isMissingPathError(error)) {
         sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
@@ -211,13 +298,14 @@ const removeSidecarTarget = async (params: {
     }
     if (stat.isDirectory) return "skipped"
     const content = await readPinnedSidecar(dir, base, target, sink)
-    if (content === undefined) return "failed"
-    if (contentHash(content) !== expectedHash) return "skipped"
+    if (content.kind === "skipped") return "skipped"
+    if (content.kind === "failed") return "failed"
+    if (contentHash(content.text) !== expectedHash) return "skipped"
     const quarantineName = `.${base}.${randomBytes(6).toString("hex")}.tmp`
     const quarantine = path.join(parentReal, quarantineName)
     const restoreQuarantine = async (): Promise<boolean> => {
       try {
-        await sidecarCleanupOps.rename(dir, quarantineName, base, false)
+        await dir.rename(quarantineName, base, false)
         return true
       } catch (error) {
         sink?.add(
@@ -247,19 +335,22 @@ const removeSidecarTarget = async (params: {
       }
     }
     try {
-      await sidecarCleanupOps.rename(dir, base, quarantineName, false)
+      await dir.rename(base, quarantineName, false)
     } catch (error) {
       if (isMissingPathError(error)) return "skipped"
       sink?.add(warningFrom("sidecar-cleanup", error, `quarantining ${target}`))
       return "failed"
     }
     const quarantined = await readPinnedSidecar(dir, quarantineName, quarantine, sink)
-    if (quarantined === undefined || contentHash(quarantined) !== expectedHash) {
+    if (
+      quarantined.kind !== "text" ||
+      contentHash(quarantined.text) !== expectedHash
+    ) {
       await restoreQuarantine()
       return "failed"
     }
     try {
-      await sidecarCleanupOps.unlink(dir, quarantineName)
+      await dir.unlink(quarantineName)
     } catch (error) {
       sink?.add(warningFrom("sidecar-cleanup", error, `removing ${quarantine}`))
       await restoreQuarantine()

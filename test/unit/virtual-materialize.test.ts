@@ -12,7 +12,7 @@ import {
   materializedPath,
   refreshMaterializedDocument
 } from "../../src/virtual-materialize.js"
-import { sidecarCleanupOps } from "../../src/virtual-materialize-cleanup.js"
+import { setPinnedDirHooks } from "../native-fs-hooks.js"
 
 const notebook = {
   metadata: {
@@ -154,7 +154,9 @@ describe("virtual notebook materialization", () => {
     try {
       const materialized = await materializeVirtualDocument(document, dir)
       expect(fs.readFileSync(materialized.path, "utf8")).toBe(document.text)
-      expect(fs.statSync(materialized.path).mode & 0o777).toBe(0o600)
+      if (process.platform !== "win32") {
+        expect(fs.statSync(materialized.path).mode & 0o777).toBe(0o600)
+      }
       expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -300,7 +302,6 @@ describe("virtual notebook materialization", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-race-"))
     const fileB = path.join(dir, "b.ipynb")
     const fileC = path.join(dir, "c.ipynb")
-    const originalUnlink = sidecarCleanupOps.unlink
     let release: () => void = () => {}
     const gate = new Promise<void>((resolve) => {
       release = resolve
@@ -309,15 +310,15 @@ describe("virtual notebook materialization", () => {
     const rmEntered = new Promise<void>((resolve) => {
       entered = resolve
     })
-    const spy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
-      async (dir, name) => {
+    setPinnedDirHooks({
+      unlink: async (dir, name) => {
         if (name.includes("opencode-ipynb-lsp-")) {
           entered()
           await gate
         }
-        return originalUnlink(dir, name)
+        dir.unlink(name)
       }
-    )
+    })
     try {
       const b = await materializeVirtualDocument(
         buildNotebookVirtualDocument(notebook, { filePath: fileB }),
@@ -331,13 +332,13 @@ describe("virtual notebook materialization", () => {
       )
       release()
       await cleanup
-      spy.mockRestore()
+      setPinnedDirHooks(undefined)
       expect(fs.existsSync(b.path)).toBe(false)
       expect(fs.existsSync(c.path)).toBe(true)
       await cleanupVirtualDocuments(dir)
       expect(fs.existsSync(c.path)).toBe(false)
     } finally {
-      spy.mockRestore()
+      setPinnedDirHooks(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -521,12 +522,10 @@ describe("virtual notebook materialization", () => {
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       await materializeVirtualDocument(document, root)
-      const originalRename = sidecarCleanupOps.rename
-      const originalUnlink = sidecarCleanupOps.unlink
       let swapped = false
       let quarantineDir = ""
-      const renameSpy = spyOn(sidecarCleanupOps, "rename").mockImplementation(
-        async (dir, from, to, replace) => {
+      setPinnedDirHooks({
+        rename: async (dir, from, to, replace) => {
           if (
             !swapped &&
             to.endsWith(".tmp") &&
@@ -536,22 +535,21 @@ describe("virtual notebook materialization", () => {
             fs.renameSync(sub, parked)
             fs.symlinkSync(outside, sub)
             quarantineDir = fs.realpathSync(parked)
-            return originalRename(dir, from, to, replace)
+            dir.rename(from, to, replace)
+            return
           }
           if (from.endsWith(".tmp") && from.includes("opencode-ipynb-lsp-")) {
             throw Object.assign(new Error("restore refused"), { code: "EPERM" })
           }
-          return originalRename(dir, from, to, replace)
-        }
-      )
-      const rmSpy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
-        async (dir, name) => {
+          dir.rename(from, to, replace)
+        },
+        unlink: async (dir, name) => {
           if (name.endsWith(".tmp")) {
             throw Object.assign(new Error("busy"), { code: "EBUSY" })
           }
-          return originalUnlink(dir, name)
+          dir.unlink(name)
         }
-      )
+      })
       try {
         const sink = makeWarningSink()
         await cleanupVirtualDocuments(root, { warningSink: sink })
@@ -566,16 +564,14 @@ describe("virtual notebook materialization", () => {
         expect(
           fs.readdirSync(parked).filter((entry) => entry.endsWith(".tmp"))
         ).toHaveLength(1)
-        rmSpy.mockRestore()
-        renameSpy.mockRestore()
+        setPinnedDirHooks(undefined)
         await cleanupVirtualDocuments(root)
         expect(
           fs.readdirSync(parked).filter((entry) => entry.endsWith(".tmp"))
         ).toEqual([])
         expect(fs.readdirSync(outside)).toEqual([])
       } finally {
-        rmSpy.mockRestore()
-        renameSpy.mockRestore()
+        setPinnedDirHooks(undefined)
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
@@ -589,24 +585,20 @@ describe("virtual notebook materialization", () => {
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       const materialized = await materializeVirtualDocument(document, dir)
-      const originalUnlink = sidecarCleanupOps.unlink
-      const originalRename = sidecarCleanupOps.rename
-      const rmSpy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
-        async (dir, name) => {
+      setPinnedDirHooks({
+        unlink: async (dir, name) => {
           if (name.endsWith(".tmp")) {
             throw Object.assign(new Error("busy"), { code: "EBUSY" })
           }
-          return originalUnlink(dir, name)
-        }
-      )
-      const renameSpy = spyOn(sidecarCleanupOps, "rename").mockImplementation(
-        async (dir, from, to, replace) => {
+          dir.unlink(name)
+        },
+        rename: async (dir, from, to, replace) => {
           if (from.endsWith(".tmp")) {
             throw Object.assign(new Error("restore refused"), { code: "EPERM" })
           }
-          return originalRename(dir, from, to, replace)
+          dir.rename(from, to, replace)
         }
-      )
+      })
       const sink = makeWarningSink()
       try {
         await cleanupVirtualDocuments(dir, { warningSink: sink })
@@ -618,8 +610,7 @@ describe("virtual notebook materialization", () => {
         const leftovers = fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))
         expect(leftovers).toHaveLength(1)
       } finally {
-        rmSpy.mockRestore()
-        renameSpy.mockRestore()
+        setPinnedDirHooks(undefined)
       }
       await cleanupVirtualDocuments(dir)
       expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
@@ -634,19 +625,18 @@ describe("virtual notebook materialization", () => {
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       const materialized = await materializeVirtualDocument(document, dir)
-      const originalUnlink = sidecarCleanupOps.unlink
-      const spy = spyOn(sidecarCleanupOps, "unlink").mockImplementation(
-        async (dir, name) => {
+      setPinnedDirHooks({
+        unlink: async (dir, name) => {
           if (name.endsWith(".tmp")) {
             fs.writeFileSync(materialized.path, "user content")
           }
-          return originalUnlink(dir, name)
+          dir.unlink(name)
         }
-      )
+      })
       try {
         await cleanupVirtualDocuments(dir)
       } finally {
-        spy.mockRestore()
+        setPinnedDirHooks(undefined)
       }
       expect(fs.readFileSync(materialized.path, "utf8")).toBe("user content")
     } finally {
@@ -739,31 +729,24 @@ describe("virtual notebook materialization", () => {
     }
   })
 
-  it("falls back to fresh directory checks when the pinned directory fd is unavailable", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-fallback-"))
+  it.skipIf(process.platform === "win32")("warns and untracks a replaced non-regular sidecar", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-unsafe-"))
     const file = path.join(dir, "nav.ipynb")
+    const victim = path.join(dir, "victim.py")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
-    const originalOpen = fs.promises.open
-    const openSpy = spyOn(fs.promises, "open").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      if (typeof args[1] === "number") {
-        return Promise.reject(
-          Object.assign(new Error("directory pin unavailable"), { code: "EACCES" })
-        )
-      }
-      return (originalOpen as unknown as (...callArgs: unknown[]) => Promise<unknown>)(
-        ...args
-      )
-    }) as unknown as typeof fs.promises.open)
+    fs.writeFileSync(victim, "keep")
     try {
       const materialized = await materializeVirtualDocument(document, dir)
-      expect(fs.readFileSync(materialized.path, "utf8")).toBe(document.text)
-      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
-      await cleanupVirtualDocuments(dir)
-      expect(fs.existsSync(materialized.path)).toBe(false)
+      fs.rmSync(materialized.path)
+      fs.symlinkSync(victim, materialized.path)
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(dir, { warningSink: sink })
+      expect(fs.readFileSync(victim, "utf8")).toBe("keep")
+      const warnings = sink.drain()
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]?.detail).toContain("non-regular sidecar")
+      expect(fs.existsSync(path.join(dir, ".opencode", "ipynb-lsp", "owners"))).toBe(false)
     } finally {
-      openSpy.mockRestore()
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -983,21 +966,20 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       const materialized = await materializeVirtualDocument(document, dir)
-      const originalRead = sidecarCleanupOps.read
       let failedOnce = false
-      const spy = spyOn(sidecarCleanupOps, "read").mockImplementation(
-        async (dir, name) => {
+      setPinnedDirHooks({
+        read: async (dir, name) => {
           if (!failedOnce && name.endsWith(".tmp")) {
             failedOnce = true
             throw Object.assign(new Error("transient"), { code: "EIO" })
           }
-          return originalRead(dir, name)
+          return dir.read(name)
         }
-      )
+      })
       try {
         await cleanupVirtualDocuments(dir)
       } finally {
-        spy.mockRestore()
+        setPinnedDirHooks(undefined)
       }
       expect(fs.existsSync(materialized.path)).toBe(true)
       await cleanupVirtualDocuments(dir)
@@ -1013,33 +995,28 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     try {
       const materialized = await materializeVirtualDocument(document, dir)
-      const originalRead = sidecarCleanupOps.read
-      const originalRename = sidecarCleanupOps.rename
       let failedRead = false
-      const lstatSpy = spyOn(sidecarCleanupOps, "read").mockImplementation(
-        async (dir, name) => {
+      setPinnedDirHooks({
+        read: async (dir, name) => {
           if (!failedRead && name.endsWith(".tmp")) {
             failedRead = true
             throw Object.assign(new Error("transient"), { code: "EIO" })
           }
-          return originalRead(dir, name)
-        }
-      )
-      const renameSpy = spyOn(sidecarCleanupOps, "rename").mockImplementation(
-        async (dir, from, to, replace) => {
+          return dir.read(name)
+        },
+        rename: async (dir, from, to, replace) => {
           if (from.endsWith(".tmp")) {
             throw Object.assign(new Error("restore refused"), { code: "EPERM" })
           }
-          return originalRename(dir, from, to, replace)
+          dir.rename(from, to, replace)
         }
-      )
+      })
       try {
         await cleanupVirtualDocuments(dir)
         expect(materialized.path).toBeTruthy()
         expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toHaveLength(1)
       } finally {
-        lstatSpy.mockRestore()
-        renameSpy.mockRestore()
+        setPinnedDirHooks(undefined)
       }
       await cleanupVirtualDocuments(dir)
       expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])

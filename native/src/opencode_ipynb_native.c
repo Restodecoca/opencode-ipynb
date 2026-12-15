@@ -12,6 +12,7 @@
 #include <string.h>
 #include <limits.h>
 #ifndef _WIN32
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -206,9 +207,10 @@ static napi_value js_open_root_dir(napi_env env, napi_callback_info info) {
   char *path = NULL;
   if (!get_string(env, argv[0], &path)) return NULL;
   int fd = open_root_dir_impl(path);
+  int open_err = errno;
   free(path);
   if (fd < 0) {
-    throw_errno(env, errno);
+    throw_errno(env, open_err);
     return NULL;
   }
   return make_handle(env, (intptr_t)fd);
@@ -225,7 +227,12 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
+#ifdef F_DUPFD_CLOEXEC
+  int current = fcntl((int)root, F_DUPFD_CLOEXEC, 0);
+#else
   int current = dup((int)root);
+  if (current >= 0) fcntl(current, F_SETFD, FD_CLOEXEC);
+#endif
   if (current < 0) {
     int err = errno;
     free(relative);
@@ -308,9 +315,10 @@ static napi_value js_open_temp(napi_env env, napi_callback_info info) {
   }
   int fd = openat((int)dir, name,
                   O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+  int open_err = errno;
   free(name);
   if (fd < 0) {
-    throw_errno(env, errno);
+    throw_errno(env, open_err);
     return NULL;
   }
   return make_handle(env, (intptr_t)fd);
@@ -330,9 +338,10 @@ static napi_value js_open_existing_at(napi_env env, napi_callback_info info) {
     return js_throw(env, "EINVAL", "invalid file name");
   }
   int fd = openat((int)dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  int open_err = errno;
   free(name);
   if (fd < 0) {
-    throw_errno(env, errno);
+    throw_errno(env, open_err);
     return NULL;
   }
   return make_handle(env, (intptr_t)fd);
@@ -404,7 +413,7 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
     return js_throw(env, "EIO", "negative file size");
   }
   uint64_t raw_size = (uint64_t)st.st_size;
-  if (raw_size >= (uint64_t)SIZE_MAX) {
+  if (raw_size >= ((uint64_t)(size_t)-1)) {
     return js_throw(env, "ENOMEM", "file is too large to read");
   }
   size_t size = (size_t)raw_size;
@@ -495,6 +504,8 @@ static napi_value make_stat_object(napi_env env, const struct stat *info) {
   set_stat_property(env, object, "size", (double)info->st_size);
   set_stat_property(env, object, "nlink", (double)info->st_nlink);
   set_stat_property(env, object, "mode", (double)info->st_mode);
+  set_stat_property(env, object, "uid", (double)info->st_uid);
+  set_stat_property(env, object, "mtimeMs", (double)info->st_mtime * 1000.0);
   set_bool_property(env, object, "isFile", S_ISREG(info->st_mode));
   set_bool_property(env, object, "isDirectory", S_ISDIR(info->st_mode));
   set_bool_property(env, object, "isSymbolicLink", S_ISLNK(info->st_mode));
@@ -531,9 +542,10 @@ static napi_value js_stat_at(napi_env env, napi_callback_info info) {
   }
   struct stat st;
   int rc = fstatat((int)dir, name, &st, AT_SYMLINK_NOFOLLOW);
+  int stat_err = errno;
   free(name);
   if (rc < 0) {
-    throw_errno(env, errno);
+    throw_errno(env, stat_err);
     return NULL;
   }
   return make_stat_object(env, &st);
@@ -616,6 +628,77 @@ static napi_value js_unlink_at(napi_env env, napi_callback_info info) {
   return undefined;
 }
 
+static napi_value js_list_dir(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1) return js_throw(env, "EINVAL", "listDir requires a handle");
+  intptr_t dir = 0;
+  if (!get_handle(env, argv[0], &dir)) return NULL;
+  int fd = openat((int)dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    throw_errno(env, errno);
+    return NULL;
+  }
+  DIR *stream = fdopendir(fd);
+  if (stream == NULL) {
+    int err = errno;
+    close(fd);
+    throw_errno(env, err);
+    return NULL;
+  }
+  napi_value array;
+  napi_create_array(env, &array);
+  uint32_t count = 0;
+  int read_error = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(stream);
+    if (entry == NULL) {
+      read_error = errno;
+      break;
+    }
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+      continue;
+    }
+    napi_value name;
+    napi_create_string_utf8(env, entry->d_name, NAPI_AUTO_LENGTH, &name);
+    napi_set_element(env, array, count, name);
+    count += 1;
+  }
+  closedir(stream);
+  if (read_error != 0) {
+    throw_errno(env, read_error);
+    return NULL;
+  }
+  return array;
+}
+
+static napi_value js_remove_dir_at(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2) return js_throw(env, "EINVAL", "removeDirAt requires handle and name");
+  intptr_t dir = 0;
+  if (!get_handle(env, argv[0], &dir)) return NULL;
+  char *name = NULL;
+  if (!get_string(env, argv[1], &name)) return NULL;
+  if (!safe_component(name)) {
+    free(name);
+    return js_throw(env, "EINVAL", "invalid file name");
+  }
+  int rc = unlinkat((int)dir, name, AT_REMOVEDIR);
+  int err = errno;
+  free(name);
+  if (rc < 0 && err != ENOENT) {
+    throw_errno(env, err);
+    return NULL;
+  }
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
 static napi_value js_dir_path(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
@@ -657,6 +740,219 @@ static wchar_t *utf8_to_wide(const char *text) {
   return wide;
 }
 
+#include <winternl.h>
+
+#ifndef OBJ_CASE_INSENSITIVE
+#define OBJ_CASE_INSENSITIVE 0x00000040u
+#endif
+#ifndef FILE_DIRECTORY_FILE
+#define FILE_DIRECTORY_FILE 0x00000001u
+#endif
+#ifndef FILE_NON_DIRECTORY_FILE
+#define FILE_NON_DIRECTORY_FILE 0x00000040u
+#endif
+#ifndef FILE_SYNCHRONOUS_IO_NONALERT
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020u
+#endif
+#ifndef FILE_OPEN_REPARSE_POINT
+#define FILE_OPEN_REPARSE_POINT 0x00200000u
+#endif
+#ifndef FILE_TRAVERSE
+#define FILE_TRAVERSE 0x00000020u
+#endif
+#ifndef FILE_OPEN
+#define FILE_OPEN 0x00000001u
+#endif
+#ifndef FILE_CREATE
+#define FILE_CREATE 0x00000002u
+#endif
+#ifndef FILE_OPEN_FOR_BACKUP_INTENT
+#define FILE_OPEN_FOR_BACKUP_INTENT 0x00004000u
+#endif
+
+#define WIN_STATUS_OBJECT_NAME_INVALID ((NTSTATUS)0xC0000033L)
+#define WIN_STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034L)
+#define WIN_STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035L)
+#define WIN_STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003AL)
+#define WIN_STATUS_OBJECT_PATH_SYNTAX_BAD ((NTSTATUS)0xC000003BL)
+#define WIN_STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
+#define WIN_STATUS_SHARING_VIOLATION ((NTSTATUS)0xC0000043L)
+#define WIN_STATUS_DELETE_PENDING ((NTSTATUS)0xC0000056L)
+#define WIN_STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002L)
+#define WIN_STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
+#define WIN_STATUS_FILE_IS_A_DIRECTORY ((NTSTATUS)0xC00000BAL)
+#define WIN_STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
+#define WIN_STATUS_DIRECTORY_NOT_EMPTY ((NTSTATUS)0xC0000101L)
+#define WIN_STATUS_NOT_A_DIRECTORY ((NTSTATUS)0xC0000103L)
+#define WIN_STATUS_CANNOT_DELETE ((NTSTATUS)0xC0000121L)
+#define WIN_STATUS_MEDIA_WRITE_PROTECTED ((NTSTATUS)0xC00000A2L)
+#define WIN_STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
+#define WIN_STATUS_NO_MORE_FILES ((NTSTATUS)0x80000006L)
+#define WIN_FILE_DIRECTORY_INFORMATION_CLASS 1UL
+
+#define WIN_DIR_ACCESS (FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+#define WIN_DIR_OPTIONS (FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT)
+#define WIN_FILE_OPTIONS (FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT)
+#define WIN_SHARE_ALL (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+
+typedef NTSTATUS (NTAPI *win_nt_create_file_fn)(
+  PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK,
+  LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef NTSTATUS (NTAPI *win_nt_set_information_file_fn)(
+  HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
+typedef NTSTATUS (NTAPI *win_nt_query_directory_file_fn)(
+  HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG,
+  BOOLEAN, PUNICODE_STRING, BOOLEAN);
+
+typedef struct _WIN_FILE_DIRECTORY_INFORMATION {
+  ULONG NextEntryOffset;
+  ULONG FileIndex;
+  LARGE_INTEGER CreationTime;
+  LARGE_INTEGER LastAccessTime;
+  LARGE_INTEGER LastWriteTime;
+  LARGE_INTEGER ChangeTime;
+  LARGE_INTEGER EndOfFile;
+  LARGE_INTEGER AllocationSize;
+  ULONG FileAttributes;
+  ULONG FileNameLength;
+  WCHAR FileName[1];
+} WIN_FILE_DIRECTORY_INFORMATION;
+
+typedef struct _WIN_FILE_RENAME_INFO {
+  BOOLEAN ReplaceIfExists;
+  HANDLE RootDirectory;
+  ULONG FileNameLength;
+  WCHAR FileName[1];
+} WIN_FILE_RENAME_INFO;
+
+typedef struct _WIN_FILE_DISPOSITION_INFO {
+  BOOLEAN DeleteFile;
+} WIN_FILE_DISPOSITION_INFO;
+
+#define WIN_FILE_RENAME_INFORMATION_CLASS 10UL
+#define WIN_FILE_DISPOSITION_INFORMATION_CLASS 13UL
+
+static win_nt_create_file_fn win_nt_create_file = NULL;
+static win_nt_set_information_file_fn win_nt_set_information_file = NULL;
+static win_nt_query_directory_file_fn win_nt_query_directory_file = NULL;
+
+static int win_load_ntdll(void) {
+  if (win_nt_create_file != NULL && win_nt_set_information_file != NULL &&
+      win_nt_query_directory_file != NULL) {
+    return 1;
+  }
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll == NULL) return 0;
+  union {
+    FARPROC proc;
+    win_nt_create_file_fn fn;
+  } create_proc;
+  union {
+    FARPROC proc;
+    win_nt_set_information_file_fn fn;
+  } set_proc;
+  union {
+    FARPROC proc;
+    win_nt_query_directory_file_fn fn;
+  } query_proc;
+  create_proc.proc = GetProcAddress(ntdll, "NtCreateFile");
+  set_proc.proc = GetProcAddress(ntdll, "NtSetInformationFile");
+  query_proc.proc = GetProcAddress(ntdll, "NtQueryDirectoryFile");
+  if (create_proc.proc == NULL || set_proc.proc == NULL || query_proc.proc == NULL) {
+    return 0;
+  }
+  win_nt_create_file = create_proc.fn;
+  win_nt_set_information_file = set_proc.fn;
+  win_nt_query_directory_file = query_proc.fn;
+  return 1;
+}
+
+static int win_nt_failed(NTSTATUS status) {
+  return status < 0;
+}
+
+static const char *win_ntstatus_code(NTSTATUS status) {
+  switch ((ULONG)status) {
+    case 0xC0000033UL:
+    case 0xC000003BUL:
+    case 0xC000000DUL:
+      return "EINVAL";
+    case 0xC0000034UL:
+    case 0xC000003AUL:
+      return "ENOENT";
+    case 0xC0000035UL:
+      return "EEXIST";
+    case 0xC0000022UL:
+    case 0xC00000A2UL:
+    case 0xC0000061UL:
+    case 0xC0000121UL:
+      return "EACCES";
+    case 0xC0000043UL:
+    case 0xC0000056UL:
+      return "EBUSY";
+    case 0xC00000BAUL:
+      return "EISDIR";
+    case 0xC0000101UL:
+      return "ENOTEMPTY";
+    case 0xC0000103UL:
+      return "ENOTDIR";
+    case 0xC0000002UL:
+    case 0xC00000BBUL:
+      return "ENOSYS";
+    default:
+      return "EIO";
+  }
+}
+
+static void throw_ntstatus(napi_env env, NTSTATUS status) {
+  const char *code = win_ntstatus_code(status);
+  char message[160];
+  snprintf(message, sizeof(message), "%s: Windows NTSTATUS 0x%08lX",
+           code, (unsigned long)(ULONG)status);
+  (void)js_throw(env, code, message);
+}
+
+static NTSTATUS win_open_relative(
+  const wchar_t *name,
+  HANDLE root,
+  ACCESS_MASK access,
+  ULONG share,
+  ULONG disposition,
+  ULONG options,
+  HANDLE *out
+) {
+  if (!win_load_ntdll()) return WIN_STATUS_NOT_IMPLEMENTED;
+  size_t length = wcslen(name);
+  if (length == 0 || length > 0x7FFE) return WIN_STATUS_OBJECT_NAME_INVALID;
+  UNICODE_STRING unicode;
+  memset(&unicode, 0, sizeof(unicode));
+  unicode.Buffer = (PWSTR)name;
+  unicode.Length = (USHORT)(length * sizeof(wchar_t));
+  unicode.MaximumLength = (USHORT)((length + 1) * sizeof(wchar_t));
+  OBJECT_ATTRIBUTES attributes;
+  memset(&attributes, 0, sizeof(attributes));
+  attributes.Length = sizeof(attributes);
+  attributes.RootDirectory = root;
+  attributes.ObjectName = &unicode;
+  attributes.Attributes = OBJ_CASE_INSENSITIVE;
+  IO_STATUS_BLOCK io_status;
+  memset(&io_status, 0, sizeof(io_status));
+  LARGE_INTEGER allocation;
+  allocation.QuadPart = 0;
+  *out = NULL;
+  return win_nt_create_file(
+    out, access, &attributes, &io_status, &allocation,
+    FILE_ATTRIBUTE_NORMAL, share, disposition, options, NULL, 0);
+}
+
+static int win_query_handle(HANDLE handle, BY_HANDLE_FILE_INFORMATION *info, DWORD *err_out) {
+  if (!GetFileInformationByHandle(handle, info)) {
+    if (err_out != NULL) *err_out = GetLastError();
+    return 0;
+  }
+  return 1;
+}
+
 static int win_get_path(HANDLE handle, wchar_t *buffer, size_t count, DWORD *err_out) {
   DWORD length = GetFinalPathNameByHandleW(handle, buffer, (DWORD)count,
                                            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
@@ -669,32 +965,6 @@ static int win_get_path(HANDLE handle, wchar_t *buffer, size_t count, DWORD *err
     return 0;
   }
   return 1;
-}
-
-static int win_join(const wchar_t *dir, const wchar_t *name, wchar_t *out, size_t out_count) {
-  size_t len = wcslen(dir);
-  if (len == 0) return 0;
-  int has_sep = dir[len - 1] == L'\\' || dir[len - 1] == L'/';
-  int written = swprintf(out, out_count, has_sep ? L"%ls%ls" : L"%ls\\%ls", dir, name);
-  return written > 0 && (size_t)written < out_count;
-}
-
-static int win_is_within_root(const wchar_t *root, const wchar_t *child) {
-  size_t root_len = wcslen(root);
-  size_t child_len = wcslen(child);
-  while (root_len > 0 && (root[root_len - 1] == L'\\' || root[root_len - 1] == L'/')) {
-    root_len--;
-  }
-  while (child_len > 0 && (child[child_len - 1] == L'\\' || child[child_len - 1] == L'/')) {
-    child_len--;
-  }
-  if (root_len == 0 || child_len < root_len) return 0;
-  if (root_len > (size_t)INT_MAX || child_len > (size_t)INT_MAX) return 0;
-  if (CompareStringOrdinal(root, (int)root_len, child, (int)root_len, TRUE) != CSTR_EQUAL) {
-    return 0;
-  }
-  if (child_len == root_len) return 1;
-  return child[root_len] == L'\\' || child[root_len] == L'/';
 }
 
 static int win_normalize_relative(wchar_t *path) {
@@ -729,8 +999,7 @@ static napi_value js_open_root_dir(napi_env env, napi_callback_info info) {
   wchar_t *wide = utf8_to_wide(path);
   free(path);
   if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
-  HANDLE handle = CreateFileW(wide, FILE_LIST_DIRECTORY | SYNCHRONIZE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+  HANDLE handle = CreateFileW(wide, WIN_DIR_ACCESS, WIN_SHARE_ALL,
                               NULL, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                               NULL);
@@ -741,20 +1010,21 @@ static napi_value js_open_root_dir(napi_env env, napi_callback_info info) {
     return NULL;
   }
   BY_HANDLE_FILE_INFORMATION file_info;
-  if (!GetFileInformationByHandle(handle, &file_info)) {
-    err = GetLastError();
+  if (!win_query_handle(handle, &file_info, &err)) {
     CloseHandle(handle);
     throw_errno(env, (int)err);
     return NULL;
   }
-  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-      (file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    CloseHandle(handle);
+    return js_throw(env, "ENOTDIR", "openDir requires a directory");
+  }
+  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
     CloseHandle(handle);
     return js_throw(env, "ELOOP", "openDir requires a real directory");
   }
   return make_handle(env, (intptr_t)handle);
 }
-
 static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3];
@@ -766,13 +1036,6 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
   if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
-  wchar_t root_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)root, root_path, sizeof(root_path) / sizeof(wchar_t), &err)) {
-    free(relative);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
   wchar_t *relative_wide = utf8_to_wide(relative);
   free(relative);
   if (relative_wide == NULL) return js_throw(env, "EINVAL", "invalid path");
@@ -781,89 +1044,74 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
     free(relative_wide);
     return js_throw(env, "EINVAL", "invalid relative directory path");
   }
-  wchar_t full_path[32768];
-  if (relative_wide[0] == L'\0') {
-    if (swprintf(full_path, sizeof(full_path) / sizeof(wchar_t), L"%ls", root_path) <= 0) {
-      free(relative_wide);
-      return js_throw(env, "EIO", "directory path is too long");
-    }
-  } else {
-    if (!win_join(root_path, relative_wide, full_path, sizeof(full_path) / sizeof(wchar_t))) {
-      free(relative_wide);
-      return js_throw(env, "EIO", "directory path is too long");
-    }
-    if (create) {
-      wchar_t prefix[32768];
-      size_t base_len = wcslen(root_path);
-      if (base_len >= sizeof(prefix) / sizeof(wchar_t)) {
+  HANDLE current = NULL;
+  if (!DuplicateHandle(GetCurrentProcess(), (HANDLE)root, GetCurrentProcess(),
+                       &current, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+    DWORD err = GetLastError();
+    free(relative_wide);
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  if (relative_wide[0] != L'\0') {
+    wchar_t *cursor = relative_wide;
+    while (*cursor != L'\0') {
+      wchar_t *separator = wcschr(cursor, L'\\');
+      size_t part_len = separator == NULL ? wcslen(cursor) : (size_t)(separator - cursor);
+      wchar_t component[32768];
+      if (part_len >= sizeof(component) / sizeof(wchar_t)) {
+        CloseHandle(current);
         free(relative_wide);
-        return js_throw(env, "EIO", "directory path is too long");
+        return js_throw(env, "EINVAL", "directory component too long");
       }
-      memcpy(prefix, root_path, (base_len + 1) * sizeof(wchar_t));
-      wchar_t *cursor = relative_wide;
-      while (*cursor != L'\0') {
-        wchar_t *separator = wcschr(cursor, L'\\');
-        size_t part_len = separator == NULL ? wcslen(cursor) : (size_t)(separator - cursor);
-        size_t prefix_len = wcslen(prefix);
-        if (prefix_len + 1 + part_len >= sizeof(prefix) / sizeof(wchar_t)) {
-          free(relative_wide);
-          return js_throw(env, "EIO", "directory path is too long");
+      memcpy(component, cursor, part_len * sizeof(wchar_t));
+      component[part_len] = L'\0';
+      HANDLE next = NULL;
+      NTSTATUS status = win_open_relative(
+        component, current, WIN_DIR_ACCESS, WIN_SHARE_ALL,
+        FILE_OPEN, WIN_DIR_OPTIONS, &next);
+      if (win_nt_failed(status) && status == WIN_STATUS_OBJECT_NAME_NOT_FOUND && create) {
+        status = win_open_relative(
+          component, current, WIN_DIR_ACCESS, WIN_SHARE_ALL,
+          FILE_CREATE, WIN_DIR_OPTIONS, &next);
+        if (status == WIN_STATUS_OBJECT_NAME_COLLISION) {
+          status = win_open_relative(
+            component, current, WIN_DIR_ACCESS, WIN_SHARE_ALL,
+            FILE_OPEN, WIN_DIR_OPTIONS, &next);
         }
-        if (prefix[prefix_len - 1] != L'\\' && prefix[prefix_len - 1] != L'/') {
-          prefix[prefix_len++] = L'\\';
-          prefix[prefix_len] = L'\0';
-        }
-        memcpy(prefix + prefix_len, cursor, part_len * sizeof(wchar_t));
-        prefix[prefix_len + part_len] = L'\0';
-        if (!CreateDirectoryW(prefix, NULL)) {
-          DWORD create_err = GetLastError();
-          if (create_err != ERROR_ALREADY_EXISTS) {
-            free(relative_wide);
-            throw_errno(env, (int)create_err);
-            return NULL;
-          }
-        }
-        if (separator == NULL) break;
-        cursor = separator + 1;
       }
+      if (win_nt_failed(status)) {
+        CloseHandle(current);
+        free(relative_wide);
+        throw_ntstatus(env, status);
+        return NULL;
+      }
+      CloseHandle(current);
+      current = next;
+      BY_HANDLE_FILE_INFORMATION file_info;
+      DWORD err = 0;
+      if (!win_query_handle(current, &file_info, &err)) {
+        CloseHandle(current);
+        free(relative_wide);
+        throw_errno(env, (int)err);
+        return NULL;
+      }
+      if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        CloseHandle(current);
+        free(relative_wide);
+        return js_throw(env, "ENOTDIR", "target is not a directory");
+      }
+      if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        CloseHandle(current);
+        free(relative_wide);
+        return js_throw(env, "ELOOP", "target is not a real directory");
+      }
+      if (separator == NULL) break;
+      cursor = separator + 1;
     }
   }
   free(relative_wide);
-  HANDLE handle = CreateFileW(full_path, FILE_LIST_DIRECTORY | SYNCHRONIZE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                              NULL);
-  err = GetLastError();
-  if (handle == INVALID_HANDLE_VALUE) {
-    throw_errno(env, (int)err);
-    return NULL;
-  }
-  BY_HANDLE_FILE_INFORMATION info;
-  if (!GetFileInformationByHandle(handle, &info)) {
-    err = GetLastError();
-    CloseHandle(handle);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
-  if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-    CloseHandle(handle);
-    return js_throw(env, "ELOOP", "target is not a real directory");
-  }
-  wchar_t final_path[32768];
-  if (!win_get_path(handle, final_path, sizeof(final_path) / sizeof(wchar_t), &err)) {
-    CloseHandle(handle);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
-  if (!win_is_within_root(root_path, final_path)) {
-    CloseHandle(handle);
-    return js_throw(env, "EXDEV", "directory escapes the pinned root");
-  }
-  return make_handle(env, (intptr_t)handle);
+  return make_handle(env, (intptr_t)current);
 }
-
 static napi_value js_open_temp(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value argv[3];
@@ -877,34 +1125,20 @@ static napi_value js_open_temp(napi_env env, napi_callback_info info) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  wchar_t dir_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)dir, dir_path, sizeof(dir_path) / sizeof(wchar_t), &err)) {
-    free(name);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
   wchar_t *wide = utf8_to_wide(name);
   free(name);
   if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
-  wchar_t full_path[32768];
-  if (!win_join(dir_path, wide, full_path, sizeof(full_path) / sizeof(wchar_t))) {
-    free(wide);
-    return js_throw(env, "EIO", "file path is too long");
-  }
+  HANDLE handle = NULL;
+  NTSTATUS status = win_open_relative(
+    wide, (HANDLE)dir, GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0,
+    FILE_CREATE, WIN_FILE_OPTIONS, &handle);
   free(wide);
-  HANDLE handle = CreateFileW(full_path, GENERIC_WRITE | SYNCHRONIZE, 0, NULL,
-                              CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-                              NULL);
-  err = GetLastError();
-  if (handle == INVALID_HANDLE_VALUE) {
-    throw_errno(env, (int)err);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
     return NULL;
   }
   return make_handle(env, (intptr_t)handle);
 }
-
 static napi_value js_open_existing_at(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value argv[2];
@@ -918,33 +1152,20 @@ static napi_value js_open_existing_at(napi_env env, napi_callback_info info) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  wchar_t dir_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)dir, dir_path, sizeof(dir_path) / sizeof(wchar_t), &err)) {
-    free(name);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
   wchar_t *wide = utf8_to_wide(name);
   free(name);
   if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
-  wchar_t full_path[32768];
-  if (!win_join(dir_path, wide, full_path, sizeof(full_path) / sizeof(wchar_t))) {
-    free(wide);
-    return js_throw(env, "EIO", "file path is too long");
-  }
+  HANDLE handle = NULL;
+  NTSTATUS status = win_open_relative(
+    wide, (HANDLE)dir, GENERIC_READ | SYNCHRONIZE, WIN_SHARE_ALL,
+    FILE_OPEN, WIN_FILE_OPTIONS, &handle);
   free(wide);
-  HANDLE handle = CreateFileW(full_path, GENERIC_READ | SYNCHRONIZE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-  err = GetLastError();
-  if (handle == INVALID_HANDLE_VALUE) {
-    throw_errno(env, (int)err);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
     return NULL;
   }
   return make_handle(env, (intptr_t)handle);
 }
-
 static napi_value js_close_handle(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
@@ -1000,7 +1221,7 @@ static napi_value js_read_all(napi_env env, napi_callback_info info) {
     throw_errno(env, (int)GetLastError());
     return NULL;
   }
-  if ((uint64_t)size.QuadPart >= (uint64_t)SIZE_MAX) {
+  if ((uint64_t)size.QuadPart >= ((uint64_t)(size_t)-1)) {
     return js_throw(env, "ENOMEM", "file is too large to read");
   }
   size_t length = (size_t)size.QuadPart;
@@ -1078,6 +1299,9 @@ static napi_value make_stat_object_win(napi_env env, BY_HANDLE_FILE_INFORMATION 
   set_stat_property(env, object, "size", (double)(((uint64_t)info->nFileSizeHigh << 32) | info->nFileSizeLow));
   set_stat_property(env, object, "nlink", (double)info->nNumberOfLinks);
   set_stat_property(env, object, "mode", is_dir || is_link ? 0 : 0600);
+  set_stat_property(env, object, "uid", 0);
+  uint64_t ticks = ((uint64_t)info->ftLastWriteTime.dwHighDateTime << 32) | info->ftLastWriteTime.dwLowDateTime;
+  set_stat_property(env, object, "mtimeMs", (double)ticks / 10000.0 - 11644473600000.0);
   set_bool_property(env, object, "isFile", !is_dir && !is_link);
   set_bool_property(env, object, "isDirectory", is_dir);
   set_bool_property(env, object, "isSymbolicLink", is_link);
@@ -1111,35 +1335,21 @@ static napi_value js_stat_at(napi_env env, napi_callback_info info) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  wchar_t dir_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)dir, dir_path, sizeof(dir_path) / sizeof(wchar_t), &err)) {
-    free(name);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
   wchar_t *wide = utf8_to_wide(name);
   free(name);
   if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
-  wchar_t full_path[32768];
-  if (!win_join(dir_path, wide, full_path, sizeof(full_path) / sizeof(wchar_t))) {
-    free(wide);
-    return js_throw(env, "EIO", "file path is too long");
-  }
+  HANDLE handle = NULL;
+  NTSTATUS status = win_open_relative(
+    wide, (HANDLE)dir, FILE_READ_ATTRIBUTES | SYNCHRONIZE, WIN_SHARE_ALL,
+    FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT, &handle);
   free(wide);
-  HANDLE handle = CreateFileW(full_path, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                              NULL);
-  err = GetLastError();
-  if (handle == INVALID_HANDLE_VALUE) {
-    throw_errno(env, (int)err);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
     return NULL;
   }
   BY_HANDLE_FILE_INFORMATION file_info;
-  if (!GetFileInformationByHandle(handle, &file_info)) {
-    err = GetLastError();
+  DWORD err = 0;
+  if (!win_query_handle(handle, &file_info, &err)) {
     CloseHandle(handle);
     throw_errno(env, (int)err);
     return NULL;
@@ -1147,7 +1357,6 @@ static napi_value js_stat_at(napi_env env, napi_callback_info info) {
   CloseHandle(handle);
   return make_stat_object_win(env, &file_info);
 }
-
 static napi_value js_rename_at(napi_env env, napi_callback_info info) {
   size_t argc = 4;
   napi_value argv[4];
@@ -1178,35 +1387,27 @@ static napi_value js_rename_at(napi_env env, napi_callback_info info) {
     free(new_wide);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  wchar_t dir_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)dir, dir_path, sizeof(dir_path) / sizeof(wchar_t), &err)) {
-    free(old_wide);
-    free(new_wide);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
-  wchar_t source_path[32768];
-  if (!win_join(dir_path, old_wide, source_path, sizeof(source_path) / sizeof(wchar_t))) {
-    free(old_wide);
-    free(new_wide);
-    return js_throw(env, "EIO", "file path is too long");
-  }
+  HANDLE source = NULL;
+  NTSTATUS status = win_open_relative(
+    old_wide, (HANDLE)dir,
+    DELETE | SYNCHRONIZE | GENERIC_READ | GENERIC_WRITE | FILE_READ_ATTRIBUTES,
+    WIN_SHARE_ALL, FILE_OPEN,
+    FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT,
+    &source);
   free(old_wide);
-  HANDLE source = CreateFileW(source_path, DELETE | SYNCHRONIZE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                              NULL);
-  err = GetLastError();
-  if (source == INVALID_HANDLE_VALUE) {
+  if (win_nt_failed(status)) {
     free(new_wide);
-    throw_errno(env, (int)err);
+    throw_ntstatus(env, status);
     return NULL;
   }
   size_t name_len = wcslen(new_wide);
-  size_t info_size = offsetof(FILE_RENAME_INFO, FileName) + name_len * sizeof(wchar_t);
-  FILE_RENAME_INFO *rename_info = (FILE_RENAME_INFO *)calloc(1, info_size);
+  size_t info_size = offsetof(WIN_FILE_RENAME_INFO, FileName) + (name_len + 1) * sizeof(wchar_t);
+  if (info_size > 0xFFFFFFFFu || name_len * sizeof(wchar_t) > 0xFFFFFFFFu) {
+    CloseHandle(source);
+    free(new_wide);
+    return js_throw(env, "EINVAL", "file name too long");
+  }
+  WIN_FILE_RENAME_INFO *rename_info = (WIN_FILE_RENAME_INFO *)calloc(1, info_size);
   if (rename_info == NULL) {
     CloseHandle(source);
     free(new_wide);
@@ -1214,16 +1415,124 @@ static napi_value js_rename_at(napi_env env, napi_callback_info info) {
   }
   rename_info->ReplaceIfExists = replace ? TRUE : FALSE;
   rename_info->RootDirectory = (HANDLE)dir;
-  rename_info->FileNameLength = (DWORD)(name_len * sizeof(wchar_t));
+  rename_info->FileNameLength = (ULONG)(name_len * sizeof(wchar_t));
   memcpy(rename_info->FileName, new_wide, name_len * sizeof(wchar_t));
   free(new_wide);
-  BOOL ok = SetFileInformationByHandle(source, FileRenameInfo, rename_info,
-                                       (DWORD)info_size);
-  DWORD rename_err = GetLastError();
+  IO_STATUS_BLOCK io_status;
+  memset(&io_status, 0, sizeof(io_status));
+  status = win_nt_set_information_file(source, &io_status, rename_info,
+                                       (ULONG)info_size, WIN_FILE_RENAME_INFORMATION_CLASS);
   free(rename_info);
   CloseHandle(source);
-  if (!ok) {
-    throw_errno(env, (int)rename_err);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
+    return NULL;
+  }
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+static napi_value js_list_dir(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1) return js_throw(env, "EINVAL", "listDir requires a handle");
+  intptr_t dir = 0;
+  if (!get_handle(env, argv[0], &dir)) return NULL;
+  if (!win_load_ntdll()) return js_throw(env, "ENOSYS", "NtQueryDirectoryFile is unavailable");
+  unsigned char buffer[65536];
+  napi_value array;
+  napi_create_array(env, &array);
+  uint32_t count = 0;
+  BOOLEAN restart = TRUE;
+  for (;;) {
+    IO_STATUS_BLOCK io_status;
+    memset(&io_status, 0, sizeof(io_status));
+    NTSTATUS status = win_nt_query_directory_file(
+      (HANDLE)dir, NULL, NULL, NULL, &io_status, buffer, (ULONG)sizeof(buffer),
+      WIN_FILE_DIRECTORY_INFORMATION_CLASS, FALSE, NULL, restart);
+    restart = FALSE;
+    if (status == WIN_STATUS_NO_MORE_FILES) break;
+    if (win_nt_failed(status)) {
+      throw_ntstatus(env, status);
+      return NULL;
+    }
+    size_t offset = 0;
+    for (;;) {
+      if (offset + sizeof(WIN_FILE_DIRECTORY_INFORMATION) > sizeof(buffer)) break;
+      WIN_FILE_DIRECTORY_INFORMATION *entry =
+        (WIN_FILE_DIRECTORY_INFORMATION *)(buffer + offset);
+      if (entry->FileNameLength > 0) {
+        size_t chars = entry->FileNameLength / sizeof(WCHAR);
+        if (!(chars == 1 && entry->FileName[0] == L'.') &&
+            !(chars == 2 && entry->FileName[0] == L'.' && entry->FileName[1] == L'.')) {
+          int needed = WideCharToMultiByte(CP_UTF8, 0, entry->FileName, (int)chars,
+                                           NULL, 0, NULL, NULL);
+          if (needed > 0) {
+            char *utf8 = (char *)malloc((size_t)needed + 1);
+            if (utf8 == NULL) return js_throw(env, "ENOMEM", "out of memory");
+            WideCharToMultiByte(CP_UTF8, 0, entry->FileName, (int)chars,
+                                utf8, needed, NULL, NULL);
+            utf8[needed] = '\0';
+            napi_value name;
+            napi_create_string_utf8(env, utf8, (size_t)needed, &name);
+            free(utf8);
+            napi_set_element(env, array, count, name);
+            count += 1;
+          }
+        }
+      }
+      if (entry->NextEntryOffset == 0) break;
+      offset += entry->NextEntryOffset;
+      if (offset >= sizeof(buffer)) break;
+    }
+  }
+  return array;
+}
+
+static napi_value js_remove_dir_at(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2) return js_throw(env, "EINVAL", "removeDirAt requires handle and name");
+  intptr_t dir = 0;
+  if (!get_handle(env, argv[0], &dir)) return NULL;
+  char *name = NULL;
+  if (!get_string(env, argv[1], &name)) return NULL;
+  if (!safe_component(name)) {
+    free(name);
+    return js_throw(env, "EINVAL", "invalid file name");
+  }
+  wchar_t *wide = utf8_to_wide(name);
+  free(name);
+  if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
+  HANDLE handle = NULL;
+  NTSTATUS status = win_open_relative(
+    wide, (HANDLE)dir, DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES, WIN_SHARE_ALL,
+    FILE_OPEN,
+    FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT |
+      FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT,
+    &handle);
+  free(wide);
+  if (status == WIN_STATUS_OBJECT_NAME_NOT_FOUND || status == WIN_STATUS_OBJECT_PATH_NOT_FOUND) {
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+  }
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
+    return NULL;
+  }
+  WIN_FILE_DISPOSITION_INFO disposition;
+  disposition.DeleteFile = TRUE;
+  IO_STATUS_BLOCK io_status;
+  memset(&io_status, 0, sizeof(io_status));
+  status = win_nt_set_information_file(
+    handle, &io_status, &disposition, sizeof(disposition),
+    WIN_FILE_DISPOSITION_INFORMATION_CLASS);
+  CloseHandle(handle);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
     return NULL;
   }
   napi_value undefined;
@@ -1268,7 +1577,6 @@ static napi_value js_dir_path(napi_env env, napi_callback_info info) {
   free(utf8);
   return result;
 }
-
 static napi_value js_unlink_at(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value argv[2];
@@ -1282,33 +1590,55 @@ static napi_value js_unlink_at(napi_env env, napi_callback_info info) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
   }
-  wchar_t dir_path[32768];
-  DWORD err = 0;
-  if (!win_get_path((HANDLE)dir, dir_path, sizeof(dir_path) / sizeof(wchar_t), &err)) {
-    free(name);
-    throw_errno(env, (int)err);
-    return NULL;
-  }
   wchar_t *wide = utf8_to_wide(name);
   free(name);
   if (wide == NULL) return js_throw(env, "EINVAL", "invalid path");
-  wchar_t full_path[32768];
-  if (!win_join(dir_path, wide, full_path, sizeof(full_path) / sizeof(wchar_t))) {
-    free(wide);
-    return js_throw(env, "EIO", "file path is too long");
-  }
+  HANDLE handle = NULL;
+  NTSTATUS status = win_open_relative(
+    wide, (HANDLE)dir,
+    DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES | GENERIC_READ,
+    WIN_SHARE_ALL, FILE_OPEN,
+    FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT,
+    &handle);
   free(wide);
-  if (!DeleteFileW(full_path)) {
-    DWORD delete_err = GetLastError();
-    if (delete_err != ERROR_FILE_NOT_FOUND && delete_err != ERROR_PATH_NOT_FOUND) {
-      throw_errno(env, (int)delete_err);
-      return NULL;
-    }
+  if (status == WIN_STATUS_OBJECT_NAME_NOT_FOUND || status == WIN_STATUS_OBJECT_PATH_NOT_FOUND) {
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+  }
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
+    return NULL;
+  }
+  BY_HANDLE_FILE_INFORMATION file_info;
+  DWORD info_err = 0;
+  if (!win_query_handle(handle, &file_info, &info_err)) {
+    CloseHandle(handle);
+    throw_errno(env, (int)info_err);
+    return NULL;
+  }
+  if ((file_info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+      (file_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+    CloseHandle(handle);
+    return js_throw(env, "EISDIR", "unlinkAt requires a non-directory entry");
+  }
+  WIN_FILE_DISPOSITION_INFO disposition;
+  disposition.DeleteFile = TRUE;
+  IO_STATUS_BLOCK io_status;
+  memset(&io_status, 0, sizeof(io_status));
+  status = win_nt_set_information_file(
+    handle, &io_status, &disposition, sizeof(disposition),
+    WIN_FILE_DISPOSITION_INFORMATION_CLASS);
+  CloseHandle(handle);
+  if (win_nt_failed(status)) {
+    throw_ntstatus(env, status);
+    return NULL;
   }
   napi_value undefined;
   napi_get_undefined(env, &undefined);
   return undefined;
 }
+
 #endif
 
 static napi_value init(napi_env env, napi_value exports) {
@@ -1326,6 +1656,8 @@ static napi_value init(napi_env env, napi_value exports) {
     {"statAt", NULL, js_stat_at, NULL, NULL, NULL, napi_default, NULL},
     {"renameAt", NULL, js_rename_at, NULL, NULL, NULL, napi_default, NULL},
     {"unlinkAt", NULL, js_unlink_at, NULL, NULL, NULL, napi_default, NULL},
+    {"removeDirAt", NULL, js_remove_dir_at, NULL, NULL, NULL, napi_default, NULL},
+    {"listDir", NULL, js_list_dir, NULL, NULL, NULL, napi_default, NULL},
     {"dirPath", NULL, js_dir_path, NULL, NULL, NULL, napi_default, NULL}
   };
   napi_define_properties(env, exports,

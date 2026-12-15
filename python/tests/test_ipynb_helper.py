@@ -441,4 +441,3 @@ def test_watch_parent_tracks_host_parent_when_pid_namespace_parent_is_zero(monke
         sleep_fn=sleeps.append,
     )
     assert sleeps == [0.25]
-

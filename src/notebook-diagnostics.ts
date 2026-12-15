@@ -1,6 +1,4 @@
-import { isMissingPathError } from "./utils/fs-errors.js"
-import { constants as fsConstants, realpathSync, type Stats } from "node:fs"
-import { promises as fsp } from "node:fs"
+import { realpathSync } from "node:fs"
 import * as path from "node:path"
 import { PermissionDeniedError } from "./domain/errors.js"
 import { type Warning, type WarningSink, warningFrom } from "./utils/warnings.js"
@@ -13,6 +11,12 @@ import {
   withDiagnosticLock
 } from "./diagnostic-temp.js"
 import { runPyrightDiagnostics } from "./diagnostic-pyright.js"
+import {
+  isNativeErrorCode,
+  openPinnedDirectoryNative,
+  writeFileAtRootNative,
+  type NativePinnedDirectory
+} from "./utils/native-fs.js"
 
 export {
   ShellCommandError,
@@ -111,132 +115,96 @@ export const diagnoseNotebook = async (
     if (options.signal?.aborted) {
       return { filePath, diagnostics: [], text: "", skipped: "aborted" as const }
     }
-    const closeHandle = async (
-      handle: Awaited<ReturnType<typeof fsp.open>>,
-      file: string
-    ): Promise<void> => {
-      await handle.close().catch((error: unknown) => {
-        record(warningFrom("temp-unlink", error, `closing ${file}`))
-      })
+    const notify = (context: string, error: unknown): void => {
+      record(warningFrom("temp-unlink", error, context))
     }
-    const openTemp = async (file: string): Promise<void> => {
-      if (!owned) {
-        const existing = await fsp.lstat(file).catch((error: unknown) => {
-          if (!isMissingPathError(error)) {
-            record(warningFrom("path-resolution", error, `inspecting ${file}`))
-          }
-          return undefined
-        })
-        if (existing !== undefined) {
-          throw new Error(`refusing to overwrite caller-supplied temp file: ${file}`)
-        }
-        try {
-          await fsp.writeFile(file, text, {
-            encoding: "utf8",
-            flag: "wx",
-            mode: 0o600
-          })
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-            await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
-              record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
-            })
-          }
-          throw error
-        }
-        return
-      }
-      const existing = await fsp.lstat(file).catch((error: unknown) => {
-        if (!isMissingPathError(error)) {
-          record(warningFrom("path-resolution", error, `inspecting ${file}`))
-        }
-        return undefined
-      })
-      if (existing?.isSymbolicLink()) {
-        throw new TempFileError(`refusing to follow a symlink at ${file}`)
-      }
-      if (existing !== undefined && !existing.isFile()) {
-        throw new TempFileError(`refusing to open a non-regular temp file at ${file}`)
-      }
-      if (existing !== undefined && existing.nlink > 1) {
-        throw new TempFileError(`refusing to open a hardlinked temp file at ${file}`)
-      }
-      if (existing !== undefined) {
-        const uid = typeof process.getuid === "function" ? process.getuid() : undefined
-        if (uid !== undefined && existing.uid !== uid) {
-          throw new TempFileError(`refusing a temp file owned by another user: ${file}`)
-        }
-        if (process.platform !== "win32" && (existing.mode & 0o077) !== 0) {
-          throw new TempFileError(`refusing a group/world-readable temp file: ${file}`)
-        }
-      }
-      const noFollow =
-        process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW
-      const nonBlock =
-        process.platform === "win32" ? 0 : fsConstants.O_NONBLOCK
-      if (existing !== undefined) {
-        await fsp.unlink(file).catch((error: unknown) => {
-          if (!isMissingPathError(error)) throw error
-        })
-      }
-      let handle: Awaited<ReturnType<typeof fsp.open>> | undefined
-      let safeToRemove = false
+    const closePinned = (dir: NativePinnedDirectory | undefined, label: string): void => {
+      if (dir === undefined) return
       try {
-        handle = await fsp.open(
-          file,
-          fsConstants.O_WRONLY |
-            fsConstants.O_CREAT |
-            fsConstants.O_EXCL |
-            noFollow |
-            nonBlock,
-          0o600
-        )
-        const opened: Stats = await handle.stat()
-        const uid = typeof process.getuid === "function" ? process.getuid() : undefined
-        if (!opened.isFile() || opened.nlink > 1) {
-          throw new TempFileError(`refusing to write a linked/non-regular temp file at ${file}`)
-        }
-        if (
-          (uid !== undefined && opened.uid !== uid) ||
-          (process.platform !== "win32" &&
-            existing !== undefined &&
-            (opened.mode & 0o077) !== 0)
-        ) {
-          throw new TempFileError(`refusing a temp file with unsafe ownership/mode: ${file}`)
-        }
-        const current = await fsp.lstat(file)
-        if (
-          !current.isFile() ||
-          current.isSymbolicLink() ||
-          current.nlink > 1 ||
-          current.dev !== opened.dev ||
-          (current.ino !== 0 && opened.ino !== 0 && current.ino !== opened.ino)
-        ) {
-          throw new TempFileError(`the diagnostics temp path changed while it was opened: ${file}`)
-        }
-        safeToRemove = true
-        await handle.writeFile(text, "utf8")
+        dir.close()
       } catch (error) {
-        if (handle !== undefined) await closeHandle(handle, file)
-        if (safeToRemove) {
-          await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
-            record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
-          })
+        notify(`closing diagnostics temp directory ${label}`, error)
+      }
+    }
+    const openTemp = async (
+      file: string,
+      expectedText: string
+    ): Promise<NativePinnedDirectory | undefined> => {
+      const directory = path.dirname(file)
+      const pinned = await openPinnedDirectoryNative(directory, directory, {
+        notify: (context, error) => notify(context, error)
+      })
+      try {
+        await writeFileAtRootNative({
+          rootPath: directory,
+          targetPath: file,
+          content: expectedText,
+          mode: 0o600,
+          createOnly: !owned,
+          noFollowFinal: true,
+          verifyExisting: owned
+            ? (stat) => {
+                if (!stat.isFile) {
+                  throw new TempFileError(
+                    `refusing to open a non-regular temp file at ${file}`
+                  )
+                }
+                if (stat.nlink > 1) {
+                  throw new TempFileError(
+                    `refusing to open a hardlinked temp file at ${file}`
+                  )
+                }
+                const uid =
+                  typeof process.getuid === "function" ? process.getuid() : undefined
+                if (uid !== undefined && stat.uid !== uid) {
+                  throw new TempFileError(
+                    `refusing a temp file owned by another user: ${file}`
+                  )
+                }
+                if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+                  throw new TempFileError(
+                    `refusing a group/world-readable temp file: ${file}`
+                  )
+                }
+              }
+            : undefined,
+          notify: (context, error) => notify(context, error)
+        })
+      } catch (error) {
+        closePinned(pinned, directory)
+        if (error instanceof TempFileError) throw error
+        if (!owned && isNativeErrorCode(error, "EEXIST")) {
+          throw new TempFileError(
+            `refusing to overwrite caller-supplied temp file: ${file}`
+          )
+        }
+        if (isNativeErrorCode(error, "ELOOP")) {
+          throw new TempFileError(`refusing to follow a symlink at ${file}`)
+        }
+        if (isNativeErrorCode(error, "EISDIR")) {
+          throw new TempFileError(
+            `refusing to open a non-regular temp file at ${file}`
+          )
+        }
+        if (isNativeErrorCode(error, "EMLINK")) {
+          throw new TempFileError(
+            `refusing to open a hardlinked temp file at ${file}`
+          )
         }
         throw error
       }
-      if (handle === undefined) {
-        throw new TempFileError(`could not open the diagnostics temp file at ${file}`)
-      }
-      await closeHandle(handle, file)
+      if (owned) return pinned
+      closePinned(pinned, directory)
+      return undefined
     }
 
     const text = sanitizeNotebookText(document)
-    let wroteTemp = false
+    let tempDirectory: NativePinnedDirectory | undefined
     try {
       try {
-        await openTemp(tempFile)
+        tempDirectory = await openTemp(tempFile, text)
       } catch (error) {
+        if (error instanceof TempFileError) throw error
         const code = (error as NodeJS.ErrnoException).code
         const recoverable =
           owned &&
@@ -251,18 +219,26 @@ export const diagnoseNotebook = async (
         }
         tempFile = diagnosticFallbackTempPath(filePath)
         try {
-          await openTemp(tempFile)
+          tempDirectory = await openTemp(tempFile, text)
         } catch (fallbackError) {
-          throw fallbackError instanceof TempFileError
-            ? fallbackError
-            : new TempFileError(
-                fallbackError instanceof Error
-                  ? fallbackError.message
-                  : String(fallbackError)
-              )
+          if (fallbackError instanceof TempFileError) throw fallbackError
+          const fallbackCode = (fallbackError as NodeJS.ErrnoException).code
+          if (!owned) {
+            throw new TempFileError(
+              fallbackError instanceof Error
+                ? fallbackError.message
+                : String(fallbackError)
+            )
+          }
+          throw new TempFileError(
+            `${fallbackCode ?? "EIO"}: ${
+              fallbackError instanceof Error
+                ? fallbackError.message
+                : String(fallbackError)
+            }`
+          )
         }
       }
-      wroteTemp = true
       const outcome = await runPyrightDiagnostics({
         filePath,
         document,
@@ -301,11 +277,14 @@ export const diagnoseNotebook = async (
         skipped: diagnosticsSkipReason(error)
       }
     } finally {
-      if (wroteTemp && owned) {
-        await fsp.rm(tempFile, { force: true }).catch((error: unknown) => {
+      if (owned && tempDirectory !== undefined) {
+        try {
+          await tempDirectory.unlink(path.basename(tempFile))
+        } catch (error) {
           record(warningFrom("temp-unlink", error, `left ${tempFile}`))
-        })
+        }
       }
+      closePinned(tempDirectory, path.dirname(tempFile))
     }
   })
   return collected.length === 0 ? result : { ...result, warnings: collected }

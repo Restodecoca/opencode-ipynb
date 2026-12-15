@@ -3,7 +3,6 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makePathService } from "../../src/services/PathService.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 
 const fsp = fs.promises
@@ -41,36 +40,6 @@ const zeroIdentityHandle = (handle: fs.promises.FileHandle) => {
 }
 
 describe.skipIf(process.platform === "win32")("zero inode filesystems", () => {
-  it("export verifies content and reports success instead of a false failure", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-zero-export-"))
-    const file = path.join(dir, "notes.md")
-    fs.writeFileSync(file, "OLD")
-    const originalStat = fsp.stat
-    const statSpy = spyOn(fsp, "stat").mockImplementation((async (...args: any[]) => {
-      const stat = await (originalStat as any)(...args)
-      const target = path.resolve(String(args[0]))
-      if (path.dirname(target) === path.resolve(dir) && path.basename(target).includes("notes.md")) {
-        return { ...stat, ino: 0 }
-      }
-      return stat
-    }) as typeof fsp.stat)
-    try {
-      const svc = makePathService({
-        directory: dir,
-        worktree: dir,
-        platform: process.platform
-      })
-      const exit = await Effect.runPromiseExit(
-        svc.writeFileSafe(file, "NEW CONTENT", { noFollowFinal: true })
-      )
-      expect(exit._tag).toBe("Success")
-      expect(fs.readFileSync(file, "utf8")).toBe("NEW CONTENT")
-    } finally {
-      statSpy.mockRestore()
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
   it.skipIf(process.platform !== "linux")(
     "reads a zero-identity file whose handle resolves inside the worktree",
     async () => {

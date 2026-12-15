@@ -16,6 +16,7 @@ import {
   writeOwnedLease
 } from "../../src/virtual-materialize-lease.js"
 import { activeSidecars, contentHash } from "../../src/virtual-materialize-sidecar.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const withTemp = async (fn: (dir: string) => Promise<void>): Promise<void> => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lease-"))
@@ -71,19 +72,21 @@ describe("sidecar ownership leases", () => {
       fs.writeFileSync(path.join(dir, ".opencode"), "file")
       expect(await readOwnerLeases(dir, sink)).toEqual([])
       expect(sink.drain().length).toBeGreaterThan(0)
-      const other = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lease-out-"))
-      try {
-        fs.rmSync(path.join(dir, ".opencode"), { force: true })
-        fs.symlinkSync(other, path.join(dir, ".opencode"))
-        const exit = await writeOwnedLease(
-          dir,
-          await ownerIdentityFor({}, sink),
-          [],
-          sink
-        )
-        expect(exit).toBe(false)
-      } finally {
-        fs.rmSync(other, { recursive: true, force: true })
+      if (process.platform !== "win32") {
+        const other = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lease-out-"))
+        try {
+          fs.rmSync(path.join(dir, ".opencode"), { force: true })
+          fs.symlinkSync(other, path.join(dir, ".opencode"))
+          const exit = await writeOwnedLease(
+            dir,
+            await ownerIdentityFor({}, sink),
+            [],
+            sink
+          )
+          expect(exit).toBe(false)
+        } finally {
+          fs.rmSync(other, { recursive: true, force: true })
+        }
       }
     })
   })
@@ -180,9 +183,11 @@ describe("sidecar ownership leases", () => {
       }
       const dirEntry = path.join(registry, "131-x-0123456789abcdef.json")
       fs.mkdirSync(dirEntry)
-      const target = path.join(dir, "target.json")
-      fs.writeFileSync(target, leaseContent("ignored"))
-      fs.symlinkSync(target, path.join(registry, "132-x-0123456789abcdef.json"))
+      if (process.platform !== "win32") {
+        const target = path.join(dir, "target.json")
+        fs.writeFileSync(target, leaseContent("ignored"))
+        fs.symlinkSync(target, path.join(registry, "132-x-0123456789abcdef.json"))
+      }
       fs.writeFileSync(
         path.join(registry, "133-x-0123456789abcdef.json"),
         Buffer.alloc(600 * 1024, 0x20)
@@ -200,11 +205,13 @@ describe("sidecar ownership leases", () => {
       const registry = makeOwnersDir(dir)
       const identity = await ownerIdentityFor({}, sink)
       const target = path.join(registry, `${identity.token}.json`)
-      const decoy = path.join(dir, "decoy")
-      fs.writeFileSync(decoy, "keep")
-      fs.symlinkSync(decoy, target)
-      expect(await writeOwnedLease(dir, identity, [], sink)).toBe(false)
-      expect(fs.readFileSync(decoy, "utf8")).toBe("keep")
+      if (process.platform !== "win32") {
+        const decoy = path.join(dir, "decoy")
+        fs.writeFileSync(decoy, "keep")
+        fs.symlinkSync(decoy, target)
+        expect(await writeOwnedLease(dir, identity, [], sink)).toBe(false)
+        expect(fs.readFileSync(decoy, "utf8")).toBe("keep")
+      }
       expect(await removeLeaseFile(path.join(registry, "missing.json"), sink)).toBe(true)
       expect(await removeLeaseFile(target, sink)).toBe(true)
       fs.mkdirSync(path.join(registry, "directory.json"))
@@ -214,6 +221,59 @@ describe("sidecar ownership leases", () => {
       fs.rmSync(registry, { recursive: true })
       fs.rmSync(path.dirname(registry), { recursive: true })
       await removeEmptyLeaseRegistry(dir, sink)
+    })
+  })
+
+  it("serializes concurrent lease updates in one scope", async () => {
+    await withTemp(async (dir) => {
+      const sink = makeWarningSink()
+      const scope = {}
+      const firstSidecar = path.join(
+        dir,
+        "a",
+        "opencode-ipynb-lsp-0123456789abcdef.py"
+      )
+      const secondSidecar = path.join(
+        dir,
+        "b",
+        "opencode-ipynb-lsp-fedcba9876543210.py"
+      )
+      const tracked = new Map([[firstSidecar, contentHash("first")]])
+      const owned = new Map([[path.resolve(dir), tracked]])
+      activeSidecars.set(scope, owned)
+      let release: () => void = () => {}
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let entered: () => void = () => {}
+      const enteredPromise = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let paused = false
+      setBeforeRenameHook(async (target) => {
+        if (!paused && target.includes("owners") && target.endsWith(".json")) {
+          paused = true
+          entered()
+          await gate
+        }
+      })
+      try {
+        const first = syncScopeLease(scope, dir, sink)
+        await enteredPromise
+        tracked.set(secondSidecar, contentHash("second"))
+        const second = syncScopeLease(scope, dir, sink)
+        release()
+        await Promise.all([first, second])
+      } finally {
+        setBeforeRenameHook(undefined)
+        activeSidecars.delete(scope)
+      }
+      const loaded = await readOwnerLeases(dir, sink)
+      expect(loaded[0]?.lease.sidecars).toHaveLength(2)
+      expect(loaded[0]?.lease.sidecars.map((entry) => entry.path).sort()).toEqual([
+        path.join("a", "opencode-ipynb-lsp-0123456789abcdef.py").replace(/\\/g, "/"),
+        path.join("b", "opencode-ipynb-lsp-fedcba9876543210.py").replace(/\\/g, "/")
+      ])
     })
   })
 

@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import {
   isNativeErrorCode,
+  openPinnedDirectoryNative,
   resolveNativeTarget,
   writeFileAtRootNative
 } from "../../src/utils/native-fs.js"
@@ -89,6 +90,53 @@ describe("native filesystem writes", () => {
         await expect(
           resolveNativeTarget(real, path.join(real, "..", "escape.txt"))
         ).rejects.toMatchObject({ code: "EXDEV" })
+      } finally {
+        fs.rmSync(real, { recursive: true, force: true })
+      }
+    })
+  })
+
+  it("lists and removes directories through pinned handles", async () => {
+    await withTemp(async (dir) => {
+      fs.mkdirSync(path.join(dir, "empty"), { recursive: true })
+      fs.writeFileSync(path.join(dir, "notes.txt"), "hello")
+      const pinned = await openPinnedDirectoryNative(dir, dir)
+      try {
+        expect([...pinned.list()].sort()).toEqual(["empty", "notes.txt"])
+        expect(pinned.stat("notes.txt").mtimeMs).toBeGreaterThan(0)
+        pinned.removeDir("empty")
+        expect(fs.existsSync(path.join(dir, "empty"))).toBe(false)
+        expect(() => pinned.removeDir("missing")).not.toThrow()
+      } finally {
+        pinned.close()
+      }
+    })
+  })
+
+  it.skipIf(process.platform === "win32")("writes through a root reached by a symlinked ancestor", async () => {
+    await withTemp(async (dir) => {
+      const real = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-native-root-real-"))
+      const link = path.join(dir, "link")
+      const sub = path.join(real, "sub")
+      fs.mkdirSync(sub)
+      fs.symlinkSync(real, link)
+      try {
+        const root = path.join(link, "sub")
+        const target = path.join(root, "note.txt")
+        await writeFileAtRootNative({
+          rootPath: root,
+          targetPath: target,
+          content: "through-link"
+        })
+        expect(fs.readFileSync(path.join(sub, "note.txt"), "utf8")).toBe(
+          "through-link"
+        )
+        const pinned = await openPinnedDirectoryNative(root, root)
+        try {
+          expect(pinned.read("note.txt").toString("utf8")).toBe("through-link")
+        } finally {
+          pinned.close()
+        }
       } finally {
         fs.rmSync(real, { recursive: true, force: true })
       }

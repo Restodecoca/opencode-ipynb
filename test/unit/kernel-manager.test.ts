@@ -4,6 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import { Effect } from "effect"
 import { makeKernelManager, killPidTree } from "../../src/services/KernelManager.js"
+import * as containment from "../../src/utils/process-containment.js"
 import { pythonHas } from "../helpers.js"
 
 const HELPER = path.resolve("python", "ipynb_runner.py")
@@ -179,6 +180,53 @@ describeIf(!SKIP, "KernelManager", () => {
       cleanup(dir)
     }
   }, 60_000)
+
+  it("disposeAll waits for an in-flight spawn and kills its kernel", async () => {
+    const { dir, file } = copyFixture("simple.ipynb")
+    const mgr = makeManager(dir)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let entered: () => void = () => {}
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let delayed = false
+    const spy = spyOn(containment, "resolveContainedCommand").mockImplementation(
+      async (command, args) => {
+        if (!delayed) {
+          delayed = true
+          entered()
+          await gate
+        }
+        return { command, args, containment: "none" }
+      }
+    )
+    try {
+      const executing = Effect.runPromise(
+        mgr.execute(file, {
+          filePath: file,
+          mode: "all",
+          timeoutMs: 60_000,
+          save: false,
+          maxOutputChars: 4_000
+        })
+      )
+      await enteredPromise
+      const disposing = Effect.runPromise(mgr.disposeAll())
+      release()
+      await disposing
+      await expect(executing).rejects.toBeDefined()
+      expect(mgr.stats().liveKernels).toBe(0)
+      expect(mgr.list()).toEqual([])
+    } finally {
+      release()
+      spy.mockRestore()
+      await Effect.runPromise(mgr.disposeAll())
+      cleanup(dir)
+    }
+  }, 120_000)
 
   it("disposeAll kills every live kernel", async () => {
     const { dir: dir1, file: file1 } = copyFixture("simple.ipynb")

@@ -6,7 +6,7 @@ import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { detectNotebookFormat } from "../../src/utils/json.js"
-import { setAfterRenameHook } from "../../src/utils/rename-hook.js"
+import { setAfterRenameHook } from "../native-write-hooks.js"
 
 const run = async <A, E>(effect: Effect.Effect<A, E, never>) =>
   Effect.runPromise(effect as Effect.Effect<A, E, never>)
@@ -179,5 +179,3 @@ describe("revision re-check reporting", () => {
     })
   })
 })
-
-

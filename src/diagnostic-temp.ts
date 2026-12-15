@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto"
-import { promises as fsp } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { isMissingPathError } from "./utils/fs-errors.js"
 import { realpathSyncOrUndefined } from "./utils/fs-probe.js"
+import {
+  openPinnedDirectoryNative,
+  type NativeStat
+} from "./utils/native-fs.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
 export const DIAGNOSTIC_TEMP_PATTERN =
@@ -18,55 +21,79 @@ export const scavengeStaleDiagnosticTemps = async (
   }
 ): Promise<void> => {
   const sink = options?.warningSink
-  const entries = await fsp
-    .readdir(directory, { withFileTypes: true })
-    .catch((error: unknown) => {
-      if (!isMissingPathError(error)) {
-        sink?.add(
-          warningFrom(
-            "temp-unlink",
-            error,
-            `listing ${directory} for stale diagnostics temp files`
-          )
+  const notify = (context: string, error: unknown): void => {
+    sink?.add(warningFrom("temp-unlink", error, context))
+  }
+  let dir
+  try {
+    dir = await openPinnedDirectoryNative(directory, directory, { notify })
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      sink?.add(
+        warningFrom(
+          "temp-unlink",
+          error,
+          `listing ${directory} for stale diagnostics temp files`
         )
-      }
-      return []
-    })
-  const now = options?.now ?? Date.now()
-  const uid = typeof process.getuid === "function" ? process.getuid() : undefined
-  await Promise.all(
-    entries
-      .filter(
-        (entry) => entry.isFile() && DIAGNOSTIC_TEMP_PATTERN.test(entry.name)
       )
-      .map(async (entry) => {
-        const file = path.join(directory, entry.name)
-        const stat = await fsp.lstat(file).catch((error: unknown) => {
-          if (!isMissingPathError(error)) {
-            sink?.add(
-              warningFrom("temp-unlink", error, `inspecting ${file}`)
-            )
-          }
-          return undefined
-        })
-        if (stat === undefined) return
-        if (
-          stat.isSymbolicLink() ||
-          !stat.isFile() ||
-          stat.nlink > 1 ||
-          (uid !== undefined && stat.uid !== uid) ||
-          (process.platform !== "win32" && (stat.mode & 0o077) !== 0) ||
-          now - stat.mtimeMs <= MAX_DIAGNOSTIC_TEMP_AGE_MS
-        ) {
-          return
+    }
+    return
+  }
+  try {
+    let entries: ReadonlyArray<string>
+    try {
+      entries = await dir.list()
+    } catch (error) {
+      sink?.add(
+        warningFrom(
+          "temp-unlink",
+          error,
+          `listing ${directory} for stale diagnostics temp files`
+        )
+      )
+      return
+    }
+    const now = options?.now ?? Date.now()
+    const uid = typeof process.getuid === "function" ? process.getuid() : undefined
+    for (const name of entries) {
+      if (!DIAGNOSTIC_TEMP_PATTERN.test(name)) continue
+      const file = path.join(directory, name)
+      let stat: NativeStat
+      try {
+        stat = await dir.stat(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          sink?.add(warningFrom("temp-unlink", error, `inspecting ${file}`))
         }
-        await fsp.rm(file, { force: true }).catch((error: unknown) => {
+        continue
+      }
+      if (
+        stat.isSymbolicLink ||
+        !stat.isFile ||
+        stat.nlink > 1 ||
+        (uid !== undefined && stat.uid !== uid) ||
+        (process.platform !== "win32" && (stat.mode & 0o077) !== 0) ||
+        now - stat.mtimeMs <= MAX_DIAGNOSTIC_TEMP_AGE_MS
+      ) {
+        continue
+      }
+      try {
+        await dir.unlink(name)
+      } catch (error) {
+        if (!isMissingPathError(error)) {
           sink?.add(
             warningFrom("temp-unlink", error, `removing stale diagnostics temp ${file}`)
           )
-        })
-      })
-  )
+        }
+      }
+    }
+  } finally {
+    try {
+      dir.close()
+    } catch (error) {
+      sink?.add(warningFrom("temp-unlink", error, `closing ${directory}`))
+    }
+  }
 }
 
 export const diagnosticNameFor = (realPath: string): string =>

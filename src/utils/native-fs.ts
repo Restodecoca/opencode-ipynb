@@ -2,7 +2,6 @@ import { createRequire } from "node:module"
 import { existsSync, promises as fsp } from "node:fs"
 import { randomBytes } from "node:crypto"
 import * as path from "node:path"
-import { afterRenameHook, beforeRenameHook } from "./rename-hook.js"
 
 export interface NativeStat {
   readonly dev: number
@@ -10,6 +9,8 @@ export interface NativeStat {
   readonly size: number
   readonly nlink: number
   readonly mode: number
+  readonly uid: number
+  readonly mtimeMs: number
   readonly isFile: boolean
   readonly isDirectory: boolean
   readonly isSymbolicLink: boolean
@@ -29,6 +30,8 @@ export interface NativeFsAddon {
   statAt(dir: bigint, name: string): NativeStat
   renameAt(dir: bigint, oldName: string, newName: string, replace: boolean): void
   unlinkAt(dir: bigint, name: string): void
+  removeDirAt(dir: bigint, name: string): void
+  listDir(dir: bigint): ReadonlyArray<string>
   dirPath(dir: bigint): string
 }
 
@@ -99,6 +102,7 @@ export interface NativeWriteOptions {
   readonly createOnly?: boolean | undefined
   readonly noFollowFinal?: boolean | undefined
   readonly mode?: number | undefined
+  readonly verifyExisting?: ((stat: NativeStat) => void) | undefined
   readonly beforeRename?: ((pinned: NativePinnedReader) => Promise<void> | void) | undefined
   readonly afterRename?: (() => Promise<void> | void) | undefined
   readonly notify?: ((context: string, error: unknown) => void) | undefined
@@ -124,11 +128,11 @@ const normalizeNativePath = (value: string): string => {
   return value
 }
 
-const relativeWithinRoot = (
+const relativeWithinRootMaybe = (
   rootPath: string,
   targetPath: string,
   allowRoot: boolean
-): string => {
+): string | undefined => {
   const root = path.resolve(normalizeNativePath(rootPath))
   const target = path.resolve(normalizeNativePath(targetPath))
   const relative = path.relative(root, target)
@@ -138,11 +142,24 @@ const relativeWithinRoot = (
     relative.startsWith(`..${path.sep}`) ||
     path.isAbsolute(relative)
   ) {
-    throw Object.assign(new Error(`path resolves outside the pinned root: ${target}`), {
-      code: "EXDEV"
-    })
+    return undefined
   }
   return normalizeRelative(relative)
+}
+
+const relativeWithinRoot = (
+  rootPath: string,
+  targetPath: string,
+  allowRoot: boolean
+): string => {
+  const relative = relativeWithinRootMaybe(rootPath, targetPath, allowRoot)
+  if (relative !== undefined) return relative
+  throw Object.assign(
+    new Error(
+      `path resolves outside the pinned root: ${path.resolve(normalizeNativePath(targetPath))}`
+    ),
+    { code: "EXDEV" }
+  )
 }
 
 const relativeTarget = (rootPath: string, targetPath: string): string =>
@@ -155,11 +172,15 @@ export const writeFileAtRootNative = async (
   options: NativeWriteOptions
 ): Promise<NativeWriteResult> => {
   const nativeApi = native()
-  const relative = relativeTarget(options.rootPath, options.targetPath)
+  const lexicalRoot = normalizeNativePath(path.resolve(options.rootPath))
+  const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
+  const relative =
+    relativeWithinRootMaybe(lexicalRoot, options.targetPath, false) ??
+    relativeWithinRoot(rootReal, options.targetPath, false)
   const relativeDirRaw = path.posix.dirname(relative)
   const relativeDir = relativeDirRaw === "." ? "" : relativeDirRaw
   const base = path.posix.basename(relative)
-  const rootHandle = nativeApi.openDir(path.resolve(options.rootPath))
+  const rootHandle = nativeApi.openDir(rootReal)
   let dirHandle: bigint | undefined
   let tempHandle: bigint | undefined
   let tempName: string | undefined
@@ -168,7 +189,7 @@ export const writeFileAtRootNative = async (
     dirHandle = nativeApi.openDirAt(rootHandle, relativeDir, true)
     const checkPinnedDir = (): string => {
       const pinned = nativeApi.dirPath(dirHandle!)
-      relativeTarget(options.rootPath, path.join(pinned, base))
+      relativeTarget(rootReal, path.join(pinned, base))
       return pinned
     }
     checkPinnedDir()
@@ -192,10 +213,13 @@ export const writeFileAtRootNative = async (
       }
       existing = undefined
     }
-    if (existing !== undefined && existing.nlink > 1) {
-      throw Object.assign(new Error("refusing to write a path with multiple hard links"), {
-        code: "EMLINK"
-      })
+    if (existing !== undefined) {
+      if (existing.nlink > 1) {
+        throw Object.assign(new Error("refusing to write a path with multiple hard links"), {
+          code: "EMLINK"
+        })
+      }
+      options.verifyExisting?.(existing)
     }
     const mode = options.mode ?? (existing !== undefined ? existing.mode & 0o777 : 0o600)
     const candidateTempName = tempNameFor(base)
@@ -253,14 +277,12 @@ export const writeFileAtRootNative = async (
         }
       }
     }
-    await beforeRenameHook(options.targetPath)
     await options.beforeRename?.(pinnedReader)
     checkPinnedDir()
     nativeApi.renameAt(dirHandle, tempName, base, options.createOnly !== true)
     renamed = true
     tempName = undefined
     await options.afterRename?.()
-    await afterRenameHook(options.targetPath)
     let finalHandle: bigint
     try {
       finalHandle = nativeApi.openExistingAt(dirHandle, base)
@@ -299,7 +321,7 @@ export const writeFileAtRootNative = async (
       }
       const finalDir = nativeApi.dirPath(dirHandle)
       const finalPath = path.join(finalDir, base)
-      relativeTarget(options.rootPath, finalPath)
+      relativeTarget(rootReal, finalPath)
       return {
         dev: finalStat.dev,
         ino: finalStat.ino,
@@ -350,6 +372,8 @@ export interface NativePinnedDirectory {
   readonly read: (name: string) => Buffer
   readonly rename: (oldName: string, newName: string, replace: boolean) => void
   readonly unlink: (name: string) => void
+  readonly removeDir: (name: string) => void
+  readonly list: () => ReadonlyArray<string>
   readonly close: () => void
 }
 
@@ -361,8 +385,11 @@ export const openPinnedDirectoryNative = async (
   }
 ): Promise<NativePinnedDirectory> => {
   const nativeApi = native()
-  const rootReal = normalizeNativePath(await fsp.realpath(rootPath))
-  const relativeDir = relativeWithinRoot(rootReal, directoryPath, true)
+  const lexicalRoot = normalizeNativePath(path.resolve(rootPath))
+  const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
+  const relativeDir =
+    relativeWithinRootMaybe(lexicalRoot, directoryPath, true) ??
+    relativeWithinRoot(rootReal, directoryPath, true)
   const rootHandle = nativeApi.openDir(rootReal)
   const attemptClose = (handle: bigint, notify: (error: unknown) => void): void => {
     try {
@@ -419,6 +446,14 @@ export const openPinnedDirectoryNative = async (
     unlink: (name) => {
       checkPinned()
       nativeApi.unlinkAt(dirHandle, name)
+    },
+    removeDir: (name) => {
+      checkPinned()
+      nativeApi.removeDirAt(dirHandle, name)
+    },
+    list: () => {
+      checkPinned()
+      return nativeApi.listDir(dirHandle)
     },
     close: () => {
       if (closed) return

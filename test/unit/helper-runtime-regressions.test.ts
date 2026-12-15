@@ -6,10 +6,11 @@ const runnerPath = path.resolve("python/ipynb_runner.py")
 
 const runPython = (source: string): { code: number; stdout: string; stderr: string } => {
   const prelude = `
-import importlib.util
-spec = importlib.util.spec_from_file_location("ipynb_runner", ${JSON.stringify(runnerPath)})
-runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runner)
+import sys
+import threading
+sys.path.insert(0, "python")
+import time
+from ipynb_helper import env, one_shot, outputs, processes, protocol, runtime, state, validation
 `
   const result = Bun.spawnSync([python, "-c", prelude + source], {
     cwd: process.cwd(),
@@ -40,7 +41,7 @@ for req in (
     {"filePath": "", "mode": "env"},
 ):
     try:
-        runner._validate_request(req)
+        validation.validate_request(req)
     except ValueError:
         pass
     else:
@@ -52,7 +53,7 @@ for req in (
     {"mode": "from", "cellIndex": True},
 ):
     try:
-        runner._select_cell_indexes(req, 1)
+        validation.select_cell_indexes(req, 1)
     except ValueError:
         pass
     else:
@@ -64,7 +65,7 @@ for req in (
     expectPython(`
 target = {}
 for _ in range(100):
-    runner._merge_summaries(target, {"stdout": "x" * 1000}, 10)
+    outputs.merge_summaries(target, {"stdout": "x" * 1000}, 10)
 assert len(target["stdout"]) <= 10 + len("\\n... (truncated, use maxOutputChars to increase)")
 assert target["stdout"].count("truncated") == 1
 `)
@@ -74,7 +75,7 @@ assert target["stdout"].count("truncated") == 1
     expectPython(`
 target = {}
 for index in range(200):
-    runner._merge_summaries(target, {
+    outputs.merge_summaries(target, {
         "displayData": [{"mime": "image/png", "sizeBytes": index}],
         "errors": [{"ename": "E", "evalue": str(index), "traceback": []}],
     }, 100)
@@ -90,7 +91,7 @@ class Client:
     shutdown_kernel = "immediate"
     def _cleanup_kernel(self):
         calls.append("cleanup")
-runner._teardown_client(Client())
+processes.teardown_client(Client())
 assert calls == ["cleanup"], calls
 `)
   })
@@ -103,7 +104,7 @@ cell = {
     "outputs": [{"output_type": "stream", "name": "stdout", "text": "x" * 10_000}],
     "source": "1",
 }
-summary = runner._build_cell_summary(0, cell, "ok", 100, 0)
+summary = outputs.build_cell_summary(0, cell, "ok", 100, 0)
 assert summary["status"] == "ok", summary
 assert len(summary["stdout"]) <= 100 + len("\\n... (truncated, use maxOutputChars to increase)"), summary
 assert summary["stdout"].startswith("x" * 10), summary
@@ -144,7 +145,7 @@ cells = [
     {"cell_type": "code", "metadata": {}, "outputs": [], "source": "1", "execution_count": 1},
 ]
 nb = types.SimpleNamespace(cells=cells, metadata={})
-response = runner._run_nbclient({"mode": "all", "timeoutMs": 1000, "maxOutputChars": 100}, nb, "n.ipynb", runner.time.time())
+response = one_shot.run_nbclient({"mode": "all", "timeoutMs": 1000, "maxOutputChars": 100}, nb, "n.ipynb", time.time())
 assert response["success"] is True, response
 assert response["executedCells"] == [1], response
 assert [item["status"] for item in response["outputs"]] == ["skipped", "ok"], response
@@ -175,7 +176,7 @@ nbclient = types.ModuleType("nbclient")
 nbclient.NotebookClient = Client
 sys.modules["nbclient"] = nbclient
 nb = types.SimpleNamespace(cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}], metadata={})
-runner._run_nbclient({"mode": "all", "timeoutMs": 1500}, nb, "n.ipynb", runner.time.time())
+one_shot.run_nbclient({"mode": "all", "timeoutMs": 1500}, nb, "n.ipynb", time.time())
 assert seen == [2], seen
 `)
   })
@@ -189,7 +190,7 @@ import types
 class CellTimeoutError(Exception):
     pass
 now = [0.0]
-runner.time.monotonic = lambda: now[0]
+time.monotonic = lambda: now[0]
 
 class Client:
     def __init__(self, nb, **kwargs):
@@ -207,7 +208,7 @@ exceptions.CellTimeoutError = CellTimeoutError
 sys.modules["nbclient"] = nbclient
 sys.modules["nbclient.exceptions"] = exceptions
 nb = types.SimpleNamespace(cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"} for _ in range(8)], metadata={})
-response = runner._run_nbclient({"mode": "all", "timeoutMs": 100}, nb, "n.ipynb", runner.time.time())
+response = one_shot.run_nbclient({"mode": "all", "timeoutMs": 100}, nb, "n.ipynb", time.time())
 assert response["success"] is False, response
 assert response["error"]["ename"] == "CellTimeoutError", response
 `)
@@ -235,7 +236,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert pid_file.exists(), "child did not start"
         escaped = int(pid_file.read_text())
         client = types.SimpleNamespace(km=types.SimpleNamespace(provisioner=types.SimpleNamespace(pid=root.pid)))
-        runner._kill_kernel_process_group(client)
+        processes.kill_kernel_process_group(client)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             alive = []
@@ -273,15 +274,23 @@ class Client:
     pass
 
 client = Client()
-runner._kill_kernel_process_group = lambda c: killed.append(c)
-runner._STDIN_CLOSED.clear()
-runner.sys.stdin = io.StringIO("")
+state.STDIN_CLOSED.clear()
+sys.stdin = io.StringIO("")
 preempt = threading.Event()
 preempt.set()
-incoming = runner._start_request_reader(client, preempt, set())
+incoming = runtime.start_request_reader(
+    client,
+    preempt,
+    set(),
+    stdin=sys.stdin,
+    stdin_closed=state.STDIN_CLOSED,
+    is_int_fn=protocol.is_int,
+    kill_kernel_process_group_fn=lambda c: killed.append(c),
+    report_warning_fn=protocol.report_warning,
+)
 assert incoming.get(timeout=2) is None
 assert killed == [client], killed
-assert runner._STDIN_CLOSED.is_set()
+assert state.STDIN_CLOSED.is_set()
 `)
   })
 
@@ -320,14 +329,11 @@ fake = types.SimpleNamespace(
     wintypes=types.SimpleNamespace(DWORD=object, BOOL=object, HANDLE=object),
 )
 previous = sys.modules.get("ctypes")
-previous_platform = runner.sys.platform
-runner.sys.platform = "win32"
-runner._STDIN_CLOSED.clear()
+stdin_closed = threading.Event()
 sys.modules["ctypes"] = fake
 try:
-    runner._watch_parent(1234)
+    runtime.watch_parent(1234, platform="win32", stdin_closed=stdin_closed, sleep_fn=lambda s: None)
 finally:
-    runner.sys.platform = previous_platform
     if previous is None:
         sys.modules.pop("ctypes", None)
     else:
@@ -377,17 +383,11 @@ fake = types.SimpleNamespace(
     wintypes=types.SimpleNamespace(DWORD=object, BOOL=object, HANDLE=object),
 )
 previous = sys.modules.get("ctypes")
-previous_platform = runner.sys.platform
-previous_sleep = runner.time.sleep
-runner.sys.platform = "win32"
-runner._STDIN_CLOSED.clear()
-runner.time.sleep = lambda seconds: sleeps.append(seconds)
+stdin_closed = threading.Event()
 sys.modules["ctypes"] = fake
 try:
-    runner._watch_parent(4321)
+    runtime.watch_parent(4321, platform="win32", stdin_closed=stdin_closed, sleep_fn=lambda s: sleeps.append(s))
 finally:
-    runner.sys.platform = previous_platform
-    runner.time.sleep = previous_sleep
     if previous is None:
         sys.modules.pop("ctypes", None)
     else:
@@ -401,10 +401,16 @@ assert opens == [] and waits == [], (opens, waits)
   it("starts the parent watchdog for one-shot requests too", () => {
     expectPython(`
 calls = []
-runner._start_parent_watchdog = lambda: calls.append("watchdog")
-runner._read_first_request = lambda: {"filePath": "unused.ipynb", "mode": "env"}
-runner._build_env_report = lambda file_path, started: {"success": True, "executedCells": [], "durationMs": 0, "outputs": []}
-assert runner._run() == 0
+assert runtime.run(
+    become_subreaper_fn=lambda: None,
+    read_first_request_fn=lambda: {"filePath": "unused.ipynb", "mode": "env"},
+    error_response_fn=protocol.error_response,
+    start_parent_watchdog_fn=lambda: calls.append("watchdog"),
+    serve_mode_fn=lambda req: 0,
+    validate_request_fn=validation.validate_request,
+    build_env_report_fn=lambda file_path, started: {"success": True, "executedCells": [], "durationMs": 0, "outputs": []},
+    run_nbclient_fn=lambda req, nb, file_path, started: {},
+) == 0
 assert calls == ["watchdog"], calls
 `)
   })
@@ -417,77 +423,19 @@ import tempfile
 
 with tempfile.TemporaryDirectory() as caller_temp:
     observed = {}
-    runner.tempfile.gettempdir = lambda: caller_temp
+    env.tempfile.gettempdir = lambda: caller_temp
     def check_output(*args, **kwargs):
         cwd = pathlib.Path(kwargs["cwd"])
         observed["cwd"] = cwd
         observed["exists"] = cwd.is_dir()
         return b""
-    runner.subprocess.check_output = check_output
-    assert runner._run_pip_freeze(sys.executable) == []
+    env.subprocess.check_output = check_output
+    assert env.run_pip_freeze(sys.executable) == []
     assert observed["exists"] is True
     assert observed["cwd"] != pathlib.Path(caller_temp)
     assert observed["cwd"].exists() is False
 `)
   })
-  it("preserves runner-level monkeypatch points across the helper package", () => {
-    expectPython(`
-import contextlib
-import json
-import pathlib
-import tempfile
-import types
-import sys
-
-required = [
-    "_ACTIVE_CLIENT", "_kernel_pid", "_descendant_pids", "_summarize_output",
-    "_write_response", "_read_request_line", "_run_serve_request",
-    "KernelBroken", "_kernel_env", "_read_notebook_raw",
-    "_require_positive_int", "_resolve_kernel_name", "_cap_raw_outputs",
-    "_cell_skip_reason", "_timeout_seconds", "_json_size", "_append_bounded",
-]
-missing = [name for name in required if not hasattr(runner, name)]
-assert missing == [], missing
-
-with tempfile.TemporaryDirectory() as directory:
-    path = pathlib.Path(directory) / "n.ipynb"
-    path.write_text(json.dumps({
-        "metadata": {"kernelspec": {"name": "python3"}},
-        "cells": [{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}],
-        "nbformat": 4,
-        "nbformat_minor": 5,
-    }))
-    calls = []
-    runner._run_pip_freeze = lambda exe, timeout=30: calls.append("pip") or ["pkg"]
-    report = runner._build_env_report(str(path), runner.time.time())
-    assert calls == ["pip"], calls
-    assert report["env"]["pipFreeze"] == ["pkg"]
-
-class Client:
-    def __init__(self, nb, **kwargs):
-        self.nb = nb
-    @contextlib.contextmanager
-    def setup_kernel(self, **kwargs):
-        yield
-    def execute_cell(self, cell, index):
-        pass
-
-nbclient = types.ModuleType("nbclient")
-nbclient.NotebookClient = Client
-sys.modules["nbclient"] = nbclient
-calls.clear()
-runner._select_cell_indexes = lambda req, total: calls.append("select") or [0]
-runner._kill_kernel_process_group = lambda client, pid=None: calls.append("kill")
-nb = types.SimpleNamespace(
-    cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}],
-    metadata={},
-)
-response = runner._run_nbclient({"mode": "all", "timeoutMs": 1000}, nb, "n.ipynb", runner.time.time())
-assert response["success"] is True, response
-assert calls == ["select", "kill"], calls
-`)
-  })
-
   it("reports a stdio reconfigure failure without aborting runner import", () => {
     const script = `
 import importlib.util

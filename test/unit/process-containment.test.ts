@@ -1,10 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
-import * as os from "node:os"
-import * as path from "node:path"
 import { spawn } from "node:child_process"
 import { resolveContainedCommand, resolveContainmentMode } from "../../src/utils/process-containment.js"
 import { killProcessTree } from "../../src/utils/process-tree.js"
+
+const linuxContainmentMode =
+  process.platform === "linux" ? await resolveContainmentMode() : "none"
 
 const markerPids = (marker: string): number[] => {
   const result: number[] = []
@@ -37,22 +38,17 @@ describe("process containment", () => {
     }
   })
 
-  it.skipIf(process.platform !== "linux")("kills setsid descendants when the contained helper exits", async () => {
+  it.skipIf(linuxContainmentMode !== "linux-pidns")("kills setsid descendants when the contained helper exits", async () => {
     const marker = `ipynb-containment-${process.pid}-${Date.now()}`
-    const scriptFile = path.join(os.tmpdir(), `${marker}.sh`)
-    fs.writeFileSync(scriptFile, "sleep 120\n")
     const script = `
       const { spawn } = require("node:child_process");
-      const helper = spawn("sh", [${JSON.stringify(scriptFile)}], {
+      const helper = spawn("setsid", ["sh", "-c", "sleep 120", ${JSON.stringify(marker)}], {
         stdio: "inherit"
       });
       helper.on("exit", (code) => process.exit(code ?? 0));
     `
     const contained = await resolveContainedCommand(process.execPath, ["-e", script])
-    if (contained.containment !== "linux-pidns") {
-      fs.rmSync(scriptFile, { force: true })
-      return
-    }
+    expect(contained.containment).toBe("linux-pidns")
     const child = spawn(contained.command, [...contained.args], {
       cwd: process.cwd(),
       detached: process.platform !== "win32",
@@ -62,10 +58,10 @@ describe("process containment", () => {
     try {
       const deadline = Date.now() + 3_000
       while (Date.now() < deadline) {
-        if (markerPids(scriptFile).length > 0) break
+        if (markerPids(marker).length > 0) break
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
-      const before = markerPids(scriptFile)
+      const before = markerPids(marker)
       expect(before.length).toBeGreaterThan(0)
       killProcessTree(child, "SIGTERM")
       await new Promise((resolve) => setTimeout(resolve, 150))
@@ -74,14 +70,13 @@ describe("process containment", () => {
       const later = Date.now() + 1_500
       let survivors: number[] = before
       while (Date.now() < later) {
-        survivors = markerPids(scriptFile)
+        survivors = markerPids(marker)
         if (survivors.length === 0) break
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
       expect(survivors).toEqual([])
     } finally {
       killProcessTree(child, "SIGKILL")
-      fs.rmSync(scriptFile, { force: true })
     }
   }, 20_000)
 })
