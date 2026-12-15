@@ -37,6 +37,7 @@
     "dist",
     "server.js",
     "python/ipynb_runner.py",
+    "python/ipynb_helper/*.py",
     "python/requirements.txt",
     "README.md",
     "LICENSE",
