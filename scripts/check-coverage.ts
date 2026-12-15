@@ -10,13 +10,13 @@ if (reportPath === undefined) {
   process.exit(2)
 }
 
-const threshold = Number(process.env.COVERAGE_THRESHOLD ?? "80")
+const threshold = Number(process.env.COVERAGE_THRESHOLD ?? "90")
 if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
   console.error(`coverage: COVERAGE_THRESHOLD must be between 0 and 100, got ${threshold}`)
   process.exit(2)
 }
 
-const fileThreshold = Number(process.env.COVERAGE_FILE_THRESHOLD ?? "50")
+const fileThreshold = Number(process.env.COVERAGE_FILE_THRESHOLD ?? "70")
 if (!Number.isFinite(fileThreshold) || fileThreshold < 0 || fileThreshold > 100) {
   console.error(
     `coverage: COVERAGE_FILE_THRESHOLD must be between 0 and 100, got ${fileThreshold}`

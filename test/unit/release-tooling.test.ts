@@ -244,7 +244,7 @@ describe("coverage gate", () => {
   })
 
   it("accepts a report meeting both thresholds", () => {
-    const result = check(report("All files | 80.00 | 80.00"))
+    const result = check(report("All files | 90.00 | 90.00"))
     expect(result.status).toBe(0)
   })
 
