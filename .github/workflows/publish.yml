@@ -26,6 +26,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Verify tag matches package version
         run: |
           TAG="${GITHUB_REF_NAME#v}"
@@ -40,23 +55,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check-release-gates.py
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.4"
-
-      - name: Setup Node.js for pyright
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
       - name: Install pyright
         run: npm install -g pyright@1.1.414
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: Install Python test dependencies
         run: |
@@ -71,6 +71,11 @@ jobs:
 
       - name: Typecheck tests
         run: bun run typecheck:tests
+
+      - name: Lint TypeScript with ast-grep
+        run: |
+          bun run lint:ast-grep
+          bun run test:ast-grep
 
       - name: Test
         env:

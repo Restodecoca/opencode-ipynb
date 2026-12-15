@@ -19,8 +19,8 @@
   "references": {
     "effect": {
       "repository": "Effect-TS/effect",
-      "branch": "effect@4.0.6",
-      "description": "You MUST use this when working with Effect 4.0.6, Effect.gen, services, layers, error handling, Cause.findErrorOption, Semaphore, or Effect.runPromise in the notebook services. This is the exact Effect version used by OpenCode 2 and this plugin; read the repository instead of relying only on training."
+      "branch": "effect@4.1.5",
+      "description": "You MUST use this when working with Effect 4.1.5, Effect.gen, services, layers, error handling, Cause.findErrorOption, Semaphore, or Effect.runPromise in the notebook services. This is the exact Effect version used by OpenCode 2 and this plugin; read the repository instead of relying only on training."
     }
   },
   "lsp": {

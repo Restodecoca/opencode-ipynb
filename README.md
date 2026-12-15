@@ -32,7 +32,7 @@ The V2 line is published from `3.0.0` onward, so the versioned form is:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-ipynb@3.0.0"]
+  "plugins": ["opencode-ipynb@3.1.0"]
 }
 ```
 

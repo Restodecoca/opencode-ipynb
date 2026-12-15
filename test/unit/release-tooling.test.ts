@@ -139,6 +139,39 @@ describe("vacuity tooling", () => {
   })
 })
 
+describe("Lean audit extraction", () => {
+  it("finds private and attributed theorem declarations", () => {
+    const dir = temporaryRoot()
+    try {
+      const proofDir = path.join(dir, "proofs", "OpencodeIpynb")
+      fs.mkdirSync(proofDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(proofDir, "Sample.lean"),
+        "@[simp] private theorem hidden : True := by trivial\nnoncomputable lemma visible : True := by trivial\n"
+      )
+      const result = spawnSync(
+        python ?? "python3",
+        [
+          "-c",
+          [
+            "import importlib.util, pathlib",
+            "spec = importlib.util.spec_from_file_location('leancheck', 'scripts/check-lean.py')",
+            "module = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(module)",
+            `print(module.theorem_names(pathlib.Path(${JSON.stringify(dir)})))`
+          ].join("\n")
+        ],
+        { cwd: root, encoding: "utf8" }
+      )
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain("OpencodeIpynb.hidden")
+      expect(result.stdout).toContain("OpencodeIpynb.visible")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("source hygiene", () => {
   it("keeps src free of explanatory line and block comments", () => {
     const walk = (dir: string): string[] =>

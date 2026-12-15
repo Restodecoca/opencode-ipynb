@@ -12,7 +12,10 @@ import sys
 FORBIDDEN = re.compile(
     r"(^|[^A-Za-z0-9_])(sorryAx|sorry|admit|native_decide|unsafe|axiom)([^A-Za-z0-9_]|$)"
 )
-THEOREM = re.compile(r"^\s*(?:theorem|lemma)\s+([A-Za-z0-9_']+)", re.MULTILINE)
+THEOREM = re.compile(
+    r"^\s*(?:(?:@\[[^\]]*\]|private|protected|noncomputable)\s+)*(?:theorem|lemma)\s+([A-Za-z0-9_']+)",
+    re.MULTILINE,
+)
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 
@@ -119,9 +122,9 @@ def audit_axioms(root: Path) -> int:
                 failures += 1
         elif "does not depend on any axioms" in line:
             checked += 1
-    if checked < len(names):
+    if checked != len(names):
         print(
-            f"FAIL: axiom audit checked {checked} of {len(names)} theorems",
+            f"FAIL: axiom audit checked {checked} results for {len(names)} theorems",
             file=sys.stderr,
         )
         failures += 1
@@ -132,7 +135,9 @@ def audit_axioms(root: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("root", type=Path, nargs="?", default=Path(__file__).resolve().parent.parent)
+    parser.add_argument(
+        "root", type=Path, nargs="?", default=Path(__file__).resolve().parent.parent
+    )
     parser.add_argument("--axioms", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()

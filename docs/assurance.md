@@ -108,6 +108,9 @@ the TypeScript and Python implementations.
   raw splicing, but changing a value that parses equal to another cannot be
   distinguished and non-finite replacements are refused rather than written as
   `null`.
+- `includeFullTraceback` bypasses the traceback cap and the outer Markdown
+  truncation, but per-stream and per-display `maxOutputChars` limits still
+  apply; it is not a general disable for output limits.
 - Linux export, notebook, and sidecar writes: temp creation and rename go
   through a directory fd. `openStableDir` verifies that the opened fd still
   names the expected directory; a pre-open swap fails closed instead of writing

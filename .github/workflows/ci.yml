@@ -113,9 +113,15 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Setup Python for verification scripts
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Install TLA+ tools
         run: |
           curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "bb30cee93fb0d0ce8b1cdf06a8dba9ab14d4a43284033c7456aaddae7d3c393f  tla2tools.jar" | sha256sum -c -
           echo "TLA_JAR=$PWD/tla2tools.jar" >> "$GITHUB_ENV"
 
       - name: Setup Lean

@@ -88,12 +88,22 @@ console.log("tarball-smoke: root, lsp, rpc and server.js imports passed")
     stdio: "inherit"
   })
   await import(pathToFileURL(path.join(installed, "server.js")).href)
-  if (process.platform !== "win32") {
-    const tsc = path.resolve(import.meta.dir, "..", "node_modules", ".bin", "tsc")
-    if (fs.existsSync(tsc)) {
-      fs.writeFileSync(
-        path.join(consumer, "consumer.ts"),
-        `import plugin, { buildNotebookVirtualDocument, type NotebookLike } from "opencode-ipynb"
+  const tsc = path.resolve(
+    import.meta.dir,
+    "..",
+    "node_modules",
+    "typescript",
+    "bin",
+    "tsc"
+  )
+  if (!fs.existsSync(tsc)) {
+    throw new Error(
+      "tarball-smoke: TypeScript compiler is missing; run bun install before packing"
+    )
+  }
+  fs.writeFileSync(
+    path.join(consumer, "consumer.ts"),
+    `import plugin, { buildNotebookVirtualDocument, type NotebookLike } from "opencode-ipynb"
 import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
@@ -105,32 +115,30 @@ void NotebookRpc
 void serverPlugin
 void document
 `
-      )
-      fs.writeFileSync(
-        path.join(consumer, "tsconfig.json"),
-        JSON.stringify(
-          {
-            compilerOptions: {
-              target: "ES2022",
-              module: "NodeNext",
-              moduleResolution: "NodeNext",
-              strict: true,
-              noEmit: true,
-              skipLibCheck: true,
-              types: []
-            },
-            include: ["consumer.ts"]
-          },
-          null,
-          2
-        ) + "\n"
-      )
-      execFileSync(tsc, ["--project", path.join(consumer, "tsconfig.json")], {
-        cwd: consumer,
-        stdio: "inherit"
-      })
-    }
-  }
+  )
+  fs.writeFileSync(
+    path.join(consumer, "tsconfig.json"),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: []
+        },
+        include: ["consumer.ts"]
+      },
+      null,
+      2
+    ) + "\n"
+  )
+  execFileSync(process.execPath, [tsc, "--project", path.join(consumer, "tsconfig.json")], {
+    cwd: consumer,
+    stdio: "inherit"
+  })
   console.log("tarball-smoke: server.js import and TypeScript consumer check passed")
 } finally {
   fs.rmSync(consumer, { recursive: true, force: true })
