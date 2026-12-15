@@ -1,3 +1,4 @@
+import { parsePercentMetadataObject } from "../../src/format/notebook-percent-meta.js"
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -685,6 +686,18 @@ describe("ipynb_export percent style", () => {
         metadata: { tags: ["\u0007", "S"] }
       }
     ])
+    expect(
+      parsePercentNotebook("# %% 'Cafe\u0301's name=\"x\"' [markdown]\n# hi\n")
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
+    expect(
+      parsePercentNotebook("# %% 'foo_'s name=\"x\"' [markdown]\n# hi\n")
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
+    expect(() => parsePercentNotebook("# %% x=1e999\ny=2\n")).toThrow(
+      "non-finite numeric literal"
+    )
+    expect(() => parsePercentMetadataObject('{"a": 1e999}')).toThrow(
+      "non-finite numeric literal"
+    )
   })
 
 })

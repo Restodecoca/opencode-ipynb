@@ -139,25 +139,15 @@ const patchArray = (
         bucket.indices.push(index)
       }
     }
-    let lastMatched = -1
     const rendered = newMiddle.map((item) => {
       const bucket = buckets.get(canonicalJson(item))
       let raw: string | undefined
-      if (bucket !== undefined) {
-        while (
-          bucket.cursor < bucket.indices.length &&
-          bucket.indices[bucket.cursor]! <= lastMatched
-        ) {
-          bucket.cursor += 1
-        }
-        if (bucket.cursor < bucket.indices.length) {
-          const oldIndex = bucket.indices[bucket.cursor]!
-          lastMatched = oldIndex
-          bucket.cursor += 1
-          const source = oldMiddle[oldIndex]!
-          const candidate = layout.text.slice(source.start, source.end)
-          if (!candidate.includes("\n") || fileMultiline) raw = candidate
-        }
+      if (bucket !== undefined && bucket.cursor < bucket.indices.length) {
+        const oldIndex = bucket.indices[bucket.cursor]!
+        bucket.cursor += 1
+        const source = oldMiddle[oldIndex]!
+        const candidate = layout.text.slice(source.start, source.end)
+        if (!candidate.includes("\n") || fileMultiline) raw = candidate
       }
       return raw ?? formatValue(item, childIndent, fileMultiline, layout)
     })

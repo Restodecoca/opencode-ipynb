@@ -2,6 +2,7 @@ const MAX_ATTACHMENT_SOURCE_CHARS = 300_000
 const MAX_SOURCE_LINES = 10_000
 const MAX_CONTAINER_MARKERS = 16_384
 const MAX_CONTAINER_DEPTH = 512
+const MAX_LINE_INDENT = 640
 const MAX_INLINE_DELIMITERS = 16_384
 const MAX_INLINE_RUN = 1_024
 const MAX_INLINE_LINKS = 1_024
@@ -16,6 +17,32 @@ const isInlineDelimiter = (char: string): boolean =>
 
 const isSpace = (char: string | undefined): boolean =>
   char === " " || char === "\t"
+
+const maxWhitespaceRunColumns = (
+  source: string,
+  start: number,
+  end: number
+): number => {
+  let column = 0
+  let run = 0
+  let longest = 0
+  for (let index = start; index < end; index += 1) {
+    const char = source[index]!
+    if (char === " ") {
+      column += 1
+      run += 1
+    } else if (char === "\t") {
+      const advance = 4 - (column % 4)
+      column += advance
+      run += advance
+    } else {
+      if (run > longest) longest = run
+      run = 0
+      column += 1
+    }
+  }
+  return run > longest ? run : longest
+}
 
 const countContainerMarkers = (
   source: string,
@@ -91,6 +118,12 @@ export const boundedSource = (source: string): string | undefined => {
     if (index === source.length) {
       if (index > lineStart) {
         const lineMarkers = countContainerMarkers(source, lineStart, index)
+        if (
+          lineMarkers > 0 &&
+          maxWhitespaceRunColumns(source, lineStart, index) > MAX_LINE_INDENT
+        ) {
+          return undefined
+        }
         if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
         containerMarkers += lineMarkers
         if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
@@ -101,6 +134,12 @@ export const boundedSource = (source: string): string | undefined => {
     const code = source.charCodeAt(index)
     if (code === 10 || code === 13) {
       const lineMarkers = countContainerMarkers(source, lineStart, index)
+      if (
+        lineMarkers > 0 &&
+        maxWhitespaceRunColumns(source, lineStart, index) > MAX_LINE_INDENT
+      ) {
+        return undefined
+      }
       if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
       containerMarkers += lineMarkers
       if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
@@ -113,16 +152,11 @@ export const boundedSource = (source: string): string | undefined => {
     }
     if (isInlineDelimiter(char)) {
       let runEnd = index + 1
-      while (
-        runEnd < source.length &&
-        source[runEnd] === char &&
-        runEnd - index < MAX_INLINE_RUN
-      ) {
+      while (runEnd < source.length && source[runEnd] === char) {
         runEnd += 1
+        if (runEnd - index > MAX_INLINE_RUN) return undefined
       }
-      const runLength = runEnd - index
-      if (runLength >= MAX_INLINE_RUN) return undefined
-      inlineDelimiters += runLength
+      inlineDelimiters += runEnd - index
       if (inlineDelimiters > MAX_INLINE_DELIMITERS) return undefined
       index = runEnd
       continue

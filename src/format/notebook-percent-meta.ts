@@ -1,9 +1,13 @@
 export const METADATA_OBJECT_START =
-  /\{\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*:/y
+  /^\{\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*:/
+const METADATA_OBJECT_START_AT = new RegExp(
+  METADATA_OBJECT_START.source.slice(1),
+  "y"
+)
 
 export const isMetadataObjectStart = (text: string, index: number): boolean => {
-  METADATA_OBJECT_START.lastIndex = index
-  return METADATA_OBJECT_START.test(text)
+  METADATA_OBJECT_START_AT.lastIndex = index
+  return METADATA_OBJECT_START_AT.test(text)
 }
 
 const NUMBER_VALUE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
@@ -273,7 +277,13 @@ class PercentLiteralParser {
     if (token === "true" || token === "True") return true
     if (token === "false" || token === "False") return false
     if (token === "null" || token === "None") return null
-    if (NUMBER_VALUE.test(token)) return Number(token)
+    if (NUMBER_VALUE.test(token)) {
+      const parsed = Number(token)
+      if (!Number.isFinite(parsed)) {
+        throw new Error(`non-finite numeric literal ${token}`)
+      }
+      return parsed
+    }
     throw new Error(`unsupported literal ${token}`)
   }
 }
@@ -302,7 +312,13 @@ export const parsePercentMarkerValue = (raw: string): unknown => {
   if (trimmed === "true" || trimmed === "True") return true
   if (trimmed === "false" || trimmed === "False") return false
   if (trimmed === "null" || trimmed === "None") return null
-  if (NUMBER_VALUE.test(trimmed)) return Number(trimmed)
+  if (NUMBER_VALUE.test(trimmed)) {
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      throw new Error(`non-finite numeric literal ${trimmed}`)
+    }
+    return parsed
+  }
   return trimmed
 }
 

@@ -71,8 +71,9 @@ per-call instances but shares module-level state where required:
 
 Every write returns a `WriteOutcome` from `writeAtomic` (`patched` for existing
 notebooks, `fallback` for new notebooks requiring canonical serialization). All
-writers surface `writeMode`/`writeModeReason` metadata; existing notebooks use
-lossless span parsing and fail explicitly rather than silently rewriting.
+writers surface `writeMode` metadata (with optional `writeModeReason` when an
+outcome carries one); existing notebooks use lossless span parsing and fail
+explicitly rather than silently rewriting.
 Cross-cutting failures flow through `src/utils/warnings.ts` (`WarningSink`) into
 tool output text and `metadata.warnings`; kill-path and shell-refusal failures
 are recorded the same way (`cleanup`, `shell-command`), and `ipynb_doctor`

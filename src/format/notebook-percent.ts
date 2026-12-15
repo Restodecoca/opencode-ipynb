@@ -114,7 +114,7 @@ const isWordCharAt = (text: string, index: number): boolean => {
       point = (previous - 0xd800) * 0x400 + (code - 0xdc00) + 0x10000
     }
   }
-  return /[\p{L}\p{N}]/u.test(String.fromCodePoint(point))
+  return /[\p{L}\p{N}\p{M}\p{Pc}]/u.test(String.fromCodePoint(point))
 }
 
 const findLiteralStringEnd = (text: string, start: number): number | undefined => {

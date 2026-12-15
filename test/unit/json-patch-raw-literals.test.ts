@@ -196,6 +196,24 @@ describe("JSON patch preserves raw literals", () => {
       rewriteNotebookTextDetailed("{ not json", notebook, DEFAULT_NOTEBOOK_FORMAT)
     ).toThrow(/cannot be serialized/)
   })
+  it("preserves raw tokens when an array is both reordered and resized", () => {
+    const big = JSON.parse("12345678901234567890") as number
+    const reordered = patchJsonTextDetailed(
+      '{"a":[12345678901234567890,2]}',
+      { a: [2, big, 3] },
+      { style }
+    )
+    expect(reordered.text).toBe(
+      '{"a":[2,12345678901234567890,3]}'
+    )
+    const infinite = patchJsonTextDetailed(
+      '{"a":[1e400,2]}',
+      { a: [2, Infinity, 3] },
+      { style }
+    )
+    expect(infinite.text).toBe('{"a":[2,1e400,3]}')
+  })
+
   it("maps raw array tokens by occurrence when array length changes", () => {
     const escapes = patchJsonTextDetailed(
       '{"a": ["a", "\\u0061", 0, 9]}',

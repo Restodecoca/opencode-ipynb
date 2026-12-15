@@ -590,6 +590,42 @@ describe("CommonMark image conformance", () => {
     expect(performance.now() - started).toBeLessThan(2_000)
   })
 
+  it("skips indentation-created deeply nested lists", () => {
+    for (const prefix of ["", "> "]) {
+      const source =
+        Array.from(
+          { length: 500 },
+          (_, index) => `${prefix}${"  ".repeat(index)}- item`
+        ).join("\n") + "\n![x](attachment:a.png)\n"
+      const started = performance.now()
+      const out = expandMarkdownAttachments(source, (name) => `resolved:${name}`)
+      expect(out).toBe(source)
+      expect(performance.now() - started).toBeLessThan(2_000)
+    }
+  })
+
+  it("counts tabs at CommonMark tab stops for the indentation boundary", () => {
+    const within = ` \t${" ".repeat(636)}- item\n\n![x](attachment:x.png)`
+    const beyond = ` \t${" ".repeat(637)}- item\n\n![x](attachment:x.png)`
+    expect(
+      expandMarkdownAttachments(within, (name) => `resolved:${name}`)
+    ).toContain("resolved:x.png")
+    expect(expandMarkdownAttachments(beyond, (name) => `resolved:${name}`)).toBe(
+      beyond
+    )
+  })
+
+  it("enforces the repeated delimiter boundary exactly", () => {
+    const allowed = `${"*".repeat(1_024)}x ![a](attachment:a.png)`
+    const blocked = `${"*".repeat(1_025)}x ![a](attachment:a.png)`
+    expect(expandMarkdownAttachments(allowed, (name) => `resolved:${name}`)).toContain(
+      "resolved:a.png"
+    )
+    expect(expandMarkdownAttachments(blocked, (name) => `resolved:${name}`)).toBe(
+      blocked
+    )
+  })
+
   it("skips repeated near-limit emphasis runs", () => {
     const source =
       ("*".repeat(4_095) + "a").repeat(30) + " ![x](attachment:x.png)"
