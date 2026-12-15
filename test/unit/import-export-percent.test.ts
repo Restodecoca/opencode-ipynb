@@ -120,6 +120,53 @@ describe("Jupytext percent format", () => {
     expect(parsePercentNotebook("# %% [2024] Update\nx = 1\n")).toEqual([
       { cell_type: "code", source: "x = 1" }
     ])
+    expect(
+      parsePercentNotebook('# %% "my [markdown] title" [code]\ny = 1\n')
+    ).toEqual([{ cell_type: "code", source: "y = 1" }])
+    expect(
+      parsePercentNotebook("# %% {config} example [markdown]\n# hi\n")
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
+  })
+
+  it("keeps brackets in JSON metadata strings out of cell-type selection", () => {
+    expect(
+      parsePercentNotebook('# %% {"title": "[markdown]"}\nx = 1\n')
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "x = 1",
+        metadata: { title: "[markdown]" }
+      }
+    ])
+    expect(
+      parsePercentNotebook('# %% {"title": "see [raw]"}\nx = 1\n')
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "x = 1",
+        metadata: { title: "see [raw]" }
+      }
+    ])
+    expect(
+      parsePercentNotebook('# %% My title {"tags": ["x"]}\nx = 1\n')
+    ).toEqual([
+      {
+        cell_type: "code",
+        source: "x = 1",
+        metadata: { tags: ["x"] }
+      }
+    ])
+    expect(
+      parsePercentNotebook(
+        '# %% [markdown] My title {"tags": ["x"]}\n# hi\n'
+      )
+    ).toEqual([
+      {
+        cell_type: "markdown",
+        source: "hi",
+        metadata: { tags: ["x"] }
+      }
+    ])
   })
 
   it("rejects prototype-polluting metadata keys", () => {
@@ -131,6 +178,9 @@ describe("Jupytext percent format", () => {
     ).toThrow("forbidden percent marker metadata key")
     expect(() =>
       parsePercentNotebook("# %% a.__proto__.pollutedNested = true\nz = 3\n")
+    ).toThrow("forbidden percent marker metadata key")
+    expect(() =>
+      parsePercentNotebook('# %% {"data": {"__proto__": {"deep": true}}}\nz = 3\n')
     ).toThrow("forbidden percent marker metadata key")
     expect(Object.prototype.hasOwnProperty.call({}, "polluted")).toBe(false)
     expect(Object.prototype.hasOwnProperty.call({}, "pollutedJson")).toBe(false)

@@ -76,5 +76,8 @@ describe("helper stderr warnings", () => {
     const zero = splitStderrChunk("", "xx", 0)
     expect(zero.lines).toEqual(["x"])
     expect(zero.partial).toBe("x")
+    const emoji = splitStderrChunk("", "\u{1F600}b", 1)
+    expect(emoji.lines).toEqual(["\u{1F600}"])
+    expect(emoji.partial).toBe("b")
   })
 })

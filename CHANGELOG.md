@@ -183,7 +183,8 @@
 
 - Hardened `ipynb_create` no-overwrite with atomic hard-link placement,
   extended percent import for marker metadata/titles, UTF-8 BOM, escaped
-  marker-looking markdown/raw lines, and explicit errors for unknown labels,
+  marker-looking markdown/raw lines, quoted/JSON metadata, prototype-polluting
+  key rejection, and explicit errors for unknown labels,
   fixed stale kernel language metadata on overrides, bounded warm-kernel
   stderr buffering with streaming UTF-8 decoding, restored strict literal
   fallback for malformed attachment percent escapes, rejected `style` outside

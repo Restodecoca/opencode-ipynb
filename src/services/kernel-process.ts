@@ -31,7 +31,7 @@ const truncateAtCodePoint = (value: string, limit: number): string => {
   let end = limit
   if (isHighSurrogate(value.charCodeAt(end - 1))) {
     if (isLowSurrogate(value.charCodeAt(end))) {
-      if (end === 1) return ""
+      if (end === 1) return value.slice(0, 2)
       end -= 1
     } else {
       end -= 1
@@ -66,12 +66,8 @@ export const splitStderrChunk = (
         const last = remaining.charCodeAt(take - 1)
         const next = remaining.charCodeAt(take)
         if (isHighSurrogate(last) && isLowSurrogate(next)) {
-          if (take > 1) {
-            take -= 1
-          } else {
-            remaining = remaining.slice(2)
-            continue
-          }
+          if (take > 1) take -= 1
+          else take = 2
         }
       }
       if (take > 0) {

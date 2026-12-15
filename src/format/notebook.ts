@@ -161,7 +161,7 @@ const parsePercentCellType = (label: string): ParsedPercentCell["cell_type"] => 
   )
 }
 
-const skipQuotedString = (text: string, start: number): number => {
+const findQuotedEnd = (text: string, start: number): number | undefined => {
   const quote = text[start]
   let index = start + 1
   while (index < text.length) {
@@ -173,22 +173,28 @@ const skipQuotedString = (text: string, start: number): number => {
     if (char === quote) return index + 1
     index += 1
   }
-  return text.length
+  return undefined
 }
 
-const skipBalanced = (
+const skipQuotedString = (text: string, start: number): number =>
+  findQuotedEnd(text, start) ?? text.length
+
+const findBalancedEnd = (
   text: string,
   start: number,
   open: string,
   close: string
-): number => {
+): number | undefined => {
   let depth = 0
   let index = start
   while (index < text.length) {
     const char = text[index]!
     if (char === '"' || char === "'") {
-      index = skipQuotedString(text, index)
-      continue
+      const end = findQuotedEnd(text, index)
+      if (end !== undefined) {
+        index = end
+        continue
+      }
     }
     if (char === open) depth += 1
     else if (char === close) {
@@ -197,8 +203,15 @@ const skipBalanced = (
     }
     index += 1
   }
-  return text.length
+  return undefined
 }
+
+const skipBalanced = (
+  text: string,
+  start: number,
+  open: string,
+  close: string
+): number => findBalancedEnd(text, start, open, close) ?? text.length
 
 interface PercentBracketCandidate {
   readonly label: string
@@ -214,6 +227,20 @@ const findPercentTypeBrackets = (
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
+    if (char === '"' || char === "'") {
+      const end = findQuotedEnd(remainder, index)
+      if (end !== undefined) {
+        index = end
+        continue
+      }
+    }
+    if (char === "{") {
+      const end = findBalancedEnd(remainder, index, "{", "}")
+      if (end !== undefined) {
+        index = end
+        continue
+      }
+    }
     if (
       /[A-Za-z_]/.test(char) &&
       (index === 0 || /\s/.test(remainder[index - 1]!))
@@ -288,6 +315,20 @@ const parsePercentMarkerValue = (raw: string): unknown => {
 const isForbiddenMetadataSegment = (segment: string): boolean =>
   segment === "__proto__" || segment === "constructor" || segment === "prototype"
 
+const assertSafeMetadataValue = (value: unknown): void => {
+  if (Array.isArray(value)) {
+    for (const item of value) assertSafeMetadataValue(item)
+    return
+  }
+  if (value === null || typeof value !== "object") return
+  for (const [key, nested] of Object.entries(value)) {
+    if (isForbiddenMetadataSegment(key)) {
+      throw new Error(`forbidden percent marker metadata key ${key}`)
+    }
+    assertSafeMetadataValue(nested)
+  }
+}
+
 const setMetadataPath = (
   metadata: Record<string, unknown>,
   key: string,
@@ -298,6 +339,7 @@ const setMetadataPath = (
   if (segments.some(isForbiddenMetadataSegment)) {
     throw new Error(`forbidden percent marker metadata key ${key}`)
   }
+  assertSafeMetadataValue(value)
   let current = metadata
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!
@@ -338,22 +380,35 @@ const parsePercentJsonObject = (raw: string): Record<string, unknown> => {
   }
 }
 
+const looksLikeJsonObject = (raw: string): boolean => /^\{\s*(?:"|\})/.test(raw)
+
 const parsePercentMarkerMetadata = (
   remainder: string
 ): Readonly<Record<string, unknown>> | undefined => {
   const metadata: Record<string, unknown> = {}
-  const firstToken = remainder.length - remainder.trimStart().length
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
-    if (index === firstToken && char === "{") {
-      const end = skipBalanced(remainder, index, "{", "}")
-      const parsed = parsePercentJsonObject(remainder.slice(index, end))
-      for (const [key, value] of Object.entries(parsed)) {
-        setMetadataPath(metadata, key, value)
+    if (char === '"' || char === "'") {
+      const end = findQuotedEnd(remainder, index)
+      if (end !== undefined) {
+        index = end
+        continue
       }
-      index = end
-      continue
+    }
+    if (char === "{") {
+      const end = findBalancedEnd(remainder, index, "{", "}")
+      if (end !== undefined) {
+        const raw = remainder.slice(index, end)
+        if (looksLikeJsonObject(raw)) {
+          const parsed = parsePercentJsonObject(raw)
+          for (const [key, value] of Object.entries(parsed)) {
+            setMetadataPath(metadata, key, value)
+          }
+        }
+        index = end
+        continue
+      }
     }
     if (
       /[A-Za-z_]/.test(char) &&
