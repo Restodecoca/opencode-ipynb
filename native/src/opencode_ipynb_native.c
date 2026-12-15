@@ -1496,6 +1496,11 @@ static napi_value js_rename_at(napi_env env, napi_callback_info info) {
     free(new_wide);
     return js_throw(env, "EINVAL", "invalid file name");
   }
+  if (wcslen(new_wide) > 255) {
+    free(old_wide);
+    free(new_wide);
+    return js_throw(env, "ENAMETOOLONG", "file name too long");
+  }
   HANDLE source = NULL;
   NTSTATUS status = win_open_relative(
     old_wide, (HANDLE)dir,
