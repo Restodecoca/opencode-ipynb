@@ -5,11 +5,12 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import plugin from "../../src/plugin.js"
-import { registerV2Tools, resolveSessionLocation, toV2Result, type V2ToolRegistration } from "../../src/plugin-v2.js"
+import { registerV2Tools, resolveSessionLocation, toV2Result, toV2Tool, type V2ToolRegistration } from "../../src/plugin-v2.js"
 import { tool, type ToolContext } from "../../src/tool.js"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const TOOL_NAMES = [
   "ipynb_inspect",
@@ -598,6 +599,40 @@ describe("V2 tool adapter", () => {
     expect(calls).toBe(0)
     expect(added).toBe(1)
     expect(removed).toBe(added)
+  })
+
+  it("reports progress callback failures to the warning sink", async () => {
+    const sink = makeWarningSink()
+    const info = toV2Tool(
+      makeContext([]) as never,
+      {
+        name: "progress_probe",
+        definition: tool({
+          description: "Progress probe",
+          args: {},
+          async execute(_input, context) {
+            context.metadata({ title: "probe" })
+            return "ok"
+          }
+        })
+      },
+      {},
+      sink
+    )
+    const result = await info.execute(
+      {},
+      {
+        ...makeToolContext(),
+        progress: async () => {
+          throw new Error("progress failed")
+        }
+      } as never
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(result.metadata?.error).toBeUndefined()
+    expect(String(result.content)).toContain("warning [cleanup]")
+    expect(String(result.content)).toContain("reporting tool progress")
+    expect(sink.drain()).toEqual([])
   })
 
   it("declares the requested permission on the V2 definition", async () => {

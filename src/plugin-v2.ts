@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   makeWarningSink,
+  warningFrom,
   type Warning,
   type WarningSink
 } from "./utils/warnings.js"
@@ -201,7 +202,9 @@ export const toToolContext = async (
           ...(input.metadata ?? {}),
           ...(input.title === undefined ? {} : { title: input.title })
         })
-        .catch(() => {})
+        .catch((error: unknown) => {
+          warningSink?.add(warningFrom("cleanup", error, "reporting tool progress"))
+        })
     },
     ask: async (input) => {
       const action = input.permission === "bash" ? "shell" : input.permission

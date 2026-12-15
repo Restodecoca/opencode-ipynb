@@ -8,7 +8,6 @@ const silentCatch =
   /\.catch\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\s*\}|undefined|false|null|\[\]|""|[A-Za-z_$][\w$]*)\s*\)|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g
 
 const allowlist = new Map<string, number>([
-  ["plugin-v2.ts|.catch(() => {})", 1],
   ["services/revision.ts|.catch(() => filePath)", 1],
   ["services/NotebookFileService.ts|.catch(() => worktree)", 2],
   ["services/NotebookFileService.ts|.catch(() => resolved)", 1],
