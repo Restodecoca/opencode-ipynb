@@ -47,6 +47,7 @@ import {
 } from "./virtual-materialize-lease.js"
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
+const MAX_QUARANTINE_SEARCH_INSPECTED = 15_000
 
 type SidecarRemoval = "removed" | "skipped" | "failed"
 
@@ -282,8 +283,10 @@ const findMovedQuarantinePath = async (
     return undefined
   }
   let entriesSeen = 0
+  let inspectedEntries = 0
   let depthWarned = false
   let entriesWarned = false
+  let inspectedWarned = false
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined
   const scan = async (
     dir: NativePinnedDirectory,
@@ -304,6 +307,22 @@ const findMovedQuarantinePath = async (
       return undefined
     }
     for (const name of names) {
+      if (inspectedEntries >= MAX_QUARANTINE_SEARCH_INSPECTED) {
+        if (!inspectedWarned) {
+          inspectedWarned = true
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error(
+                `quarantine search inspected-entry limit (${MAX_QUARANTINE_SEARCH_INSPECTED}) reached`
+              ),
+              dirPath
+            )
+          )
+        }
+        return undefined
+      }
+      inspectedEntries += 1
       const entryPath = path.join(dirPath, name)
       if (name === base) {
         if (entriesSeen >= MAX_WRITE_TEMP_SCAN_ENTRIES) {

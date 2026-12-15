@@ -16,6 +16,7 @@ import {
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
 import { contentHash } from "../../src/virtual-materialize-sidecar.js"
+import { samePhysicalPath } from "../helpers.js"
 
 const notebook = {
   metadata: {
@@ -963,6 +964,177 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     }
   })
 
+  it("bounds plain-file inspection during moved-quarantine search", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-search-files-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const quarantineName = `.${sidecarName}.0123456789ab.tmp`
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      root,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [
+          { path: `sub/${quarantineName}`, hash: contentHash("quarantine body") }
+        ]
+      })
+    )
+    const fakeNames = Array.from(
+      { length: 15_050 },
+      (_, index) => `file-${index}`
+    )
+    const fakeFileStat = {
+      dev: 0,
+      ino: 0,
+      size: 0,
+      nlink: 1,
+      mode: 0o644,
+      uid: 0,
+      mtimeMs: 0,
+      isFile: true,
+      isDirectory: false,
+      isSymbolicLink: false
+    }
+    setPinnedDirHooks({
+      list: (pinned) =>
+        samePhysicalPath(pinned.dirPath(), root)
+          ? fakeNames
+          : pinned.list(),
+      stat: (pinned, name) =>
+        name.startsWith("file-") ? fakeFileStat : pinned.stat(name)
+    })
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { warningSink: sink })
+      expect(
+        sink
+          .drain()
+          .some((warning) => warning.message.includes("inspected-entry limit"))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("reports moved-quarantine search entry limits through the warning sink", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-search-entries-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const quarantineName = `.${sidecarName}.0123456789ab.tmp`
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      root,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [
+          { path: `sub/${quarantineName}`, hash: contentHash("quarantine body") }
+        ]
+      })
+    )
+    const fakeNames = Array.from(
+      { length: 10_050 },
+      (_, index) => `fake-${index}`
+    )
+    const fakeDirStat = {
+      dev: 0,
+      ino: 0,
+      size: 0,
+      nlink: 1,
+      mode: 0o755,
+      uid: 0,
+      mtimeMs: 0,
+      isFile: false,
+      isDirectory: true,
+      isSymbolicLink: false
+    }
+    setPinnedDirHooks({
+      list: (pinned) =>
+        samePhysicalPath(pinned.dirPath(), root)
+          ? fakeNames
+          : pinned.list(),
+      stat: (pinned, name) =>
+        name.startsWith("fake-") ? fakeDirStat : pinned.stat(name)
+    })
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { warningSink: sink })
+      expect(
+        sink.drain().some((warning) => warning.message.includes("entry limit"))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("reports moved-quarantine listing failures through the warning sink", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-search-list-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const quarantineName = `.${sidecarName}.0123456789ab.tmp`
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      root,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    const poison = path.join(root, "poison")
+    fs.mkdirSync(poison)
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [
+          { path: `sub/${quarantineName}`, hash: contentHash("quarantine body") }
+        ]
+      })
+    )
+    setPinnedDirHooks({
+      list: (pinned) => {
+        if (samePhysicalPath(pinned.dirPath(), poison)) {
+          throw Object.assign(new Error("list failed"), { code: "EACCES" })
+        }
+        return pinned.list()
+      }
+    })
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { warningSink: sink })
+      expect(
+        sink.drain().some((warning) => warning.message.includes("list failed"))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("keeps tracking a sidecar restored after a transient quarantine read failure", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-read-"))
     const file = path.join(dir, "nav.ipynb")
@@ -1165,6 +1337,99 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
         .filter((name) => name.includes("opencode-ipynb-lsp-"))
     ).toEqual([])
     fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it("removes a quarantine file whose parent directory was moved before the lease was read", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-moved-quarantine-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const quarantineName = `.${sidecarName}.0123456789ab.tmp`
+    const parked = path.join(root, "sub-parked")
+    fs.mkdirSync(parked)
+    const body = "quarantine body"
+    fs.writeFileSync(path.join(parked, quarantineName), body)
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      root,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [{ path: `sub/${quarantineName}`, hash: contentHash(body) }]
+      })
+    )
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { warningSink: sink })
+      expect(fs.readdirSync(parked)).toEqual([])
+      expect(fs.existsSync(leaseFile)).toBe(false)
+      expect(sink.drain()).toEqual([])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("warns when moved-quarantine search hits depth or inspection bounds", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-search-limits-"))
+    const sidecarName = "opencode-ipynb-lsp-0123456789abcdef.py"
+    const quarantineName = `.${sidecarName}.0123456789ab.tmp`
+    const leaseToken = "999999999-xdeadbeef-0123456789abcdef"
+    const leaseFile = path.join(
+      root,
+      ".opencode",
+      "ipynb-lsp",
+      "owners",
+      `${leaseToken}.json`
+    )
+    fs.mkdirSync(path.dirname(leaseFile), { recursive: true })
+    let current = path.join(root, "deep")
+    for (let index = 0; index < 20; index += 1) {
+      const next = path.join(current, `d${index}`)
+      fs.mkdirSync(next, { recursive: true })
+      current = next
+    }
+    fs.mkdirSync(path.join(root, "poison"), { recursive: true })
+    const body = "quarantine body"
+    fs.writeFileSync(
+      leaseFile,
+      JSON.stringify({
+        version: 1,
+        token: leaseToken,
+        pid: 999_999_999,
+        start: "xdeadbeef",
+        sidecars: [{ path: `sub/${quarantineName}`, hash: contentHash(body) }]
+      })
+    )
+    setPinnedDirHooks({
+      stat: (pinned, name) => {
+        if (name === "poison") {
+          throw Object.assign(new Error("stat failed"), { code: "EIO" })
+        }
+        return pinned.stat(name)
+      }
+    })
+    try {
+      const sink = makeWarningSink()
+      await cleanupVirtualDocuments(root, { warningSink: sink })
+      const warnings = sink.drain()
+      expect(
+        warnings.some((warning) => warning.message.includes("stat failed"))
+      ).toBe(true)
+      expect(
+        warnings.some((warning) => warning.message.includes("depth limit"))
+      ).toBe(true)
+    } finally {
+      setPinnedDirHooks(undefined)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it("retains restored quarantine tracking when the own lease write fails", async () => {

@@ -216,9 +216,10 @@ These are boundary conventions, not conflicting values; conversions happen in
   notebook directories are scavenged on the next diagnostic run rather than
   only by the top-level startup scan. Sidecar cleanup pre-registers each planned
   quarantine path in the own lease before renaming, so a crash between the
-  quarantine rename and final lease write is recovered by the next cleanup; if
-  that journal write itself fails, the cleanup aborts the quarantine with a
-  warning instead of risking an unregistered `.tmp`.
+  quarantine rename and final lease write is recovered by the next cleanup
+  (including a bounded pinned search when the parent directory moved inside
+  the session root); if that journal write itself fails, the cleanup aborts
+  the quarantine with a warning instead of risking an unregistered `.tmp`.
 - Linux process containment requires `unshare` and `setpriv` to be present and
   usable (probed; reported as `containment: none` otherwise); Windows uses a
   helper Job Object (`windows-job`), and macOS descendant cleanup is
