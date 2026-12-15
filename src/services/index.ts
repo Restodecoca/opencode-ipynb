@@ -19,7 +19,12 @@ import { makeCreateImpl, type NotebookCreateServiceShape } from "./NotebookCreat
 import { makeImportImpl, type NotebookImportServiceShape } from "./NotebookImportService.js"
 import { makeExecutionImpl, type NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
 import { makePythonService, type PythonServiceShape } from "./PythonService.js"
-import { makeKernelManager, type KernelManagerShape } from "./KernelManager.js"
+import {
+  makeKernelManager,
+  makeWarmKernelScopeBudget,
+  type KernelManagerShape,
+  type WarmKernelScopeBudget
+} from "./KernelManager.js"
 import type { WarningSink } from "../utils/warnings.js"
 
 export { type PathServiceShape, type PathEnv, makePathService } from "./PathService.js"
@@ -100,6 +105,7 @@ const getOrCreatePythonService = (opts: {
 const defaultKernelScope = {}
 const sharedKernelManagers = new Map<object, Map<string, KernelManagerShape>>()
 const retiringKernelManagers = new Map<object, Set<KernelManagerShape>>()
+const scopeKernelBudgets = new WeakMap<object, WarmKernelScopeBudget>()
 
 const retireSharedKernelManager = (
   owner: object,
@@ -137,6 +143,13 @@ const getOrCreateSharedKernelManager = (
     managers = new Map()
     sharedKernelManagers.set(owner, managers)
   }
+  let scopeBudget = scopeKernelBudgets.get(owner)
+  if (scopeBudget === undefined) {
+    scopeBudget = makeWarmKernelScopeBudget(opts.warmKernelMaxKernels)
+    scopeKernelBudgets.set(owner, scopeBudget)
+  } else {
+    scopeBudget.configure(opts.warmKernelMaxKernels)
+  }
   const key = JSON.stringify([
     opts.pythonPath ?? "",
     opts.helperPath,
@@ -164,6 +177,7 @@ const getOrCreateSharedKernelManager = (
     defaultTimeoutMs: opts.defaultTimeoutMs,
     warmKernelIdleTimeoutMs: opts.warmKernelIdleTimeoutMs,
     warmKernelMaxKernels: opts.warmKernelMaxKernels,
+    scopeBudget,
     sinkTarget
   })
   managers.set(key, manager)
@@ -180,6 +194,7 @@ export const disposeSharedKernelManager = async (scope?: object): Promise<void> 
       : new Set([scope])
   const managers: KernelManagerShape[] = []
   for (const owner of owners) {
+    scopeKernelBudgets.delete(owner)
     const owned = sharedKernelManagers.get(owner)
     if (owned) {
       sharedKernelManagers.delete(owner)

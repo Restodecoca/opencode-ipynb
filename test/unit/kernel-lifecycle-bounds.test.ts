@@ -4,6 +4,10 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
 import { makeKernelManager } from "../../src/services/KernelManager.js"
+import {
+  buildServices,
+  disposeSharedKernelManager
+} from "../../src/services/index.js"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -200,6 +204,57 @@ describe("warm kernel lifecycle bounds", () => {
       await Effect.runPromise(manager.disposeAll())
       fs.rmSync(slow.dir, { recursive: true, force: true })
       fs.rmSync(quick.dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it("enforces warmKernelMaxKernels across managers in one plugin scope", async () => {
+    const first = fixture("scope-a")
+    const second = fixture("scope-b")
+    const helper = first.helper
+    const scope = {}
+    const contextFor = (directory: string) =>
+      ({
+        sessionID: "s",
+        messageID: "m",
+        agent: "a",
+        directory,
+        worktree: directory,
+        abort: new AbortController().signal,
+        metadata: () => {},
+        ask: async () => {},
+        pluginScope: scope,
+        pluginOptions: {
+          warmKernel: true,
+          warmKernelMaxKernels: 1,
+          warmKernelIdleTimeoutMs: 600_000,
+          helperRelativePath: helper,
+          pythonPath: process.execPath
+        }
+      }) as never
+    const servicesA = buildServices(contextFor(first.dir))
+    const servicesB = buildServices(contextFor(second.dir))
+    try {
+      expect(servicesA.kernel).not.toBe(servicesB.kernel)
+      await Effect.runPromise(
+        servicesA.kernel.execute(first.file, request(first.file), {
+          pythonPath: process.execPath,
+          helperPath: helper
+        })
+      )
+      await Effect.runPromise(
+        servicesB.kernel.execute(second.file, request(second.file), {
+          pythonPath: process.execPath,
+          helperPath: helper
+        })
+      )
+      expect(
+        servicesA.kernel.stats().liveKernels +
+          servicesB.kernel.stats().liveKernels
+      ).toBeLessThanOrEqual(1)
+    } finally {
+      await disposeSharedKernelManager(scope)
+      fs.rmSync(first.dir, { recursive: true, force: true })
+      fs.rmSync(second.dir, { recursive: true, force: true })
     }
   }, 15_000)
 

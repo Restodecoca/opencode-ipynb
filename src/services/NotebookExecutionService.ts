@@ -64,6 +64,7 @@ export interface ExecutionResult {
   readonly warnings?: ReadonlyArray<Warning>
   readonly writeMode?: WriteMode | undefined
   readonly writeModeReason?: PatchFailureReason | undefined
+  readonly warmKernelUsed?: boolean | undefined
 }
 
 export interface NotebookExecutionServiceShape {
@@ -407,7 +408,8 @@ const makeExecutionImpl = (
           saved: request.save && persisted.wrote,
           response: truncated,
           writeMode: persisted.writeMode,
-          writeModeReason: persisted.writeModeReason
+          writeModeReason: persisted.writeModeReason,
+          warmKernelUsed: useWarm
         })
       }),
     reportEnv

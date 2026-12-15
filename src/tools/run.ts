@@ -150,8 +150,7 @@ export const ipynbRunTool = tool({
         })
       )
       const lines: string[] = []
-      const usedWarmKernel =
-        pluginOpts.warmKernel && services.kernel.isRunning(result.kernelPath)
+      const usedWarmKernel = result.warmKernelUsed === true
       lines.push(
         `Executed ${result.executedCells.length} cell(s) in \`${sanitizeInline(result.displayPath)}\` (${result.durationMs}ms).`
       )

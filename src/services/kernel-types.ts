@@ -7,6 +7,7 @@ import type {
 } from "../domain/execution.js"
 import { timerDelayMs } from "../utils/limits.js"
 import type { Warning, WarningSink } from "../utils/warnings.js"
+import type { WarmKernelScopeBudget } from "./kernel-scope-budget.js"
 
 export interface KernelManagerOptions {
   readonly pythonPath: string
@@ -15,6 +16,7 @@ export interface KernelManagerOptions {
   readonly defaultTimeoutMs: number
   readonly warmKernelIdleTimeoutMs?: number | undefined
   readonly warmKernelMaxKernels?: number | undefined
+  readonly scopeBudget?: WarmKernelScopeBudget | undefined
   readonly warningSink?: WarningSink
   readonly sinkTarget?: { sink?: WarningSink | undefined }
 }
