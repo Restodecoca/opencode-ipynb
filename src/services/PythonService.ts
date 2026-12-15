@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
 import { PermissionDeniedError } from "../domain/errors.js"
+import { killWindowsTree } from "../utils/windows.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 
 const HELPER_ENV_KEYS = [
@@ -100,9 +101,34 @@ const probeEnv = (): NodeJS.ProcessEnv => {
   return env
 }
 
+const killProbeTree = (
+  child: ChildProcess,
+  warningSink?: WarningSink,
+  context = "killing the Python probe"
+): void => {
+  if (child.pid === undefined) return
+  if (process.platform === "win32") {
+    killWindowsTree(child.pid, warningSink)
+    return
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return
+    try {
+      child.kill("SIGKILL")
+    } catch (directError) {
+      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
+        warningSink?.add(warningFrom("cleanup", directError, context))
+      }
+    }
+  }
+}
+
 const probeOnce = (
   executable: string,
-  onFailure?: (reason: string) => void
+  onFailure?: (reason: string) => void,
+  warningSink?: WarningSink
 ): Promise<PythonProbeResult | null> =>
   new Promise((resolve) => {
     const child = spawn(
@@ -119,18 +145,7 @@ const probeOnce = (
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
-    const kill = (): void => {
-      if (child.pid === undefined) return
-      if (process.platform === "win32") {
-        child.kill("SIGKILL")
-      } else {
-        try {
-          process.kill(-child.pid, "SIGKILL")
-        } catch {
-          child.kill("SIGKILL")
-        }
-      }
-    }
+    const kill = (): void => killProbeTree(child, warningSink)
     const timer = setTimeout(() => {
       kill()
       onFailure?.(`timed out after ${PROBE_TIMEOUT_MS}ms`)
@@ -175,9 +190,10 @@ const probeOnce = (
 const probeWithFrom = async (
   executable: string,
   from: PythonProbeResult["from"],
-  onFailure?: (reason: string) => void
+  onFailure?: (reason: string) => void,
+  warningSink?: WarningSink
 ): Promise<PythonProbeResult | null> => {
-  const result = await probeOnce(executable, onFailure)
+  const result = await probeOnce(executable, onFailure, warningSink)
   if (!result) return null
   return { ...result, from }
 }
@@ -215,18 +231,7 @@ except Exception:
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
-    const kill = (): void => {
-      if (child.pid === undefined) return
-      if (process.platform === "win32") {
-        child.kill("SIGKILL")
-      } else {
-        try {
-          process.kill(-child.pid, "SIGKILL")
-        } catch {
-          child.kill("SIGKILL")
-        }
-      }
-    }
+    const kill = (): void => killProbeTree(child, undefined, "killing the Python import probe")
     const timer = setTimeout(() => {
       kill()
       resolve({ name: module, available: false, detail: "timeout" })
@@ -309,18 +314,7 @@ print(json.dumps(out))`
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
-    const kill = (): void => {
-      if (child.pid === undefined) return
-      if (process.platform === "win32") {
-        child.kill("SIGKILL")
-      } else {
-        try {
-          process.kill(-child.pid, "SIGKILL")
-        } catch {
-          child.kill("SIGKILL")
-        }
-      }
-    }
+    const kill = (): void => killProbeTree(child, undefined, "killing the Python batch probe")
     const unavailable = (detail: string): ReadonlyArray<DependencyCheck> =>
       roots.map((name) => ({ name, available: false, detail }))
     const timeoutMs = Math.min(
@@ -540,7 +534,11 @@ const findHelper = (rel: string): string | undefined => {
     )
   }
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c
+    try {
+      if (fs.statSync(c).isFile()) return c
+    } catch {
+      continue
+    }
   }
   if (!findHelperWarned) {
     findHelperWarned = true
@@ -680,9 +678,14 @@ const makePythonImpl = (
       const specs = selectedSpecs()
       for (const attempt of specs) {
         const found = yield* Effect.promise(() =>
-          probeWithFrom(attempt.executable, attempt.from, (reason) => {
-            configuredProbeFailure = reason
-          })
+          probeWithFrom(
+            attempt.executable,
+            attempt.from,
+            (reason) => {
+              configuredProbeFailure = reason
+            },
+            sink
+          )
         )
         if (found) {
           configuredProbeFailure = undefined
