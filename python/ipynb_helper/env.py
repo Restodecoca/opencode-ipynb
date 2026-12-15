@@ -26,14 +26,16 @@ PIP_FREEZE_CODE = (
 )
 
 
-def run_pip_freeze(python_executable: str, timeout_s: int = 30) -> List[str]:
+def run_pip_freeze(
+    python_executable: str, timeout_s: int = 30, *, code: str = PIP_FREEZE_CODE
+) -> List[str]:
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     try:
         with tempfile.TemporaryDirectory(prefix="opencode-ipynb-pip-") as private_cwd:
             raw = subprocess.check_output(
-                [python_executable, "-E", "-c", PIP_FREEZE_CODE],
+                [python_executable, "-E", "-c", code],
                 cwd=private_cwd,
                 env=env,
                 stderr=subprocess.PIPE,
@@ -59,11 +61,15 @@ def kernel_env(req: Dict[str, Any]) -> Dict[str, str]:
 def build_env_report(
     file_path: str,
     started: float,
+    *,
+    read_notebook_raw_fn: Any = read_notebook_raw,
+    run_pip_freeze_fn: Any = run_pip_freeze,
+    error_response_fn: Any = error_response,
 ) -> Dict[str, Any]:
     try:
-        nb = read_notebook_raw(file_path)
+        nb = read_notebook_raw_fn(file_path)
     except FileNotFoundError:
-        return error_response(
+        return error_response_fn(
             None,
             started,
             "PythonRunnerError",
@@ -72,7 +78,7 @@ def build_env_report(
             -1,
         )
     except json.JSONDecodeError as exc:
-        return error_response(
+        return error_response_fn(
             None,
             started,
             "PythonRunnerError",
@@ -81,7 +87,7 @@ def build_env_report(
             -1,
         )
     except Exception as exc:
-        return error_response(
+        return error_response_fn(
             None,
             started,
             "PythonRunnerError",
@@ -112,9 +118,9 @@ def build_env_report(
 
     python_executable = sys.executable
     try:
-        pip_freeze = run_pip_freeze(python_executable)
+        pip_freeze = run_pip_freeze_fn(python_executable)
     except subprocess.TimeoutExpired as exc:
-        return error_response(
+        return error_response_fn(
             None,
             started,
             "PythonRunnerError",
@@ -123,7 +129,7 @@ def build_env_report(
             -1,
         )
     except Exception as exc:
-        return error_response(
+        return error_response_fn(
             None,
             started,
             "PythonRunnerError",

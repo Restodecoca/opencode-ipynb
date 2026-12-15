@@ -61,6 +61,9 @@ def error_response(
     cell_index: int,
     traceback_lines: Optional[Iterable[str]] = None,
     request_id: Optional[int] = None,
+    *,
+    is_int_fn: Any = is_int,
+    max_error_text: int = MAX_ERROR_TEXT,
 ) -> Dict[str, Any]:
     response: Dict[str, Any] = {
         "success": False,
@@ -71,13 +74,13 @@ def error_response(
         "error": {
             "kind": kind,
             "cellIndex": cell_index,
-            "ename": str(ename)[:MAX_ERROR_TEXT],
-            "evalue": str(evalue)[:MAX_ERROR_TEXT],
+            "ename": str(ename)[:max_error_text],
+            "evalue": str(evalue)[:max_error_text],
             "traceback": [
-                line[:MAX_ERROR_TEXT] for line in list(traceback_lines or [])[:200]
+                line[:max_error_text] for line in list(traceback_lines or [])[:200]
             ],
         },
     }
-    if is_int(request_id):
+    if is_int_fn(request_id):
         response["id"] = request_id
     return response

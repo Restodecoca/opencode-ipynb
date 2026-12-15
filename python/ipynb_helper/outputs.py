@@ -54,43 +54,53 @@ def summarize_output(out: Dict[str, Any]) -> Dict[str, Any]:
     return summary
 
 
-def append_bounded(existing: str, addition: str, limit: int) -> str:
+def append_bounded(
+    existing: str,
+    addition: str,
+    limit: int,
+    *,
+    suffix: str = OUTPUT_TRUNCATION_SUFFIX,
+) -> str:
     combined = existing + addition
     if len(combined) <= limit:
         return combined
-    keep = max(0, limit - len(OUTPUT_TRUNCATION_SUFFIX))
-    return combined[:keep] + OUTPUT_TRUNCATION_SUFFIX
+    keep = max(0, limit - len(suffix))
+    return combined[:keep] + suffix
 
 
 def merge_summaries(
     target: Dict[str, Any],
     addition: Dict[str, Any],
     max_output_chars: Optional[int] = None,
+    *,
+    append_bounded_fn: Any = append_bounded,
+    display_limit: int = MAX_SUMMARY_DISPLAY_ITEMS,
+    error_limit: int = MAX_SUMMARY_ERRORS,
 ) -> None:
     for key, value in addition.items():
         if key in ("stdout", "stderr", "resultPreview"):
             combined = (target.get(key, "") or "") + (value or "")
             if max_output_chars is not None:
-                combined = append_bounded("", combined, max_output_chars)
+                combined = append_bounded_fn("", combined, max_output_chars)
             target[key] = combined
         elif key == "displayData":
             target.setdefault("displayData", []).extend(value)
-            if len(target["displayData"]) > MAX_SUMMARY_DISPLAY_ITEMS:
-                target["displayData"] = target["displayData"][
-                    -MAX_SUMMARY_DISPLAY_ITEMS:
-                ]
+            if len(target["displayData"]) > display_limit:
+                target["displayData"] = target["displayData"][-display_limit:]
         elif key == "errors":
             target.setdefault("errors", []).extend(value)
-            if len(target["errors"]) > MAX_SUMMARY_ERRORS:
-                target["errors"] = target["errors"][-MAX_SUMMARY_ERRORS:]
+            if len(target["errors"]) > error_limit:
+                target["errors"] = target["errors"][-error_limit:]
 
 
-def json_size(value: Any) -> int:
+def json_size(
+    value: Any, *, fallback_size: int = MAX_RAW_OUTPUT_TOTAL_BYTES + 1
+) -> int:
     try:
         return len(json.dumps(value).encode("utf-8"))
     except Exception as exc:
         report_warning("measuring output size", exc)
-        return MAX_RAW_OUTPUT_TOTAL_BYTES + 1
+        return fallback_size
 
 
 def build_cell_summary(
@@ -100,6 +110,12 @@ def build_cell_summary(
     max_output_chars: int,
     duration_ms: int,
     include_raw: bool = False,
+    *,
+    summarize_output_fn: Any = summarize_output,
+    merge_summaries_fn: Any = merge_summaries,
+    json_size_fn: Any = json_size,
+    error_text_limit: int = MAX_ERROR_TEXT,
+    raw_output_limit: int = MAX_RAW_OUTPUT_BYTES,
 ) -> Dict[str, Any]:
     summary: Dict[str, Any] = {
         "cellIndex": cell_index,
@@ -112,26 +128,26 @@ def build_cell_summary(
         if ec is not None:
             summary["executionCount"] = int(ec)
     if raw_outputs and include_raw:
-        if json_size(raw_outputs) <= MAX_RAW_OUTPUT_BYTES:
+        if json_size_fn(raw_outputs) <= raw_output_limit:
             summary["rawOutputs"] = raw_outputs
         else:
             summary["rawOutputsOmitted"] = True
     for out in raw_outputs:
-        addition = summarize_output(out)
-        merge_summaries(summary, addition, max_output_chars)
+        addition = summarize_output_fn(out)
+        merge_summaries_fn(summary, addition, max_output_chars)
     if "errors" in summary and summary["errors"]:
         summary["status"] = "error"
     for err in summary.get("errors") or []:
         for key in ("ename", "evalue"):
             value = str(err.get(key) or "")
-            if len(value) > MAX_ERROR_TEXT:
-                err[key] = value[:MAX_ERROR_TEXT] + "\n... (truncated)"
+            if len(value) > error_text_limit:
+                err[key] = value[:error_text_limit] + "\n... (truncated)"
             else:
                 err[key] = value
         tb = [str(line) for line in (err.get("traceback") or [])]
         joined = "\n".join(tb)
-        if len(joined) > MAX_ERROR_TEXT:
-            err["traceback"] = [joined[:MAX_ERROR_TEXT] + "\n... (truncated)"]
+        if len(joined) > error_text_limit:
+            err["traceback"] = [joined[:error_text_limit] + "\n... (truncated)"]
         else:
             err["traceback"] = tb
     return summary
@@ -150,13 +166,18 @@ def resolve_kernel_name(req: Dict[str, Any], nb: Any) -> Optional[str]:
     return None
 
 
-def cap_raw_outputs(outputs: List[Dict[str, Any]]) -> None:
-    remaining = MAX_RAW_OUTPUT_TOTAL_BYTES
+def cap_raw_outputs(
+    outputs: List[Dict[str, Any]],
+    *,
+    json_size_fn: Any = json_size,
+    total_limit: int = MAX_RAW_OUTPUT_TOTAL_BYTES,
+) -> None:
+    remaining = total_limit
     for summary in outputs:
         raw = summary.get("rawOutputs")
         if raw is None:
             continue
-        size = json_size(raw)
+        size = json_size_fn(raw)
         if size > remaining:
             summary.pop("rawOutputs", None)
             summary["rawOutputsOmitted"] = True

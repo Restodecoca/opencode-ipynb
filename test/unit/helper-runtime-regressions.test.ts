@@ -430,4 +430,62 @@ with tempfile.TemporaryDirectory() as caller_temp:
     assert observed["cwd"].exists() is False
 `)
   })
+  it("preserves runner-level monkeypatch points across the helper package", () => {
+    expectPython(`
+import contextlib
+import json
+import pathlib
+import tempfile
+import types
+import sys
+
+required = [
+    "_ACTIVE_CLIENT", "_kernel_pid", "_descendant_pids", "_summarize_output",
+    "_write_response", "_read_request_line", "_run_serve_request",
+    "KernelBroken", "_kernel_env", "_read_notebook_raw",
+    "_require_positive_int", "_resolve_kernel_name", "_cap_raw_outputs",
+    "_cell_skip_reason", "_timeout_seconds", "_json_size", "_append_bounded",
+]
+missing = [name for name in required if not hasattr(runner, name)]
+assert missing == [], missing
+
+with tempfile.TemporaryDirectory() as directory:
+    path = pathlib.Path(directory) / "n.ipynb"
+    path.write_text(json.dumps({
+        "metadata": {"kernelspec": {"name": "python3"}},
+        "cells": [{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}],
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }))
+    calls = []
+    runner._run_pip_freeze = lambda exe, timeout=30: calls.append("pip") or ["pkg"]
+    report = runner._build_env_report(str(path), runner.time.time())
+    assert calls == ["pip"], calls
+    assert report["env"]["pipFreeze"] == ["pkg"]
+
+class Client:
+    def __init__(self, nb, **kwargs):
+        self.nb = nb
+    @contextlib.contextmanager
+    def setup_kernel(self, **kwargs):
+        yield
+    def execute_cell(self, cell, index):
+        pass
+
+nbclient = types.ModuleType("nbclient")
+nbclient.NotebookClient = Client
+sys.modules["nbclient"] = nbclient
+calls.clear()
+runner._select_cell_indexes = lambda req, total: calls.append("select") or [0]
+runner._kill_kernel_process_group = lambda client, pid=None: calls.append("kill")
+nb = types.SimpleNamespace(
+    cells=[{"cell_type": "code", "metadata": {}, "outputs": [], "source": "1"}],
+    metadata={},
+)
+response = runner._run_nbclient({"mode": "all", "timeoutMs": 1000}, nb, "n.ipynb", runner.time.time())
+assert response["success"] is True, response
+assert calls == ["select", "kill"], calls
+`)
+  })
+
 })

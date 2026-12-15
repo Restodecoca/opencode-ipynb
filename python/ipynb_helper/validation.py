@@ -11,7 +11,9 @@ def require_positive_int(req: Dict[str, Any], field: str) -> None:
         raise ValueError(f"{field} must be a positive integer, got {value!r}")
 
 
-def validate_request(req: Dict[str, Any]) -> None:
+def validate_request(
+    req: Dict[str, Any], *, require_positive_int_fn: Any = require_positive_int
+) -> None:
     if not isinstance(req, dict):
         raise ValueError("request must be a JSON object")
     required = {"filePath", "mode"}
@@ -22,11 +24,13 @@ def validate_request(req: Dict[str, Any]) -> None:
         raise ValueError("filePath must be a non-empty string")
     if req["mode"] not in {"cell", "range", "all", "from", "env", "serve"}:
         raise ValueError(f"invalid mode: {req['mode']!r}")
-    require_positive_int(req, "timeoutMs")
-    require_positive_int(req, "maxOutputChars")
+    require_positive_int_fn(req, "timeoutMs")
+    require_positive_int_fn(req, "maxOutputChars")
 
 
-def select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
+def select_cell_indexes(
+    req: Dict[str, Any], total: int, *, is_int_fn: Any = is_int
+) -> List[int]:
     mode = req["mode"]
     if total <= 0:
         if mode == "all":
@@ -36,7 +40,7 @@ def select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
         return list(range(total))
     if mode == "cell":
         idx = req.get("cellIndex")
-        if not is_int(idx):
+        if not is_int_fn(idx):
             raise ValueError("mode='cell' requires integer cellIndex")
         if idx < 0 or idx >= total:
             raise ValueError(
@@ -46,7 +50,7 @@ def select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
     if mode == "range":
         start = req.get("start")
         end = req.get("end")
-        if not is_int(start) or not is_int(end):
+        if not is_int_fn(start) or not is_int_fn(end):
             raise ValueError("mode='range' requires integer start and end")
         if start < 0 or end < 0 or start > end:
             raise ValueError(f"invalid range start={start} end={end}")
@@ -57,7 +61,7 @@ def select_cell_indexes(req: Dict[str, Any], total: int) -> List[int]:
         return list(range(start, min(end, total - 1) + 1))
     if mode == "from":
         idx = req.get("cellIndex")
-        if not is_int(idx):
+        if not is_int_fn(idx):
             raise ValueError("mode='from' requires integer cellIndex")
         if idx < 0 or idx >= total:
             raise ValueError(

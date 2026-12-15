@@ -12,11 +12,26 @@ from .serve_request import KernelBroken, run_serve_request
 from .state import set_active_client
 
 
-def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
+def serve_mode(
+    init_req: Dict[str, Any],
+    start_request_reader: Any,
+    *,
+    write_response_fn: Any = write_response,
+    error_response_fn: Any = error_response,
+    is_int_fn: Any = is_int,
+    timeout_seconds_fn: Any = timeout_seconds,
+    resolve_kernel_name_fn: Any = resolve_kernel_name,
+    kernel_env_fn: Any = kernel_env,
+    get_kernel_pid_fn: Any = get_kernel_pid,
+    kill_kernel_process_group_fn: Any = kill_kernel_process_group,
+    teardown_client_fn: Any = teardown_client,
+    run_serve_request_fn: Any = run_serve_request,
+    set_active_client_fn: Any = set_active_client,
+) -> int:
     file_path = init_req.get("filePath")
     if not isinstance(file_path, str) or not file_path:
-        write_response(
-            error_response(
+        write_response_fn(
+            error_response_fn(
                 init_req,
                 time.time(),
                 "PythonRunnerError",
@@ -27,7 +42,7 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
         )
         return 0
 
-    timeout_s = timeout_seconds(init_req.get("timeoutMs", 120_000))
+    timeout_s = timeout_seconds_fn(init_req.get("timeoutMs", 120_000))
     kernel_name = init_req.get("kernel")
     if not isinstance(kernel_name, str):
         kernel_name = None
@@ -36,8 +51,8 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
         import nbformat  # type: ignore
         from nbclient import NotebookClient  # type: ignore
     except ImportError as exc:
-        write_response(
-            error_response(
+        write_response_fn(
+            error_response_fn(
                 init_req,
                 time.time(),
                 "PythonRunnerError",
@@ -51,8 +66,8 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
     try:
         nb = nbformat.read(file_path, as_version=4)
     except Exception as exc:
-        write_response(
-            error_response(
+        write_response_fn(
+            error_response_fn(
                 init_req,
                 time.time(),
                 "PythonRunnerError",
@@ -65,7 +80,7 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
         return 0
 
     if kernel_name is None:
-        kernel_name = resolve_kernel_name(init_req, nb) or "python3"
+        kernel_name = resolve_kernel_name_fn(init_req, nb) or "python3"
 
     started = time.time()
     client: Any = None
@@ -78,22 +93,22 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
                 "metadata": {"path": os.path.dirname(os.path.abspath(file_path)) or "."}
             },
         )
-        set_active_client(client)
+        set_active_client_fn(client)
         client.km = client.create_kernel_manager()
-        client.start_new_kernel(env=kernel_env(init_req))
+        client.start_new_kernel(env=kernel_env_fn(init_req))
         client.start_new_kernel_client()
     except Exception as exc:
         try:
-            kill_kernel_process_group(client)
+            kill_kernel_process_group_fn(client)
         except Exception as cleanup_exc:
             report_warning("killing failed kernel", cleanup_exc)
         try:
-            teardown_client(client)
+            teardown_client_fn(client)
         except Exception as cleanup_exc:
             report_warning("tearing down failed kernel", cleanup_exc)
-        set_active_client(None)
-        write_response(
-            error_response(
+        set_active_client_fn(None)
+        write_response_fn(
+            error_response_fn(
                 init_req,
                 started,
                 "PythonRunnerError",
@@ -109,13 +124,13 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
         "ready": True,
         "nonceVersion": 1,
         "pid": os.getpid(),
-        "kernelPid": get_kernel_pid(client),
+        "kernelPid": get_kernel_pid_fn(client),
         "kernelName": kernel_name,
         "durationMs": int((time.time() - started) * 1000),
     }
-    if is_int(init_req.get("id")):
+    if is_int_fn(init_req.get("id")):
         ready_response["id"] = init_req["id"]
-    write_response(ready_response)
+    write_response_fn(ready_response)
 
     busy = threading.Event()
     cancelled: "set[int]" = set()
@@ -126,8 +141,8 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
             if req is None:
                 break
             if "__invalid_json__" in req:
-                write_response(
-                    error_response(
+                write_response_fn(
+                    error_response_fn(
                         None,
                         time.time(),
                         "PythonRunnerError",
@@ -139,8 +154,8 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
                 continue
 
             if not isinstance(req, dict):
-                write_response(
-                    error_response(
+                write_response_fn(
+                    error_response_fn(
                         None,
                         time.time(),
                         "PythonRunnerError",
@@ -155,7 +170,7 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
             if mode == "shutdown":
                 break
             req_id_value = req.get("id")
-            if is_int(req_id_value) and req_id_value in cancelled:
+            if is_int_fn(req_id_value) and req_id_value in cancelled:
                 cancelled.discard(req_id_value)
                 continue
             request_nonce = req.get("nonce")
@@ -164,12 +179,12 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
 
             busy.set()
             try:
-                response = run_serve_request(req, client, nb, file_path)
+                response = run_serve_request_fn(req, client, nb, file_path)
             except KernelBroken as exc:
                 req_id_raw = req.get("id")
-                req_id = req_id_raw if is_int(req_id_raw) else None
-                write_response(
-                    error_response(
+                req_id = req_id_raw if is_int_fn(req_id_raw) else None
+                write_response_fn(
+                    error_response_fn(
                         req,
                         time.time(),
                         "PythonRunnerError",
@@ -183,8 +198,8 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
                 break
             except Exception as exc:
                 req_id_raw = req.get("id")
-                req_id = req_id_raw if is_int(req_id_raw) else None
-                response = error_response(
+                req_id = req_id_raw if is_int_fn(req_id_raw) else None
+                response = error_response_fn(
                     req,
                     time.time(),
                     "PythonRunnerError",
@@ -195,15 +210,17 @@ def serve_mode(init_req: Dict[str, Any], start_request_reader: Any) -> int:
                     request_id=req_id,
                 )
 
-            cancelled_while_running = is_int(req_id_value) and req_id_value in cancelled
-            if is_int(req_id_value):
+            cancelled_while_running = (
+                is_int_fn(req_id_value) and req_id_value in cancelled
+            )
+            if is_int_fn(req_id_value):
                 cancelled.discard(req_id_value)
             busy.clear()
             if not cancelled_while_running:
-                write_response(response, request_nonce)
+                write_response_fn(response, request_nonce)
     except KeyboardInterrupt:
         return 0
     finally:
-        kill_kernel_process_group(client)
-        teardown_client(client)
+        kill_kernel_process_group_fn(client)
+        teardown_client_fn(client)
     return 0

@@ -24,10 +24,22 @@ def run_serve_request(
     client: Any,
     nb: Any,
     file_path: str,
+    *,
+    is_int_fn: Any = is_int,
+    error_response_fn: Any = error_response,
+    validate_request_fn: Any = validate_request,
+    build_env_report_fn: Any = build_env_report,
+    select_cell_indexes_fn: Any = select_cell_indexes,
+    cell_skip_reason_fn: Any = cell_skip_reason,
+    build_cell_summary_fn: Any = build_cell_summary,
+    cap_raw_outputs_fn: Any = cap_raw_outputs,
+    timeout_seconds_fn: Any = timeout_seconds,
+    kill_kernel_process_group_fn: Any = kill_kernel_process_group,
+    teardown_client_fn: Any = teardown_client,
 ) -> Dict[str, Any]:
     started = time.time()
     req_id_value = req.get("id")
-    req_id = req_id_value if is_int(req_id_value) else None
+    req_id = req_id_value if is_int_fn(req_id_value) else None
 
     if "filePath" not in req and isinstance(file_path, str):
         req["filePath"] = file_path
@@ -37,7 +49,7 @@ def run_serve_request(
         and isinstance(file_path, str)
         and os.path.realpath(requested_path) != os.path.realpath(file_path)
     ):
-        return error_response(
+        return error_response_fn(
             req,
             started,
             "PythonRunnerError",
@@ -47,9 +59,9 @@ def run_serve_request(
             request_id=req_id,
         )
     try:
-        validate_request(req)
+        validate_request_fn(req)
     except Exception as exc:
-        return error_response(
+        return error_response_fn(
             req,
             started,
             "PythonRunnerError",
@@ -60,7 +72,7 @@ def run_serve_request(
         )
 
     if req.get("mode") == "env":
-        response = build_env_report(req.get("filePath", file_path), started)
+        response = build_env_report_fn(req.get("filePath", file_path), started)
         if req_id is not None:
             response["id"] = req_id
         return response
@@ -72,7 +84,7 @@ def run_serve_request(
         nb.cells = fresh.cells
         nb.metadata = fresh.metadata
     except Exception as exc:
-        return error_response(
+        return error_response_fn(
             req,
             started,
             "PythonRunnerError",
@@ -84,7 +96,7 @@ def run_serve_request(
         )
 
     if req["mode"] == "serve":
-        return error_response(
+        return error_response_fn(
             req,
             started,
             "PythonRunnerError",
@@ -95,9 +107,9 @@ def run_serve_request(
         )
 
     try:
-        cell_indexes = select_cell_indexes(req, len(nb.cells))
+        cell_indexes = select_cell_indexes_fn(req, len(nb.cells))
     except Exception as exc:
-        return error_response(
+        return error_response_fn(
             req,
             started,
             "PythonRunnerError",
@@ -126,7 +138,7 @@ def run_serve_request(
         if cell.get("cell_type") != "code":
             continue
         target_code_cells.append(i)
-        reason = cell_skip_reason(cell)
+        reason = cell_skip_reason_fn(cell)
         if reason is None:
             executable_cells.append(i)
         else:
@@ -145,7 +157,7 @@ def run_serve_request(
 
     if not executable_cells:
         outputs = [
-            build_cell_summary(
+            build_cell_summary_fn(
                 cell_index=i,
                 cell=nb.cells[i],
                 status="skipped",
@@ -157,7 +169,7 @@ def run_serve_request(
             )
             for i in target_code_cells
         ]
-        cap_raw_outputs(outputs)
+        cap_raw_outputs_fn(outputs)
         response = {
             "success": True,
             "executedCells": [],
@@ -168,7 +180,7 @@ def run_serve_request(
             response["id"] = req_id
         return response
 
-    timeout_s = timeout_seconds(req.get("timeoutMs", 120_000))
+    timeout_s = timeout_seconds_fn(req.get("timeoutMs", 120_000))
     try:
         client.timeout = timeout_s
     except Exception as exc:
@@ -194,7 +206,7 @@ def run_serve_request(
                     break
             else:
                 failing_cell_index = target_code_cells[0] if target_code_cells else -1
-        response = error_response(
+        response = error_response_fn(
             req,
             started,
             "CellExecutionError",
@@ -205,12 +217,12 @@ def run_serve_request(
             request_id=req_id,
         )
         if type(exc).__name__ in ("DeadKernelError", "KernelRestartRequired"):
-            kill_kernel_process_group(client)
-            teardown_client(client)
+            kill_kernel_process_group_fn(client)
+            teardown_client_fn(client)
             raise KernelBroken("kernel died during execution") from exc
         if type(exc).__name__ == "CellTimeoutError":
-            kill_kernel_process_group(client)
-            teardown_client(client)
+            kill_kernel_process_group_fn(client)
+            teardown_client_fn(client)
             raise KernelBroken("kernel stopped after a cell timeout") from exc
         return response
 
@@ -220,7 +232,7 @@ def run_serve_request(
         if cell.get("cell_type") != "code":
             continue
         outputs.append(
-            build_cell_summary(
+            build_cell_summary_fn(
                 cell_index=i,
                 cell=cell,
                 status="skipped" if i in skipped_cells else "ok",
@@ -232,7 +244,7 @@ def run_serve_request(
             )
         )
 
-    cap_raw_outputs(outputs)
+    cap_raw_outputs_fn(outputs)
     response = {
         "success": True,
         "executedCells": executable_cells,

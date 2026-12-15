@@ -44,7 +44,10 @@ def descendant_pids(root_pid: int) -> List[int]:
                 pid = int(entry.name)
                 rest = stat[stat.rfind(")") + 2 :].split()
                 parent_of[pid] = int(rest[1])
-            except (OSError, ValueError, IndexError):
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except (OSError, ValueError, IndexError) as exc:
+                report_warning("reading process table entry", exc)
                 continue
     else:
         try:
@@ -82,17 +85,23 @@ def become_subreaper() -> None:
         report_warning("enabling child subreaper", exc)
 
 
-def kill_kernel_process_group(client: Any, kernel_pid: Optional[int] = None) -> None:
-    pid = kernel_pid if kernel_pid is not None else get_kernel_pid(client)
+def kill_kernel_process_group(
+    client: Any,
+    kernel_pid: Optional[int] = None,
+    *,
+    get_kernel_pid_fn: Any = get_kernel_pid,
+    descendant_pids_fn: Any = descendant_pids,
+) -> None:
+    pid = kernel_pid if kernel_pid is not None else get_kernel_pid_fn(client)
     if pid is None:
         return
     kill_signal = getattr(signal, "SIGKILL", signal.SIGTERM)
-    descendants = list(descendant_pids(pid))
+    descendants = list(descendant_pids_fn(pid))
     helper_pid = os.getpid()
     if helper_pid != pid:
         extra = [
             child
-            for child in descendant_pids(helper_pid)
+            for child in descendant_pids_fn(helper_pid)
             if child != helper_pid and child != pid and child not in descendants
         ]
         descendants.extend(extra)
