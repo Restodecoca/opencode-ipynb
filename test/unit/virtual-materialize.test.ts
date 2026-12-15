@@ -206,6 +206,20 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("does not delete a sidecar path that was replaced by another file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-owned-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      fs.writeFileSync(materialized.path, "user content")
+      await cleanupVirtualDocuments(dir)
+      expect(fs.readFileSync(materialized.path, "utf8")).toBe("user content")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("replaces a symlink at the target instead of writing through it", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-out-"))

@@ -86,15 +86,19 @@ export const materializedPath = (filePath: string, root?: string): string => {
   return path.join(realDir, fileNameFor(filePath))
 }
 
-const activeSidecars = new Map<string, Set<string>>()
+const activeSidecars = new Map<string, Map<string, string>>()
+
+const contentHash = (text: string): string =>
+  createHash("sha256").update(text).digest("hex")
 
 const trackSidecar = (
   rootReal: string,
   safeTarget: string,
-  target: string
+  target: string,
+  text: string
 ): string => {
-  const tracked = activeSidecars.get(rootReal) ?? new Set<string>()
-  tracked.add(safeTarget)
+  const tracked = activeSidecars.get(rootReal) ?? new Map<string, string>()
+  tracked.set(safeTarget, contentHash(text))
   activeSidecars.set(rootReal, tracked)
   return target
 }
@@ -204,7 +208,8 @@ const writeSidecar = async (
       return trackSidecar(
         rootReal,
         actual,
-        await visiblePath(target, actual, sink)
+        await visiblePath(target, actual, sink),
+        text
       )
     }
   }
@@ -336,7 +341,8 @@ const writeSidecar = async (
     return trackSidecar(
       rootReal,
       writtenTarget,
-      await visiblePath(target, writtenTarget, sink)
+      await visiblePath(target, writtenTarget, sink),
+      text
     )
   } catch (error) {
     for (const candidate of new Set([temp, ...extraCleanup])) {
@@ -350,7 +356,7 @@ const writeSidecar = async (
       sink?.add(warningFrom("sidecar-cleanup", error, `closing ${directoryReal}`))
     })
   }
-  return trackSidecar(rootReal, safeTarget, target)
+  return trackSidecar(rootReal, safeTarget, target, text)
 }
 
 const cleanupLegacyDirectory = async (
@@ -532,10 +538,10 @@ export const cleanupVirtualDocuments = async (
   if (rootReal === undefined) return
   const tracked = activeSidecars.get(rootReal)
   if (tracked !== undefined) {
-    const snapshot = [...tracked]
+    const snapshot = [...tracked.entries()]
     const failed = new Set<string>()
     await Promise.all(
-      snapshot.map(async (file) => {
+      snapshot.map(async ([file, expectedHash]) => {
         const parentReal = await fsp
           .realpath(path.dirname(file))
           .catch((error: unknown) => {
@@ -562,6 +568,12 @@ export const cleanupVirtualDocuments = async (
             return undefined
           })
           if (stat === undefined || stat.isDirectory()) return
+          const content = await readSidecar(target, sink)
+          if (content === undefined) {
+            failed.add(file)
+            return
+          }
+          if (contentHash(content) !== expectedHash) return
           const removed = await fsp.rm(target, { force: true }).then(
             () => true,
             (error: unknown) => {
@@ -580,7 +592,7 @@ export const cleanupVirtualDocuments = async (
       })
     )
     const latest = activeSidecars.get(rootReal) ?? tracked
-    for (const file of snapshot) {
+    for (const [file] of snapshot) {
       if (!failed.has(file)) latest.delete(file)
     }
     if (latest.size === 0) activeSidecars.delete(rootReal)
