@@ -134,9 +134,59 @@ const PYTHON_CELL_MAGICS = new Set([
   "py"
 ])
 
+type TripleQuote = '"""' | "'''" | undefined
+
+const advanceTripleState = (line: string, state: TripleQuote): TripleQuote => {
+  let triple = state
+  let index = 0
+  while (index < line.length) {
+    const char = line[index]!
+    if (triple !== undefined) {
+      if (char === "\\" && index + 1 < line.length) {
+        index += 2
+        continue
+      }
+      if (line.startsWith(triple, index)) {
+        triple = undefined
+        index += 3
+        continue
+      }
+      index += 1
+      continue
+    }
+    if (char === "#") break
+    if (char === '"' || char === "'") {
+      const candidate = char.repeat(3)
+      if (line.startsWith(candidate, index)) {
+        triple = candidate as '"""' | "'''"
+        index += 3
+        continue
+      }
+      index += 1
+      while (index < line.length) {
+        const inner = line[index]!
+        if (inner === "\\") {
+          index += 2
+          continue
+        }
+        if (inner === char) {
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    index += 1
+  }
+  return triple
+}
+
 export const sanitizeNotebookText = (document: NotebookVirtualDocument): string => {
+  if (document.languageId !== "python") return document.text
   const lines = document.text.split("\n")
   for (const cell of document.cells) {
+    if (cell.cellType !== "code") continue
     const first = lines[cell.startLine] ?? ""
     const magic = /^\s*%%([A-Za-z_][\w-]*)/.exec(first)?.[1]?.toLowerCase()
     const blankWhole = magic !== undefined && !PYTHON_CELL_MAGICS.has(magic)
@@ -144,26 +194,30 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
       const indent = /^\s*/.exec(current)?.[0] ?? ""
       return (indent + "pass").padEnd(current.length, " ")
     }
+    let triple: TripleQuote
     for (let line = cell.startLine; line < cell.endLine; line++) {
       const current = lines[line]
       if (current === undefined) continue
-      if (
-        blankWhole ||
-        /^\s*[%!]/.test(current) ||
-        /^\s*[^=#]+=\s*[%!]/.test(current)
-      ) {
-        lines[line] = blankWhole
-          ? "pass".padEnd(current.length, " ")
-          : replaceWithPass(current)
+      if (blankWhole) {
+        lines[line] = "pass".padEnd(current.length, " ")
+        continue
+      }
+      if (triple !== undefined) {
+        triple = advanceTripleState(current, triple)
+        continue
+      }
+      if (/^\s*[%!]/.test(current) || /^\s*[^=#]+=\s*[%!]/.test(current)) {
+        lines[line] = replaceWithPass(current)
+        triple = advanceTripleState(lines[line]!, triple)
         continue
       }
       const code = stripPythonComment(current)
-      if (
-        /^(\s*)\?{1,2}/.test(code) ||
-        /\?{1,2}\s*$/.test(code.trimEnd())
-      ) {
+      if (/^(\s*)\?{1,2}/.test(code) || /\?{1,2}\s*$/.test(code.trimEnd())) {
         lines[line] = replaceWithPass(current)
+        triple = advanceTripleState(lines[line]!, triple)
+        continue
       }
+      triple = advanceTripleState(current, triple)
     }
   }
   return lines.join("\n")

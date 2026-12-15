@@ -821,6 +821,50 @@ sys.stdout.buffer.flush()
     expect(lines.every((line) => line.trim() === "pass")).toBe(true)
   })
 
+  it("leaves magic-like lines inside triple-quoted strings untouched", () => {
+    const source = [
+      's = """',
+      "%not_a_magic",
+      "!not_a_shell",
+      "?not_help",
+      '"""',
+      "%real_magic"
+    ].join("\n")
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/triple.ipynb" }
+    )
+    const lines = sanitizeNotebookText(document).split("\n")
+    expect(lines.slice(1, 4)).toEqual(["%not_a_magic", "!not_a_shell", "?not_help"])
+    expect(lines[5]?.trim()).toBe("pass")
+  })
+
+  it("does not sanitize non-Python notebook text", () => {
+    const source = "%not_a_magic\nx <- 1"
+    const document = buildNotebookVirtualDocument(
+      {
+        metadata: { language_info: { name: "r" } },
+        cells: [{ cell_type: "code", source }]
+      },
+      { filePath: "/tmp/notebook.ipynb" }
+    )
+    expect(sanitizeNotebookText(document)).toBe(source)
+  })
+
+  it("skips markdown cells when sanitizing an included document", () => {
+    const document = buildNotebookVirtualDocument(
+      {
+        metadata: {},
+        cells: [
+          { cell_type: "markdown", source: "%keep markdown" },
+          { cell_type: "code", source: "x = 1" }
+        ]
+      },
+      { filePath: "/tmp/markdown.ipynb", includeMarkdown: true }
+    )
+    expect(sanitizeNotebookText(document).split("\n")[0]).toBe("%keep markdown")
+  })
+
 })
 
 const pythonUsable = process.platform === "win32" ? false : (() => {
