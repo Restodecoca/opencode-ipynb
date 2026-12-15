@@ -445,10 +445,12 @@ const plugin: Plugin.Plugin = {
       } finally {
         clearPermissionAliases(context)
         clearReadIdentities(context)
-        for (const warning of sink.drain()) {
+        for (const warning of sink.drain().slice(-MAX_NOTEBOOK_WARNINGS)) {
           console.warn(
-            `[opencode-ipynb] ${warning.source}: ${warning.message}` +
-              (warning.detail === undefined ? "" : ` (${warning.detail})`)
+            `[opencode-ipynb] ${warning.source}: ${sanitizeErrorText(warning.message)}` +
+              (warning.detail === undefined
+                ? ""
+                : ` (${sanitizeErrorText(warning.detail)})`)
           )
         }
         await disposeSharedKernelManager(context)

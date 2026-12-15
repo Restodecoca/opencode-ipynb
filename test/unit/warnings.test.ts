@@ -22,6 +22,17 @@ describe("warning sink", () => {
     sink.add({ source: "lock", message: "b" })
     expect(first.length).toBe(1)
   })
+
+  it("bounds the warning buffer and notes omissions", () => {
+    const sink = makeWarningSink()
+    for (let index = 0; index < 250; index += 1) {
+      sink.add({ source: "lock", message: `warning ${index}` })
+    }
+    const drained = sink.drain()
+    expect(drained.length).toBe(201)
+    expect(drained.at(-1)?.message).toContain("50 additional warnings")
+    expect(sink.drain()).toEqual([])
+  })
 })
 
 describe("warningFrom", () => {

@@ -25,16 +25,32 @@ export interface WarningSink {
   readonly drain: () => ReadonlyArray<Warning>
 }
 
+const MAX_WARNINGS_PER_SINK = 200
+
 export const makeWarningSink = (): WarningSink => {
   let warnings: Warning[] = []
+  let dropped = 0
   return {
     add: (warning) => {
-      warnings.push(warning)
+      if (warnings.length < MAX_WARNINGS_PER_SINK) {
+        warnings.push(warning)
+      } else {
+        dropped += 1
+      }
     },
     drain: () => {
       const drained = warnings
+      const omitted = dropped
       warnings = []
-      return drained
+      dropped = 0
+      if (omitted === 0) return drained
+      return [
+        ...drained,
+        {
+          source: "cleanup",
+          message: `${omitted} additional warnings were omitted`
+        }
+      ]
     }
   }
 }

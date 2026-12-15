@@ -222,14 +222,30 @@ export const toToolContext = async (
   }
 }
 
-const renderWarnings = (warnings: ReadonlyArray<Warning>): string =>
-  warnings
-    .map(
-      (warning) =>
-        `warning [${warning.source}]: ${sanitizeErrorText(warning.message)}` +
-        (warning.detail === undefined ? "" : ` (${sanitizeErrorText(warning.detail)})`)
-    )
-    .join("\n")
+const MAX_RENDERED_WARNINGS = 50
+
+const limitWarnings = (
+  warnings: ReadonlyArray<Warning>
+): { readonly shown: ReadonlyArray<Warning>; readonly omitted: number } => {
+  if (warnings.length <= MAX_RENDERED_WARNINGS) {
+    return { shown: warnings, omitted: 0 }
+  }
+  return {
+    shown: warnings.slice(-MAX_RENDERED_WARNINGS),
+    omitted: warnings.length - MAX_RENDERED_WARNINGS
+  }
+}
+
+const renderWarnings = (warnings: ReadonlyArray<Warning>): string => {
+  const { shown, omitted } = limitWarnings(warnings)
+  const lines = shown.map(
+    (warning) =>
+      `warning [${warning.source}]: ${sanitizeErrorText(warning.message)}` +
+      (warning.detail === undefined ? "" : ` (${sanitizeErrorText(warning.detail)})`)
+  )
+  if (omitted > 0) lines.unshift(`... (${omitted} earlier warnings omitted)`)
+  return lines.join("\n")
+}
 
 const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
   const rendered = renderWarnings(warnings)
@@ -243,7 +259,7 @@ const appendWarnings = (result: unknown, warnings: ReadonlyArray<Warning>) => {
     return {
       ...record,
       output,
-      metadata: { ...(record.metadata ?? {}), warnings }
+      metadata: { ...(record.metadata ?? {}), warnings: limitWarnings(warnings).shown }
     }
   }
   return result
