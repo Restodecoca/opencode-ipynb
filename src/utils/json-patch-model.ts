@@ -10,6 +10,7 @@ export interface LiteralNode {
   readonly kind: "literal"
   readonly start: number
   readonly end: number
+  readonly raw: string
   readonly value: unknown
 }
 
@@ -45,6 +46,8 @@ export type JsonNode = LiteralNode | ArrayNode | ObjectNode
 export const MAX_JSON_DEPTH = 512
 
 export class DepthExceededError extends RangeError {}
+
+export class JsonValueError extends TypeError {}
 
 export interface Layout {
   readonly text: string

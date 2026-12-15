@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { NotebookParseError } from "../domain/errors.js"
 import {
   formatJsonValue,
-  jsonEqual,
+  JsonPatchFailure,
   patchJsonTextDetailed,
   type JsonTextStyle,
   type PatchFailureReason
@@ -126,25 +126,5 @@ export const rewriteNotebookTextDetailed = (
   if (patched.text !== undefined) {
     return { text: patched.text, mode: "patched" }
   }
-  const text = stringifyNotebook(notebook, format)
-  try {
-    if (!jsonEqual(JSON.parse(text), notebook)) {
-      return {
-        text,
-        mode: "fallback",
-        reason: "verification-failed"
-      }
-    }
-  } catch {
-    return {
-      text,
-      mode: "fallback",
-      reason: "verification-failed" as PatchFailureReason
-    }
-  }
-  return {
-    text,
-    mode: "fallback",
-    ...(patched.reason === undefined ? {} : { reason: patched.reason })
-  }
+  throw new JsonPatchFailure(patched.reason ?? "not-representable", patched.detail)
 }

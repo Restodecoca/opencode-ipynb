@@ -1,6 +1,9 @@
-import { isPlainObject } from "./json-patch-model.js"
+import { isPlainObject, JsonValueError } from "./json-patch-model.js"
 
 export const jsonEqual = (left: unknown, right: unknown): boolean => {
+  if (typeof left === "number" && typeof right === "number") {
+    return Object.is(left, right)
+  }
   if (left === right) return true
   if (left === null || right === null) return false
   if (typeof left !== typeof right) return false
@@ -29,13 +32,36 @@ export const jsonEqual = (left: unknown, right: unknown): boolean => {
   return false
 }
 
+const canonicalNumber = (value: number): string => {
+  if (Number.isNaN(value)) return "number:NaN"
+  if (Object.is(value, -0)) return "number:-0"
+  if (!Number.isFinite(value)) return `number:${String(value)}`
+  return `number:${JSON.stringify(value)}`
+}
+
 export const canonicalJson = (value: unknown): string => {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null"
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  if (value === null) return "null"
+  if (typeof value === "string") return JSON.stringify(value)
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number") return canonicalNumber(value)
+  if (typeof value !== "object") {
+    throw new JsonValueError(
+      `value of type ${typeof value} cannot be represented in JSON`
+    )
+  }
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (let index = 0; index < value.length; index += 1) {
+      parts.push(canonicalJson(value[index]))
+    }
+    return `[${parts.join(",")}]`
+  }
+  if (!isPlainObject(value)) {
+    throw new JsonValueError("only plain objects can be represented in JSON")
+  }
   const record = value as Record<string, unknown>
   return `{${Object.keys(record)
     .sort()
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
     .join(",")}}`
 }
-

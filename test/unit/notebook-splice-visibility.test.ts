@@ -90,7 +90,7 @@ describe("write mode is observable", () => {
     }
   })
 
-  it("refuses a fallback whose round-trip verification fails", async () => {
+  it("refuses an unsafe existing edit without a fallback rewrite warning", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "splice-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, notebook)
@@ -115,6 +115,7 @@ describe("write mode is observable", () => {
       )
       expect(exit._tag).toBe("Failure")
       expect(fs.readFileSync(file, "utf8")).toBe(before)
+      expect(sink.drain()).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

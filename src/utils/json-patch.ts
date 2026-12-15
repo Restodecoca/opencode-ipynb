@@ -1,9 +1,10 @@
 import {
   DepthExceededError,
+  JsonValueError,
+  isPlainObject,
   type ArrayNode,
   type Edit,
   type JsonNode,
-  type JsonTextStyle,
   type Layout,
   type ObjectEntry,
   type ObjectNode
@@ -16,7 +17,8 @@ import {
   formatValue,
   isMultiline
 } from "./json-patch-format.js"
-import { parseNode } from "./json-patch-parse.js"
+import { parseJsonDocument, parseNode } from "./json-patch-parse.js"
+import type { PatchOptions, PatchResult } from "./json-patch-failure.js"
 
 const prefixLength = (
   left: ReadonlyArray<unknown>,
@@ -376,6 +378,14 @@ const patchNode = (
     typeof value === "object" &&
     !Array.isArray(value)
   ) {
+    if (!isPlainObject(value)) {
+      edits.push({
+        start: node.start,
+        end: node.end,
+        text: formatValue(value, indent, isMultiline(layout, node), layout)
+      })
+      return
+    }
     patchObject(value as Record<string, unknown>, node, edits, layout, indent)
     return
   }
@@ -401,23 +411,6 @@ export const applyEdits = (text: string, edits: ReadonlyArray<Edit>): string | u
   return segments.join("")
 }
 
-export interface PatchOptions {
-  readonly style: JsonTextStyle
-}
-
-export type PatchFailureReason =
-  | "parse-failed"
-  | "patch-threw"
-  | "overlapping-edits"
-  | "not-representable"
-  | "verification-failed"
-  | "too-deep"
-
-export interface PatchResult {
-  readonly text?: string
-  readonly reason?: PatchFailureReason
-}
-
 export const patchJsonTextDetailed = (
   text: string,
   next: unknown,
@@ -426,11 +419,13 @@ export const patchJsonTextDetailed = (
   let root: JsonNode
   let previous: unknown
   try {
-    previous = JSON.parse(text)
-    root = parseNode(text, 0, 0, previous)
+    const parsed = parseJsonDocument(text)
+    root = parsed.root
+    previous = parsed.value
   } catch (error) {
-    if (error instanceof DepthExceededError) return { reason: "too-deep" }
-    return { reason: "parse-failed" }
+    const detail = error instanceof Error ? error.message : String(error)
+    if (error instanceof DepthExceededError) return { reason: "too-deep", detail }
+    return { reason: "parse-failed", detail }
   }
   const firstNewline = text.indexOf("\n")
   const layout: Layout = {
@@ -443,22 +438,32 @@ export const patchJsonTextDetailed = (
   try {
     patchNode(next, previous, root, edits, layout, "")
   } catch (error) {
-    if (error instanceof RangeError) return { reason: "too-deep" }
-    return { reason: "patch-threw" }
+    const detail = error instanceof Error ? error.message : String(error)
+    if (error instanceof JsonValueError) {
+      return { reason: "not-representable", detail }
+    }
+    if (error instanceof RangeError) return { reason: "too-deep", detail }
+    return { reason: "patch-threw", detail }
   }
   if (edits.length === 0) {
     return jsonEqual(previous, next)
       ? { text }
-      : { reason: "not-representable" }
+      : { reason: "not-representable", detail: "the target value cannot be represented" }
   }
   const patched = applyEdits(text, edits)
-  if (patched === undefined) return { reason: "overlapping-edits" }
+  if (patched === undefined) {
+    return { reason: "overlapping-edits", detail: "generated edits overlap" }
+  }
   try {
-    if (!jsonEqual(JSON.parse(patched), next)) {
-      return { reason: "verification-failed" }
+    const verified = parseJsonDocument(patched)
+    if (!jsonEqual(verified.value, next)) {
+      return { reason: "verification-failed", detail: "patched JSON does not match the target values" }
     }
-  } catch {
-    return { reason: "verification-failed" }
+  } catch (error) {
+    return {
+      reason: "verification-failed",
+      detail: error instanceof Error ? error.message : String(error)
+    }
   }
   return { text: patched }
 }
@@ -474,3 +479,9 @@ export { MAX_JSON_DEPTH } from "./json-patch-model.js"
 export type { JsonNode, JsonTextStyle } from "./json-patch-model.js"
 export { jsonEqual } from "./json-patch-equal.js"
 export { formatJsonValue, jsonDepth } from "./json-patch-format.js"
+export { JsonPatchFailure } from "./json-patch-failure.js"
+export type {
+  PatchFailureReason,
+  PatchOptions,
+  PatchResult
+} from "./json-patch-failure.js"

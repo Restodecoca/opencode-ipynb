@@ -8,8 +8,84 @@ import {
   type NotebookFormat,
   type RewriteResult
 } from "../utils/json.js"
-import { jsonEqual } from "../utils/json-patch.js"
+import { JsonPatchFailure, jsonEqual } from "../utils/json-patch.js"
+import { parseJsonDocument } from "../utils/json-patch-parse.js"
 import { MAX_NOTEBOOK_BYTES } from "../utils/limits.js"
+
+const failureFor = (
+  error: unknown,
+  filePath: string
+): NotebookValidationError => {
+  if (error instanceof NotebookValidationError) return error
+  if (error instanceof JsonPatchFailure) {
+    if (error.reason === "too-deep") {
+      return new NotebookValidationError({
+        message: `notebook nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`,
+        filePath,
+        issues: ["reduce the nesting of the metadata or output values and retry"]
+      })
+    }
+    if (error.reason === "parse-failed") {
+      return new NotebookValidationError({
+        message: "the existing notebook is not valid JSON; refusing to rewrite it",
+        filePath,
+        issues: [
+          "repair the existing JSON syntax or remove the file explicitly and retry"
+        ]
+      })
+    }
+    if (error.reason === "verification-failed") {
+      return new NotebookValidationError({
+        message: "the notebook cannot be serialized without changing its values",
+        filePath,
+        issues: [
+          "remove numbers outside the finite IEEE-754 range and other values JSON cannot represent, then retry"
+        ]
+      })
+    }
+    const detail = error.detail ?? error.message
+    if (detail.includes("non-finite")) {
+      return new NotebookValidationError({
+        message: "the notebook cannot be serialized without changing its values",
+        filePath,
+        issues: [
+          "remove numbers outside the finite IEEE-754 range and other values JSON cannot represent, then retry"
+        ]
+      })
+    }
+    return new NotebookValidationError({
+      message: `the notebook cannot be serialized to JSON: ${detail}`,
+      filePath,
+      issues: [
+        "remove values JSON cannot represent (undefined, BigInt, cyclic references) and retry"
+      ]
+    })
+  }
+  if (error instanceof RangeError) {
+    return new NotebookValidationError({
+      message: `notebook nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`,
+      filePath,
+      issues: ["reduce the nesting of the metadata or output values and retry"]
+    })
+  }
+  const detail = error instanceof Error ? error.message : String(error)
+  if (detail.includes("non-finite")) {
+    return new NotebookValidationError({
+      message: "the notebook cannot be serialized without changing its values",
+      filePath,
+      issues: [
+        "remove values JSON cannot represent (non-finite numbers, Date, Map, Set, BigInt, functions, symbols) and retry"
+      ]
+    })
+  }
+  return new NotebookValidationError({
+    message: `the notebook cannot be serialized to JSON: ${detail}`,
+    filePath,
+    issues: [
+      "remove values JSON cannot represent (undefined, BigInt, cyclic references) and retry"
+    ]
+  })
+}
 
 export const serializeNotebookForWrite = (
   notebook: NotebookRaw,
@@ -19,71 +95,27 @@ export const serializeNotebookForWrite = (
 ): Effect.Effect<RewriteResult, NotebookValidationError> =>
   Effect.gen(function* () {
     const rewrite = yield* Effect.try({
-      try: () =>
-        previousText === undefined
-          ? ({ text: stringifyNotebook(notebook, format), mode: "fallback" } satisfies RewriteResult)
-          : rewriteNotebookTextDetailed(previousText, notebook, format),
-      catch: (error) =>
-        new NotebookValidationError({
-          message:
-            error instanceof RangeError
-              ? `notebook nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`
-              : `the notebook cannot be serialized to JSON: ${error instanceof Error ? error.message : String(error)}`,
-          filePath,
-          issues: [
-            error instanceof RangeError
-              ? "reduce the nesting of the metadata or output values and retry"
-              : "remove values JSON cannot represent (undefined, BigInt, cyclic references) and retry"
-          ]
-        })
+      try: () => {
+        if (previousText === undefined) {
+          const text = stringifyNotebook(notebook, format)
+          const verified = parseJsonDocument(text)
+          if (!jsonEqual(verified.value, notebook)) {
+            throw new NotebookValidationError({
+              message:
+                "the notebook cannot be serialized without changing its values",
+              filePath,
+              issues: [
+                "remove values JSON cannot represent (non-finite numbers, Date, Map, Set, BigInt, functions, symbols) and retry"
+              ]
+            })
+          }
+          return { text, mode: "fallback" } satisfies RewriteResult
+        }
+        return rewriteNotebookTextDetailed(previousText, notebook, format)
+      },
+      catch: (error) => failureFor(error, filePath)
     })
-    if (rewrite.reason === "too-deep") {
-      return yield* new NotebookValidationError({
-        message: `notebook nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`,
-        filePath,
-        issues: [
-          "reduce the nesting of the metadata or output values and retry"
-        ]
-      })
-    }
-    if (rewrite.mode === "fallback" && rewrite.reason === "verification-failed") {
-      return yield* new NotebookValidationError({
-        message:
-          "the notebook cannot be serialized without changing its values",
-        filePath,
-        issues: [
-          "remove numbers outside the finite IEEE-754 range and other values JSON cannot represent, then retry"
-        ]
-      })
-    }
     const serialized = rewrite.text
-    if (rewrite.mode === "fallback") {
-      let verified = false
-      try {
-        verified = jsonEqual(JSON.parse(serialized), notebook)
-      } catch (error) {
-        return yield* new NotebookValidationError({
-          message:
-            "the notebook cannot be serialized without changing its values",
-          filePath,
-          issues: [
-            `serialized notebook is not valid JSON: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          ]
-        })
-      }
-      if (!verified) {
-        return yield* new NotebookValidationError({
-          message:
-            "the notebook cannot be serialized without changing its values",
-          filePath,
-          issues: [
-            "remove values JSON cannot represent (non-finite numbers, Date, Map, Set, BigInt, functions, symbols) and retry"
-          ]
-        })
-      }
-    }
     if (Buffer.byteLength(serialized, "utf8") > MAX_NOTEBOOK_BYTES) {
       return yield* new NotebookValidationError({
         message: `refusing to write a notebook larger than ${MAX_NOTEBOOK_BYTES} bytes`,
