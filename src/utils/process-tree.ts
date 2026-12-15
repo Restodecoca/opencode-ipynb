@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process"
 import { isProcessGoneError } from "./fs-errors.js"
+import { terminateWindowsJob } from "./windows-job.js"
 import { killWindowsTree } from "./windows.js"
 
 const killTreeWithFallback = (
@@ -45,10 +46,12 @@ export const killProcessTree = (
   proc: ChildProcess,
   signal: NodeJS.Signals = "SIGTERM",
   kernelPid?: number,
-  notify?: (error: unknown) => void
+  notify?: (error: unknown) => void,
+  platform: NodeJS.Platform = process.platform
 ): void => {
   const containment = (proc as unknown as { ipynbContainment?: string }).ipynbContainment
-  if (process.platform === "win32") {
+  if (platform === "win32") {
+    terminateWindowsJob(proc, notify)
     const pids = new Set<number>()
     if (kernelPid !== undefined && kernelPid > 1) pids.add(kernelPid)
     if (proc.pid !== undefined && proc.pid > 1) pids.add(proc.pid)

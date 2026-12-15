@@ -81,6 +81,7 @@ static const char *win_error_code(DWORD err) {
       return "ENOMEM";
     case ERROR_INVALID_NAME:
     case ERROR_INVALID_PARAMETER:
+    case ERROR_INVALID_HANDLE:
       return "EINVAL";
     case ERROR_NOT_SUPPORTED:
     case ERROR_CALL_NOT_IMPLEMENTED:
@@ -790,6 +791,26 @@ static napi_value js_dir_path(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  return js_throw(env, "ENOSYS", "createJobObject is only supported on Windows");
+}
+
+static napi_value js_assign_process_to_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  return js_throw(env, "ENOSYS", "assignProcessToJobObject is only supported on Windows");
+}
+
+static napi_value js_terminate_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  return js_throw(env, "ENOSYS", "terminateJobObject is only supported on Windows");
+}
+
+static napi_value js_close_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  return js_throw(env, "ENOSYS", "closeJobObject is only supported on Windows");
+}
+
 #else
 
 static wchar_t *utf8_to_wide(const char *text) {
@@ -1259,6 +1280,99 @@ static napi_value js_close_handle(napi_env env, napi_callback_info info) {
   intptr_t handle = 0;
   if (!get_handle(env, argv[0], &handle)) return NULL;
   CloseHandle((HANDLE)handle);
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
+static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  HANDLE job = CreateJobObjectW(NULL, NULL);
+  if (job == NULL) {
+    DWORD err = GetLastError();
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+  memset(&limits, 0, sizeof(limits));
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                               &limits, (DWORD)sizeof(limits))) {
+    DWORD err = GetLastError();
+    CloseHandle(job);
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  return make_handle(env, (intptr_t)job);
+}
+
+static napi_value js_assign_process_to_job_object(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2) {
+    return js_throw(env, "EINVAL", "assignProcessToJobObject requires a job handle and pid");
+  }
+  intptr_t job = 0;
+  if (!get_handle(env, argv[0], &job)) return NULL;
+  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  uint32_t pid = 0;
+  if (!get_uint32(env, argv[1], &pid) || pid == 0) {
+    return js_throw(env, "EINVAL", "pid must be a positive integer");
+  }
+  HANDLE process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, (DWORD)pid);
+  if (process == NULL) {
+    DWORD err = GetLastError();
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  if (!AssignProcessToJobObject((HANDLE)job, process)) {
+    DWORD err = GetLastError();
+    CloseHandle(process);
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  CloseHandle(process);
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
+static napi_value js_terminate_job_object(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1) return js_throw(env, "EINVAL", "terminateJobObject requires a job handle");
+  intptr_t job = 0;
+  if (!get_handle(env, argv[0], &job)) return NULL;
+  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  uint32_t exit_code = 1;
+  if (argc >= 2 && !get_uint32(env, argv[1], &exit_code)) {
+    return js_throw(env, "EINVAL", "exitCode must be a non-negative integer");
+  }
+  if (!TerminateJobObject((HANDLE)job, (UINT)exit_code)) {
+    DWORD err = GetLastError();
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  napi_value undefined;
+  napi_get_undefined(env, &undefined);
+  return undefined;
+}
+
+static napi_value js_close_job_object(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1) return js_throw(env, "EINVAL", "closeJobObject requires a job handle");
+  intptr_t job = 0;
+  if (!get_handle(env, argv[0], &job)) return NULL;
+  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  if (!CloseHandle((HANDLE)job)) {
+    DWORD err = GetLastError();
+    throw_errno(env, (int)err);
+    return NULL;
+  }
   napi_value undefined;
   napi_get_undefined(env, &undefined);
   return undefined;
@@ -1772,7 +1886,11 @@ static napi_value init(napi_env env, napi_value exports) {
     {"unlinkAt", NULL, js_unlink_at, NULL, NULL, NULL, napi_default, NULL},
     {"removeDirAt", NULL, js_remove_dir_at, NULL, NULL, NULL, napi_default, NULL},
     {"listDir", NULL, js_list_dir, NULL, NULL, NULL, napi_default, NULL},
-    {"dirPath", NULL, js_dir_path, NULL, NULL, NULL, napi_default, NULL}
+    {"dirPath", NULL, js_dir_path, NULL, NULL, NULL, napi_default, NULL},
+    {"createJobObject", NULL, js_create_job_object, NULL, NULL, NULL, napi_default, NULL},
+    {"assignProcessToJobObject", NULL, js_assign_process_to_job_object, NULL, NULL, NULL, napi_default, NULL},
+    {"terminateJobObject", NULL, js_terminate_job_object, NULL, NULL, NULL, napi_default, NULL},
+    {"closeJobObject", NULL, js_close_job_object, NULL, NULL, NULL, napi_default, NULL}
   };
   napi_define_properties(env, exports,
                          sizeof(properties) / sizeof(properties[0]),

@@ -10,6 +10,7 @@ import { MAX_HELPER_STDOUT_BYTES } from "../utils/limits.js"
 import { type Warning, warningFrom } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
 import { resolveContainedCommand } from "../utils/process-containment.js"
+import { containWindowsChildProcess } from "../utils/windows-job.js"
 import {
   EMPTY_SHUTDOWN_RESPONSE,
   STDERR_TAIL_MAX,
@@ -150,6 +151,15 @@ export const spawnKernelProcess = async (
       startedAt,
       shutdownRequestId: undefined
     }
+
+    containWindowsChildProcess(proc, {
+      notify: (error) => {
+        options.record(
+          state,
+          warningFrom("cleanup", error, "containing the kernel helper in a Windows job object")
+        )
+      }
+    })
 
     proc.stdin?.on("error", (error) => {
       options.record(state, warningFrom("cleanup", error, "writing to kernel stdin"))

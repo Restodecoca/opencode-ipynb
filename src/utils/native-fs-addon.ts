@@ -32,6 +32,10 @@ export interface NativeFsAddon {
   removeDirAt(dir: bigint, name: string): void
   listDir(dir: bigint): ReadonlyArray<string>
   dirPath(dir: bigint): string
+  createJobObject(): bigint
+  assignProcessToJobObject(job: bigint, pid: number): void
+  terminateJobObject(job: bigint, exitCode?: number): void
+  closeJobObject(job: bigint): void
 }
 
 const SUPPORTED_TAGS = new Set([

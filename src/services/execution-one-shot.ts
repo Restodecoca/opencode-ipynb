@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { Effect } from "effect"
 import { killProcessTree } from "../utils/process-tree.js"
 import { resolveContainedCommand } from "../utils/process-containment.js"
+import { containWindowsChildProcess } from "../utils/windows-job.js"
 import {
   NotebookExecutionError,
   PythonRunnerError
@@ -44,6 +45,17 @@ export const runPython = (
           }
         )
         Object.assign(child, { ipynbContainment: contained.containment })
+        containWindowsChildProcess(child, {
+          notify: (error) => {
+            warningSink?.add(
+              warningFrom(
+                "cleanup",
+                error,
+                "isolating the python runner in a Windows job object"
+              )
+            )
+          }
+        })
         child.stdin.on("error", (error) => {
           warningSink?.add(warningFrom("cleanup", error, "writing to python runner stdin"))
         })
