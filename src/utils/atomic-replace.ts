@@ -5,13 +5,14 @@ import { type WarningSink, warningFrom } from "./warnings.js"
 export const replaceFile = async (
   temp: string,
   target: string,
-  sink?: WarningSink
+  sink?: WarningSink,
+  platform: NodeJS.Platform = process.platform
 ): Promise<void> => {
   try {
     await fsp.rename(temp, target)
     return
   } catch (error) {
-    if (process.platform !== "win32") throw error
+    if (platform !== "win32") throw error
     const targetStat = await fsp.lstat(target).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         sink?.add(warningFrom("atomic-replace", error, `inspecting ${target}`))
