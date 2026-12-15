@@ -6,6 +6,9 @@ files:
   - src/**/*.ts
 rule:
   any:
-    - pattern: execSync($$$ARGS)
-    - pattern: execFileSync($$$ARGS)
-    - pattern: spawnSync($$$ARGS)
+    - pattern: spawnSync
+    - pattern: execSync
+    - pattern: execFileSync
+    - pattern: $CP.spawnSync($$$ARGS)
+    - pattern: $CP.execSync($$$ARGS)
+    - pattern: $CP.execFileSync($$$ARGS)

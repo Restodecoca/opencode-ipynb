@@ -2,8 +2,18 @@ id: no-as-any-in-src
 valid:
   - |
     const value: unknown = JSON.parse(text)
+  - |
+    const value = JSON.parse(text) as unknown
+  - |
+    const value: ReadonlyArray<string> = []
 invalid:
   - |
     const value = JSON.parse(text) as any
   - |
     const value = JSON.parse(text) as never
+  - |
+    const value = JSON.parse(text) as any[]
+  - |
+    const value = JSON.parse(text) as ReadonlyArray<any>
+  - |
+    const value = <any>JSON.parse(text)

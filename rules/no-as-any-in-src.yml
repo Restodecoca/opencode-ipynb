@@ -6,5 +6,8 @@ files:
   - src/**/*.ts
 rule:
   any:
-    - pattern: $VALUE as any
-    - pattern: $VALUE as never
+    - pattern: $VALUE as $TYPE
+    - pattern: <$TYPE>$VALUE
+constraints:
+  TYPE:
+    regex: '(^|[^A-Za-z0-9_])(any|never)([^A-Za-z0-9_]|$)'

@@ -7,3 +7,9 @@ invalid:
     process.exit(1)
   - |
     process.abort()
+  - |
+    process["exit"](1)
+  - |
+    const { exit } = process
+  - |
+    const { exit: stop } = process

@@ -9,3 +9,11 @@ invalid:
     execSync("python --version")
   - |
     execFileSync("python", ["--version"])
+  - |
+    cp.spawnSync("python")
+  - |
+    child_process.execSync("python")
+  - |
+    cp.execFileSync("python", ["--version"])
+  - |
+    import { spawnSync as syncSpawn } from "node:child_process"

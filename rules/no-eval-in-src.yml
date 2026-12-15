@@ -6,5 +6,10 @@ files:
   - src/**/*.ts
 rule:
   any:
-    - pattern: eval($$$ARGS)
+    - pattern: eval
+    - pattern: $OBJ.eval($$$ARGS)
+    - pattern: $OBJ["eval"]($$$ARGS)
+    - pattern: Function($$$ARGS)
     - pattern: new Function($$$ARGS)
+    - pattern: $OBJ.Function($$$ARGS)
+    - pattern: $OBJ["Function"]($$$ARGS)

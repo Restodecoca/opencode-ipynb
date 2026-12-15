@@ -1,20 +1,44 @@
 id: no-child-process-sync
 snapshots:
+  "child_process.execSync(\"python\")\n":
+    labels:
+    - source: child_process.execSync("python")
+      style: primary
+      start: 0
+      end: 32
+  "cp.execFileSync(\"python\", [\"--version\"])\n":
+    labels:
+    - source: cp.execFileSync("python", ["--version"])
+      style: primary
+      start: 0
+      end: 40
+  "cp.spawnSync(\"python\")\n":
+    labels:
+    - source: cp.spawnSync("python")
+      style: primary
+      start: 0
+      end: 22
   "execFileSync(\"python\", [\"--version\"])\n":
     labels:
-    - source: execFileSync("python", ["--version"])
+    - source: execFileSync
       style: primary
       start: 0
-      end: 37
+      end: 12
   "execSync(\"python --version\")\n":
     labels:
-    - source: execSync("python --version")
+    - source: execSync
       style: primary
       start: 0
-      end: 28
+      end: 8
+  "import { spawnSync as syncSpawn } from \"node:child_process\"\n":
+    labels:
+    - source: spawnSync
+      style: primary
+      start: 9
+      end: 18
   "spawnSync(\"python\", [\"-E\", \"-c\", \"print(1)\"])\n":
     labels:
-    - source: spawnSync("python", ["-E", "-c", "print(1)"])
+    - source: spawnSync
       style: primary
       start: 0
-      end: 45
+      end: 9

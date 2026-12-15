@@ -1,11 +1,29 @@
 id: no-as-any-in-src
 snapshots:
+  "const value = <any>JSON.parse(text)\n":
+    labels:
+    - source: <any>JSON.parse(text)
+      style: primary
+      start: 14
+      end: 35
+  "const value = JSON.parse(text) as ReadonlyArray<any>\n":
+    labels:
+    - source: JSON.parse(text) as ReadonlyArray<any>
+      style: primary
+      start: 14
+      end: 52
   "const value = JSON.parse(text) as any\n":
     labels:
     - source: JSON.parse(text) as any
       style: primary
       start: 14
       end: 37
+  "const value = JSON.parse(text) as any[]\n":
+    labels:
+    - source: JSON.parse(text) as any[]
+      style: primary
+      start: 14
+      end: 39
   "const value = JSON.parse(text) as never\n":
     labels:
     - source: JSON.parse(text) as never

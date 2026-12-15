@@ -1,14 +1,38 @@
 id: no-eval-in-src
 snapshots:
-  "eval(\"1 + 1\")\n":
+  "Function(\"return 1\")()\n":
     labels:
-    - source: eval("1 + 1")
+    - source: Function("return 1")
       style: primary
       start: 0
-      end: 13
+      end: 20
+  "eval(\"1 + 1\")\n":
+    labels:
+    - source: eval
+      style: primary
+      start: 0
+      end: 4
+  "globalThis.eval(\"1\")\n":
+    labels:
+    - source: globalThis.eval("1")
+      style: primary
+      start: 0
+      end: 20
+  "globalThis[\"eval\"](\"1\")\n":
+    labels:
+    - source: globalThis["eval"]("1")
+      style: primary
+      start: 0
+      end: 23
   "new Function(\"return 1\")()\n":
     labels:
     - source: new Function("return 1")
       style: primary
       start: 0
       end: 24
+  "window.eval(\"1\")\n":
+    labels:
+    - source: window.eval("1")
+      style: primary
+      start: 0
+      end: 16

@@ -6,4 +6,12 @@ invalid:
   - |
     eval("1 + 1")
   - |
+    Function("return 1")()
+  - |
     new Function("return 1")()
+  - |
+    window.eval("1")
+  - |
+    globalThis.eval("1")
+  - |
+    globalThis["eval"]("1")
