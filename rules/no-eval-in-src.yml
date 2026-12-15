@@ -1,0 +1,10 @@
+id: no-eval-in-src
+language: TypeScript
+severity: error
+message: Do not evaluate dynamic code from src/; parse and validate input explicitly.
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - pattern: eval($$$ARGS)
+    - pattern: new Function($$$ARGS)

@@ -1,0 +1,9 @@
+id: no-process-exit
+valid:
+  - |
+    throw new Error("failed")
+invalid:
+  - |
+    process.exit(1)
+  - |
+    process.abort()

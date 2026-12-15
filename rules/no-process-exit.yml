@@ -1,0 +1,10 @@
+id: no-process-exit
+language: TypeScript
+severity: error
+message: Do not terminate the host process from src/; return a typed error or let the caller decide.
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - pattern: process.exit($$$ARGS)
+    - pattern: process.abort()

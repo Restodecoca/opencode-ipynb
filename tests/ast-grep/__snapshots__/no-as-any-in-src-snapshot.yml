@@ -1,0 +1,8 @@
+id: no-as-any-in-src
+snapshots:
+  "const value = JSON.parse(text) as any\n":
+    labels:
+    - source: JSON.parse(text) as any
+      style: primary
+      start: 14
+      end: 37

@@ -1,0 +1,9 @@
+id: no-eval-in-src
+valid:
+  - |
+    JSON.parse(text)
+invalid:
+  - |
+    eval("1 + 1")
+  - |
+    new Function("return 1")()

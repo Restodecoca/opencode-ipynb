@@ -1,0 +1,7 @@
+id: no-as-any-in-src
+valid:
+  - |
+    const value: unknown = JSON.parse(text)
+invalid:
+  - |
+    const value = JSON.parse(text) as any

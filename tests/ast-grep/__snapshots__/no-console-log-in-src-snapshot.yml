@@ -1,5 +1,11 @@
 id: no-console-log-in-src
 snapshots:
+  "console.error(\"boom\")\n":
+    labels:
+    - source: console.error("boom")
+      style: primary
+      start: 0
+      end: 21
   "console.info(\"debug\")\n":
     labels:
     - source: console.info("debug")

@@ -1,0 +1,14 @@
+id: no-process-exit
+snapshots:
+  "process.abort()\n":
+    labels:
+    - source: process.abort()
+      style: primary
+      start: 0
+      end: 15
+  "process.exit(1)\n":
+    labels:
+    - source: process.exit(1)
+      style: primary
+      start: 0
+      end: 15

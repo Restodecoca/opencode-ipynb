@@ -1,0 +1,11 @@
+id: no-child-process-sync
+language: TypeScript
+severity: error
+message: Do not block the event loop with synchronous child processes in src/; use async spawn and cleanup.
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - pattern: execSync($$$ARGS)
+    - pattern: execFileSync($$$ARGS)
+    - pattern: spawnSync($$$ARGS)

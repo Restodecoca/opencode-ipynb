@@ -1,0 +1,14 @@
+id: no-eval-in-src
+snapshots:
+  "eval(\"1 + 1\")\n":
+    labels:
+    - source: eval("1 + 1")
+      style: primary
+      start: 0
+      end: 13
+  "new Function(\"return 1\")()\n":
+    labels:
+    - source: new Function("return 1")
+      style: primary
+      start: 0
+      end: 24

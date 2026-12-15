@@ -7,3 +7,5 @@ invalid:
     console.log("debug")
   - |
     console.info("debug")
+  - |
+    console.error("boom")

@@ -1,0 +1,11 @@
+id: no-child-process-sync
+valid:
+  - |
+    spawn("python", ["-E", "-c", "print(1)"])
+invalid:
+  - |
+    spawnSync("python", ["-E", "-c", "print(1)"])
+  - |
+    execSync("python --version")
+  - |
+    execFileSync("python", ["--version"])
