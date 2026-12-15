@@ -1037,7 +1037,8 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       return executeUnwrapped(filePath, request, runtime, options).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            activeExecutions = Math.max(0, activeExecutions - 1)
+            activeExecutions -= 1
+            if (activeExecutions < 0) activeExecutions = 0
           })
         )
       )
