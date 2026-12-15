@@ -552,6 +552,95 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it.skipIf(process.platform !== "linux")("keeps quarantine inside the pinned directory during a parent swap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-swap-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-out-"))
+    const sub = path.join(root, "sub")
+    const parked = path.join(root, "sub-parked")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      await materializeVirtualDocument(document, root)
+      const originalRm = fs.promises.rm
+      const originalRename = fs.promises.rename
+      let swapped = false
+      let quarantineDir = ""
+      const renameSpy = spyOn(fs.promises, "rename").mockImplementation(((
+        from: fs.PathLike,
+        to: fs.PathLike
+      ) => {
+        const source = String(from)
+        const destination = String(to)
+        if (
+          !swapped &&
+          destination.endsWith(".tmp") &&
+          destination.includes("opencode-ipynb-lsp-")
+        ) {
+          swapped = true
+          fs.renameSync(sub, parked)
+          fs.symlinkSync(outside, sub)
+          quarantineDir = fs.realpathSync(path.dirname(destination))
+          return (originalRename as unknown as (...args: unknown[]) => Promise<void>)(
+            from,
+            to
+          )
+        }
+        if (source.endsWith(".tmp") && source.includes("opencode-ipynb-lsp-")) {
+          return Promise.reject(
+            Object.assign(new Error("restore refused"), { code: "EPERM" })
+          )
+        }
+        return (originalRename as unknown as (...args: unknown[]) => Promise<void>)(
+          from,
+          to
+        )
+      }) as unknown as typeof fs.promises.rename)
+      const rmSpy = spyOn(fs.promises, "rm").mockImplementation(((
+        target: fs.PathLike,
+        options?: unknown
+      ) => {
+        if (String(target).endsWith(".tmp")) {
+          return Promise.reject(
+            Object.assign(new Error("busy"), { code: "EBUSY" })
+          )
+        }
+        return (originalRm as unknown as (...args: unknown[]) => Promise<void>)(
+          target,
+          options
+        )
+      }) as unknown as typeof fs.promises.rm)
+      try {
+        const sink = makeWarningSink()
+        await cleanupVirtualDocuments(root, { warningSink: sink })
+        expect(swapped).toBe(true)
+        expect(quarantineDir).toBe(fs.realpathSync(parked))
+        expect(fs.readdirSync(outside)).toEqual([])
+        expect(
+          sink
+            .drain()
+            .some((warning) => (warning.detail ?? "").includes("restoring"))
+        ).toBe(true)
+        expect(
+          fs.readdirSync(parked).filter((entry) => entry.endsWith(".tmp"))
+        ).toHaveLength(1)
+        rmSpy.mockRestore()
+        renameSpy.mockRestore()
+        await cleanupVirtualDocuments(root)
+        expect(
+          fs.readdirSync(parked).filter((entry) => entry.endsWith(".tmp"))
+        ).toEqual([])
+        expect(fs.readdirSync(outside)).toEqual([])
+      } finally {
+        rmSpy.mockRestore()
+        renameSpy.mockRestore()
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
   it("retries a quarantined sidecar after a failed removal and restore", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-retry-"))
     const file = path.join(dir, "nav.ipynb")

@@ -615,10 +615,8 @@ export const cleanupVirtualDocuments = async (
             return
           }
           if (contentHash(content) !== expectedHash) return
-          const quarantine = path.join(
-            parentReal,
-            `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`
-          )
+          const quarantineName = `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`
+          const quarantine = path.join(path.dirname(target), quarantineName)
           const moved = await fsp.rename(target, quarantine).then(
             () => true,
             (error: unknown) => {
@@ -682,7 +680,28 @@ export const cleanupVirtualDocuments = async (
               }
             )
             if (!restored) {
-              tracked.set(quarantine, expectedHash)
+              let durableQuarantine = quarantine
+              if (stableDir !== undefined) {
+                const currentDir = await stableDir
+                  .readPath()
+                  .catch((error: unknown) => {
+                    sink?.add(
+                      warningFrom(
+                        "sidecar-cleanup",
+                        error,
+                        `resolving the pinned directory for ${target}`
+                      )
+                    )
+                    return undefined
+                  })
+                if (
+                  currentDir !== undefined &&
+                  pathInside(rootReal, currentDir)
+                ) {
+                  durableQuarantine = path.join(currentDir, quarantineName)
+                }
+              }
+              tracked.set(durableQuarantine, expectedHash)
             }
             failed.add(file)
           }
