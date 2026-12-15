@@ -93,6 +93,25 @@ const getOrCreatePythonService = (opts: {
 
 const defaultKernelScope = {}
 const sharedKernelManagers = new Map<object, Map<string, KernelManagerShape>>()
+const retiringKernelManagers = new Map<object, Set<KernelManagerShape>>()
+
+const retireSharedKernelManager = (
+  owner: object,
+  manager: KernelManagerShape
+): void => {
+  const retiring = retiringKernelManagers.get(owner) ?? new Set()
+  retiring.add(manager)
+  retiringKernelManagers.set(owner, retiring)
+  const cleanup = (): void => {
+    const current = retiringKernelManagers.get(owner)
+    if (!current) return
+    current.delete(manager)
+    if (current.size === 0) retiringKernelManagers.delete(owner)
+  }
+  const retirement =
+    manager.retire !== undefined ? manager.retire() : manager.disposeAll()
+  void Effect.runPromise(retirement).then(cleanup, cleanup)
+}
 
 const getOrCreateSharedKernelManager = (
   opts: {
@@ -121,6 +140,17 @@ const getOrCreateSharedKernelManager = (
     if (opts.warningSink !== undefined) existing.setWarningSink?.(opts.warningSink)
     return existing
   }
+  for (const [existingKey, existingManager] of [...managers.entries()]) {
+    let workingDirectory: unknown
+    try {
+      workingDirectory = (JSON.parse(existingKey) as unknown[])[2]
+    } catch {
+      continue
+    }
+    if (workingDirectory !== opts.workingDirectory) continue
+    managers.delete(existingKey)
+    retireSharedKernelManager(owner, existingManager)
+  }
   const sinkTarget: { sink?: WarningSink | undefined } = { sink: opts.warningSink }
   const manager = makeKernelManager({
     pythonPath: opts.pythonPath ?? "python",
@@ -135,14 +165,30 @@ const getOrCreateSharedKernelManager = (
 
 export const disposeSharedKernelManager = async (scope?: object): Promise<void> => {
   const owners =
-    scope === undefined ? [...sharedKernelManagers.keys()] : [scope]
-  const managers = owners.flatMap((owner) => {
+    scope === undefined
+      ? new Set([
+          ...sharedKernelManagers.keys(),
+          ...retiringKernelManagers.keys()
+        ])
+      : new Set([scope])
+  const managers: KernelManagerShape[] = []
+  for (const owner of owners) {
     const owned = sharedKernelManagers.get(owner)
-    if (!owned) return []
-    sharedKernelManagers.delete(owner)
-    return [...owned.values()]
-  })
-  await Promise.all(managers.map((manager) => Effect.runPromise(manager.disposeAll())))
+    if (owned) {
+      sharedKernelManagers.delete(owner)
+      managers.push(...owned.values())
+    }
+    const retiring = retiringKernelManagers.get(owner)
+    if (retiring) {
+      retiringKernelManagers.delete(owner)
+      managers.push(...retiring)
+    }
+  }
+  await Promise.all(
+    [...new Set(managers)].map((manager) =>
+      Effect.runPromise(manager.disposeAll())
+    )
+  )
 }
 
 export interface BuildServicesOptions {

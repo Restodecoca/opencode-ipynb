@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import { Effect } from "effect"
 import {
   buildServices,
@@ -17,8 +20,12 @@ const base = {
   ask: async () => {}
 }
 
-const contextFor = (scope: object): ToolContext =>
-  ({ ...base, pluginScope: scope }) as unknown as ToolContext
+const contextFor = (scope: object, pluginOptions?: unknown): ToolContext =>
+  ({
+    ...base,
+    pluginScope: scope,
+    ...(pluginOptions === undefined ? {} : { pluginOptions })
+  }) as unknown as ToolContext
 
 describe("kernel manager lifecycle", () => {
   it("disposes the managers of a scope and hands out fresh ones afterwards", async () => {
@@ -46,6 +53,47 @@ describe("kernel manager lifecycle", () => {
 
     await disposeSharedKernelManager()
     expect(buildServices(ctxB).kernel).not.toBe(managerB)
+  })
+
+  it("retires the stale manager when options for the same directory change", async () => {
+    const scope = {}
+    const oldManager = buildServices(
+      contextFor(scope, { defaultTimeoutMs: 5_000 })
+    ).kernel
+    let retired = 0
+    ;(oldManager as unknown as { retire?: () => Effect.Effect<void> }).retire =
+      () => {
+        retired += 1
+        return Effect.void
+      }
+    const newManager = buildServices(
+      contextFor(scope, { defaultTimeoutMs: 6_000 })
+    ).kernel
+    expect(newManager).not.toBe(oldManager)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(retired).toBe(1)
+    expect(
+      buildServices(contextFor(scope, { defaultTimeoutMs: 6_000 })).kernel
+    ).toBe(newManager)
+    await disposeSharedKernelManager(scope)
+  })
+
+  it("keeps managers for different working directories in the same scope", async () => {
+    const scope = {}
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-a-"))
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-b-"))
+    try {
+      const ctxA = { ...contextFor(scope), directory: dirA } as ToolContext
+      const ctxB = { ...contextFor(scope), directory: dirB } as ToolContext
+      const managerA = buildServices(ctxA).kernel
+      const managerB = buildServices(ctxB).kernel
+      expect(managerB).not.toBe(managerA)
+      expect(buildServices(ctxA).kernel).toBe(managerA)
+    } finally {
+      await disposeSharedKernelManager(scope)
+      fs.rmSync(dirA, { recursive: true, force: true })
+      fs.rmSync(dirB, { recursive: true, force: true })
+    }
   })
 
   it("disposing an unknown scope is a no-op", async () => {

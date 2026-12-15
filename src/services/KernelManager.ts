@@ -800,7 +800,9 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     }
   }
 
-  const execute = Effect.fnUntraced(function* (
+  let activeExecutions = 0
+
+  const executeUnwrapped = Effect.fnUntraced(function* (
     filePath: string,
     request: RunRequest,
     runtime?: KernelRuntimeOptions,
@@ -1024,6 +1026,23 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       return response
     })
 
+  const execute: KernelManagerShape["execute"] = (
+    filePath,
+    request,
+    runtime,
+    options
+  ) =>
+    Effect.suspend(() => {
+      activeExecutions += 1
+      return executeUnwrapped(filePath, request, runtime, options).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            activeExecutions = Math.max(0, activeExecutions - 1)
+          })
+        )
+      )
+    })
+
   const isRunning = (filePath: string): boolean => {
     const aliased = canonicalAliases.get(filePath)
     if (aliased !== undefined) {
@@ -1072,13 +1091,31 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       await killKernel(filePath)
     })
 
+  const disposeStates = async (): Promise<void> => {
+    const all = Array.from(states.keys())
+    await Promise.all(all.map((k) => killKernel(k)))
+    states.clear()
+    canonicalAliases.clear()
+  }
+
   const disposeAll = (): Effect.Effect<void, never> =>
     Effect.promise(async () => {
       disposed = true
-      const all = Array.from(states.keys())
-      await Promise.all(all.map((k) => killKernel(k)))
-      states.clear()
-      canonicalAliases.clear()
+      await disposeStates()
+    })
+
+  const retire = (): Effect.Effect<void, never> =>
+    Effect.promise(async () => {
+      disposed = true
+      while (
+        activeExecutions > 0 ||
+        Array.from(states.values()).some(
+          (state) => state.pending.size > 0 || state.inflight > 0
+        )
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      await disposeStates()
     })
 
   const stats = (): KernelManagerStats => {
@@ -1096,6 +1133,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     restart,
     shutdown,
     disposeAll,
+    retire,
     stats,
     setWarningSink: (next) => {
       sinkTarget.sink = next
@@ -1119,6 +1157,7 @@ export interface KernelManagerShape {
   readonly restart: (filePath: string) => Effect.Effect<void, never>
   readonly shutdown: (filePath: string) => Effect.Effect<void, never>
   readonly disposeAll: () => Effect.Effect<void, never>
+  readonly retire?: () => Effect.Effect<void, never>
   readonly stats: () => KernelManagerStats
   readonly setWarningSink?: (sink: WarningSink | undefined) => void
 }
