@@ -17,6 +17,16 @@ const parentIsStable = async (target: string): Promise<boolean> => {
   }
 }
 
+const targetExists = async (target: string): Promise<boolean> => {
+  try {
+    await fsp.stat(target)
+    return true
+  } catch (error) {
+    if (isMissingPathError(error)) return false
+    throw error
+  }
+}
+
 export const realpathWithRetry = async (target: string): Promise<string> => {
   let failure: unknown
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
@@ -25,6 +35,7 @@ export const realpathWithRetry = async (target: string): Promise<string> => {
     } catch (error) {
       failure = error
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!(await targetExists(target))) throw error
       if (!(await parentIsStable(target))) throw error
       if (attempt + 1 < ATTEMPTS) await new Promise<void>((resolve) => setImmediate(resolve))
     }

@@ -239,7 +239,7 @@ describe("ipynb_create", () => {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }
-  }, 20_000)
+  })
 
   it("builds notebook metadata purely and validates via the service", async () => {
     const built = buildNotebook({
