@@ -115,20 +115,19 @@ const trackSidecar = (
   tracked.set(safeTarget, hash)
   for (const [otherScope, otherOwned] of activeSidecars) {
     if (otherScope === scope) continue
-    const otherTracked = otherOwned.get(rootReal)
-    if (otherTracked?.has(safeTarget)) otherTracked.set(safeTarget, hash)
+    for (const otherTracked of otherOwned.values()) {
+      if (otherTracked.has(safeTarget)) otherTracked.set(safeTarget, hash)
+    }
   }
   return target
 }
 
-const trackedByOtherScope = (
-  scope: object,
-  rootReal: string,
-  file: string
-): boolean => {
+const trackedByOtherScope = (scope: object, file: string): boolean => {
   for (const [otherScope, owned] of activeSidecars) {
     if (otherScope === scope) continue
-    if (owned.get(rootReal)?.has(file)) return true
+    for (const tracked of owned.values()) {
+      if (tracked.has(file)) return true
+    }
   }
   return false
 }
@@ -583,7 +582,7 @@ export const cleanupVirtualDocuments = async (
     const failed = new Set<string>()
     await Promise.all(
       snapshot.map(async ([file, expectedHash]) => {
-        if (trackedByOtherScope(scope, rootReal, file)) return
+        if (trackedByOtherScope(scope, file)) return
         const parentReal = await fsp
           .realpath(path.dirname(file))
           .catch((error: unknown) => {
@@ -617,7 +616,7 @@ export const cleanupVirtualDocuments = async (
           }
           if (contentHash(content) !== expectedHash) return
           const quarantine = path.join(
-            path.dirname(target),
+            parentReal,
             `.${path.basename(target)}.${randomBytes(6).toString("hex")}.tmp`
           )
           const moved = await fsp.rename(target, quarantine).then(
@@ -669,10 +668,22 @@ export const cleanupVirtualDocuments = async (
             }
           )
           if (!removed) {
-            await fsp.rename(quarantine, target).then(
+            const restored = await fsp.rename(quarantine, target).then(
               () => true,
-              () => false
+              (error: unknown) => {
+                sink?.add(
+                  warningFrom(
+                    "sidecar-cleanup",
+                    error,
+                    `restoring ${target} from ${quarantine}`
+                  )
+                )
+                return false
+              }
             )
+            if (!restored) {
+              tracked.set(quarantine, expectedHash)
+            }
             failed.add(file)
           }
         } finally {

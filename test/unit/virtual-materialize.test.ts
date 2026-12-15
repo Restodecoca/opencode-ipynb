@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
@@ -521,6 +522,88 @@ describe("virtual notebook materialization", () => {
       expect(fs.existsSync(sidecar.path)).toBe(true)
       await cleanupVirtualDocuments(dir, { scope: scopeB })
       expect(fs.existsSync(sidecar.path)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps a shared sidecar tracked across nested worktree roots", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-nested-"))
+    const sub = path.join(root, "sub")
+    fs.mkdirSync(sub)
+    const file = path.join(sub, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const scopeA = {}
+    const scopeB = {}
+    try {
+      const fromRoot = await materializeVirtualDocument(document, root, {
+        scope: scopeA
+      })
+      const fromSub = await materializeVirtualDocument(document, sub, {
+        scope: scopeB
+      })
+      expect(fromSub.path).toBe(fromRoot.path)
+      await cleanupVirtualDocuments(root, { scope: scopeA })
+      expect(fs.existsSync(fromRoot.path)).toBe(true)
+      await cleanupVirtualDocuments(sub, { scope: scopeB })
+      expect(fs.existsSync(fromRoot.path)).toBe(false)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("retries a quarantined sidecar after a failed removal and restore", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-retry-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      const originalRm = fs.promises.rm
+      const originalRename = fs.promises.rename
+      const rmSpy = spyOn(fs.promises, "rm").mockImplementation((async (
+        target: fs.PathLike,
+        options?: unknown
+      ) => {
+        if (String(target).endsWith(".tmp")) {
+          return Promise.reject(
+            Object.assign(new Error("busy"), { code: "EBUSY" })
+          )
+        }
+        return (originalRm as unknown as (...args: unknown[]) => Promise<void>)(
+          target,
+          options
+        )
+      }) as unknown as typeof fs.promises.rm)
+      const renameSpy = spyOn(fs.promises, "rename").mockImplementation(((
+        from: fs.PathLike,
+        to: fs.PathLike
+      ) => {
+        if (String(from).endsWith(".tmp")) {
+          return Promise.reject(
+            Object.assign(new Error("restore refused"), { code: "EPERM" })
+          )
+        }
+        return (originalRename as unknown as (...args: unknown[]) => Promise<void>)(
+          from,
+          to
+        )
+      }) as unknown as typeof fs.promises.rename)
+      const sink = makeWarningSink()
+      try {
+        await cleanupVirtualDocuments(dir, { warningSink: sink })
+        const warnings = sink.drain()
+        expect(warnings.some((warning) => (warning.detail ?? "").includes("restoring"))).toBe(
+          true
+        )
+        expect(fs.existsSync(materialized.path)).toBe(false)
+        const leftovers = fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))
+        expect(leftovers).toHaveLength(1)
+      } finally {
+        rmSpy.mockRestore()
+        renameSpy.mockRestore()
+      }
+      await cleanupVirtualDocuments(dir)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

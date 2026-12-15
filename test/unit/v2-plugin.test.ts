@@ -765,7 +765,8 @@ describe("LSP integration", () => {
     try {
       const sidecar = await materializeVirtualDocument(
         buildNotebookVirtualDocument(JSON.parse(fs.readFileSync(file, "utf8")) as never, { filePath: file }),
-        sessionDir
+        sessionDir,
+        { scope: context }
       )
       const edited = JSON.parse(fs.readFileSync(file, "utf8")) as { cells: Array<{ source: string }> }
       edited.cells[0]!.source = "x = 2"
