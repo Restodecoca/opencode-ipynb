@@ -93,12 +93,29 @@ modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}
 (`virtual-materialize-{sidecar,write,cleanup,lease}`), `json-patch`
 (`json-patch-{model,parse,equal,format,failure}`), notebook formatting
 (`notebook-{markdown,percent,percent-meta}`), attachment parsing
-(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
+(`attachments-{bound,code,entities,html,markdown,segment,types}`), diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
 storage/containment (`native/src/`, `utils/native-fs`, `utils/native-fs-addon`,
 `utils/process-containment`, `utils/windows-job` and per-OS helpers), plugin maintenance
 (`plugin-maintenance.ts`), and the Python helper (`python/ipynb_helper/*`).
 Keep original module re-exports intact for callers and tests.
+
+Attachment expansion uses two paths. Inputs within the full-parser guard
+(300,000 characters, 10,000 lines, 16,384 inline delimiter characters, 1,024
+repeated delimiter characters, 16,384 container markers, 512 container markers
+per line, 640 indentation columns on a container-marker line, 1,024 inline `](`
+link/image closers, and 2,048 `![` image markers) use the exact existing
+`fromMarkdown` path. Larger inputs up to 2,000,000 characters, 50,000 lines,
+and 64 segments are split only at safe top-level block boundaries (a blank line
+followed by a column-0 non-whitespace line) while tracking top-level fenced code
+blocks and HTML block types 1-5 that can span blank lines, never inside
+indented/list/blockquote continuations. Every segment is revalidated against the
+same per-segment budgets; link reference definitions are collected globally in
+source order, each segment is parsed with the existing `mdast`/`micromark`
+pipeline seeded with those global identifiers so references can cross segments,
+and replacements are sorted/applied against the full source with BOM/CRLF/CR
+offsets preserved. Any global limit, unsafe segmentation boundary, or
+per-segment budget failure returns the original source unchanged (fail-closed).
 
 Path checks happen before work, and existing-notebook/export/sidecar writes
 use the native N-API addon to pin the target directory (dirfd on POSIX, directory

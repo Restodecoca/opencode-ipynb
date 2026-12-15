@@ -32,6 +32,18 @@
   to a read-only bounded-size/delimiter guard with structured percent-decoding
   results; pyright stderr heuristics and shared-root sidecar cleanup were replaced
   with structured diagnostics and ownership leases.
+- Large Markdown cell attachment expansion now uses safe bounded segmentation
+  instead of skipping every oversized cell: inputs within the original
+  full-parser guard keep exact behavior, while larger inputs up to 2,000,000
+  characters, 50,000 lines, and 64 segments split only at top-level blank-line
+  block boundaries outside top-level fenced code and HTML block types 1-5
+  (never inside indented/list/blockquote continuations), revalidate each segment
+  against the per-segment 300,000-character/10,000-line/delimiter/container/
+  indent/link/image-marker budgets, collect link reference definitions globally
+  in source order (including cross-segment forward references and one-time
+  definition rewrites), preserve BOM/CRLF/CR offsets, and return the original
+  source unchanged when safe segmentation or budgets cannot be met. Added
+  focused segmented conformance and fail-fast tests.
 - Revision checks before rename now read through the pinned directory handle;
   abort is rechecked before commit but never reported after a completed rename;
   directory-sync failures after rename are warned instead of reported as write
