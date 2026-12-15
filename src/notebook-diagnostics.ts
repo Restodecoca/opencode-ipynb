@@ -141,6 +141,7 @@ type PythonStringState =
 interface PythonLineScan {
   readonly next: PythonStringState | undefined
   readonly outside: string
+  readonly continued: boolean
 }
 
 const scanPythonLine = (
@@ -150,7 +151,7 @@ const scanPythonLine = (
   let state = initial
   let outside = ""
   let index = 0
-  let continued = false
+  let stringContinued = false
   while (index < line.length) {
     const char = line[index]!
     if (state?.kind === "triple") {
@@ -179,7 +180,7 @@ const scanPythonLine = (
         }
         outside += " "
         index += 1
-        continued = true
+        stringContinued = true
         continue
       }
       outside += " "
@@ -208,8 +209,13 @@ const scanPythonLine = (
     outside += char
     index += 1
   }
-  if (state?.kind === "continued" && !continued) state = undefined
-  return { next: state, outside }
+  if (state?.kind === "continued" && !stringContinued) state = undefined
+  const code = outside.endsWith("\r") ? outside.slice(0, -1) : outside
+  return {
+    next: state,
+    outside,
+    continued: state === undefined && code.endsWith("\\")
+  }
 }
 
 export const sanitizeNotebookText = (document: NotebookVirtualDocument): string => {
@@ -225,6 +231,7 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
       return (indent + "pass").padEnd(current.length, " ")
     }
     let state: PythonStringState | undefined
+    let continuedLine = false
     for (let line = cell.startLine; line < cell.endLine; line++) {
       const current = lines[line]
       if (current === undefined) continue
@@ -234,13 +241,15 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
       }
       const startedInString = state !== undefined
       const scan = scanPythonLine(current, state)
-      if (startedInString) {
+      if (startedInString || continuedLine) {
         state = scan.next
+        continuedLine = scan.continued
         continue
       }
       if (/^\s*[%!]/.test(current) || /^\s*[^=#]+=\s*[%!]/.test(current)) {
         lines[line] = replaceWithPass(current)
         state = undefined
+        continuedLine = false
         continue
       }
       const code = scan.outside
@@ -253,9 +262,11 @@ export const sanitizeNotebookText = (document: NotebookVirtualDocument): string 
       if (/^(\s*)\?{1,2}/.test(code) || suffixAtRawEnd) {
         lines[line] = replaceWithPass(current)
         state = undefined
+        continuedLine = false
         continue
       }
       state = scan.next
+      continuedLine = scan.continued
     }
   }
   return lines.join("\n")

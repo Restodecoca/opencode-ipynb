@@ -922,6 +922,28 @@ sys.stdout.buffer.flush()
     expect(sanitizeNotebookText(document)).toBe(source)
   })
 
+  it("preserves Python lines continued with a backslash before magic-like tokens", () => {
+    const source = [
+      "x = 10 \\",
+      "% 3",
+      "%real_magic",
+      "y = 1 \\",
+      "!= 2",
+      "?help"
+    ].join("\n")
+    const document = buildNotebookVirtualDocument(
+      { metadata: {}, cells: [{ cell_type: "code", source }] },
+      { filePath: "/tmp/line-continuation.ipynb" }
+    )
+    const lines = sanitizeNotebookText(document).split("\n")
+    expect(lines[0]).toBe("x = 10 \\")
+    expect(lines[1]).toBe("% 3")
+    expect(lines[2]?.trim()).toBe("pass")
+    expect(lines[3]).toBe("y = 1 \\")
+    expect(lines[4]).toBe("!= 2")
+    expect(lines[5]?.trim()).toBe("pass")
+  })
+
   it("does not sanitize non-Python notebook text", () => {
     const source = "%not_a_magic\nx <- 1"
     const document = buildNotebookVirtualDocument(
