@@ -104,10 +104,11 @@
   `ipynb_lsp` truncation is code-point-safe and `read_error` respects
   `defaultMaxOutputChars`; base64/SVG size estimates and `boundJsonValue`
   handle `Date`, `Map`, and `Set`.
-- Permission aliases and read-identity state are scoped per plugin instance;
-  invalid `OPENCODE_IPYNB_OPTIONS` is returned per build instead of stored in a
-  module global; shared Python services are capped at 32 entries; shared kernel
-  managers are retired when options for the same directory change.
+- Permission aliases, read-identity state, and materialized-sidecar tracking are
+  scoped per plugin instance; invalid `OPENCODE_IPYNB_OPTIONS` is returned per
+  build instead of stored in a module global; shared Python services are capped
+  at 32 entries; shared kernel managers are retired when options for the same
+  directory change.
 - Python helper validation rejects booleans for integer fields, directory helper
   paths, and pretty-printed one-shot requests; environment mismatches are
   validated; JSON output budgets are measured in UTF-8 bytes; probe and kernel
