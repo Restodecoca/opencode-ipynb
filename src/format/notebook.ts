@@ -214,14 +214,6 @@ const findPercentTypeBrackets = (
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
-    if (char === '"' || char === "'") {
-      index = skipQuotedString(remainder, index)
-      continue
-    }
-    if (char === "{") {
-      index = skipBalanced(remainder, index, "{", "}")
-      continue
-    }
     if (
       /[A-Za-z_]/.test(char) &&
       (index === 0 || /\s/.test(remainder[index - 1]!))
@@ -293,6 +285,9 @@ const parsePercentMarkerValue = (raw: string): unknown => {
   return trimmed
 }
 
+const isForbiddenMetadataSegment = (segment: string): boolean =>
+  segment === "__proto__" || segment === "constructor" || segment === "prototype"
+
 const setMetadataPath = (
   metadata: Record<string, unknown>,
   key: string,
@@ -300,6 +295,9 @@ const setMetadataPath = (
 ): void => {
   const segments = key.split(".").filter((segment) => segment.length > 0)
   if (segments.length === 0) return
+  if (segments.some(isForbiddenMetadataSegment)) {
+    throw new Error(`forbidden percent marker metadata key ${key}`)
+  }
   let current = metadata
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]!
@@ -307,7 +305,9 @@ const setMetadataPath = (
       current[segment] = value
       return
     }
-    const existing = current[segment]
+    const existing = Object.prototype.hasOwnProperty.call(current, segment)
+      ? current[segment]
+      : undefined
     if (
       existing !== null &&
       typeof existing === "object" &&
@@ -342,14 +342,11 @@ const parsePercentMarkerMetadata = (
   remainder: string
 ): Readonly<Record<string, unknown>> | undefined => {
   const metadata: Record<string, unknown> = {}
+  const firstToken = remainder.length - remainder.trimStart().length
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
-    if (char === '"' || char === "'") {
-      index = skipQuotedString(remainder, index)
-      continue
-    }
-    if (char === "{") {
+    if (index === firstToken && char === "{") {
       const end = skipBalanced(remainder, index, "{", "}")
       const parsed = parsePercentJsonObject(remainder.slice(index, end))
       for (const [key, value] of Object.entries(parsed)) {
@@ -415,7 +412,10 @@ const parsePercentMarker = (
     }
   }
   if (selected === undefined) {
-    const leading = candidates.find((candidate) => candidate.leading)
+    const leading = candidates.find(
+      (candidate) =>
+        candidate.leading && /^[A-Za-z][A-Za-z0-9_-]*$/.test(candidate.label.trim())
+    )
     if (leading !== undefined) parsePercentCellType(leading.label)
   }
   const cellType = selected === undefined ? "code" : parsePercentCellType(selected.label)

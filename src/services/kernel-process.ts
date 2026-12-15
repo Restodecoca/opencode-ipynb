@@ -27,8 +27,16 @@ const isLowSurrogate = (code: number): boolean =>
 
 const truncateAtCodePoint = (value: string, limit: number): string => {
   if (value.length <= limit) return value
+  if (limit <= 0) return ""
   let end = limit
-  if (end > 0 && isHighSurrogate(value.charCodeAt(end - 1))) end -= 1
+  if (isHighSurrogate(value.charCodeAt(end - 1))) {
+    if (isLowSurrogate(value.charCodeAt(end))) {
+      if (end === 1) return ""
+      end -= 1
+    } else {
+      end -= 1
+    }
+  }
   return value.slice(0, end)
 }
 
@@ -37,44 +45,44 @@ export const splitStderrChunk = (
   chunk: string,
   maxPartial = STDERR_PARTIAL_MAX
 ): { readonly lines: ReadonlyArray<string>; readonly partial: string } => {
-  const limit = Math.max(2, maxPartial)
+  const limit = Math.max(1, maxPartial)
   const lines: string[] = []
   const pushLine = (raw: string): void => {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
     const bounded = truncateAtCodePoint(line, limit)
     if (bounded.length > 0) lines.push(bounded)
   }
-  let buffer = partial
-  let remaining = chunk
+  let remaining = partial + chunk
   while (remaining.length > 0) {
     const newline = remaining.indexOf("\n")
     if (newline >= 0) {
-      pushLine(buffer + remaining.slice(0, newline))
-      buffer = ""
+      pushLine(remaining.slice(0, newline))
       remaining = remaining.slice(newline + 1)
       continue
     }
-    if (buffer.length + remaining.length > limit) {
-      let take = Math.max(0, limit - buffer.length)
-      if (take > 0 && take < remaining.length) {
+    if (remaining.length > limit) {
+      let take = limit
+      if (take < remaining.length) {
         const last = remaining.charCodeAt(take - 1)
         const next = remaining.charCodeAt(take)
-        if (isHighSurrogate(last) && isLowSurrogate(next)) take -= 1
+        if (isHighSurrogate(last) && isLowSurrogate(next)) {
+          if (take > 1) {
+            take -= 1
+          } else {
+            remaining = remaining.slice(2)
+            continue
+          }
+        }
       }
       if (take > 0) {
-        buffer += remaining.slice(0, take)
+        pushLine(remaining.slice(0, take))
         remaining = remaining.slice(take)
-      }
-      if (buffer.length > 0) {
-        pushLine(buffer)
-        buffer = ""
       }
       continue
     }
-    buffer += remaining
-    remaining = ""
+    return { lines, partial: remaining }
   }
-  return { lines, partial: buffer }
+  return { lines, partial: "" }
 }
 
   const failAllPending = (state: KernelState, message: string, detail: string): void => {

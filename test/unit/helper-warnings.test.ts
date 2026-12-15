@@ -59,5 +59,22 @@ describe("helper stderr warnings", () => {
       expect(wellFormed(line)).toBe(true)
     }
     expect(wellFormed(tiny.partial)).toBe(true)
+    const acrossFirst = splitStderrChunk("", "aaaaaaa\uD83D", 8)
+    expect(acrossFirst.lines).toEqual([])
+    expect(acrossFirst.partial).toBe("aaaaaaa\uD83D")
+    const acrossSecond = splitStderrChunk(acrossFirst.partial, "\uDE00zz", 8)
+    expect(acrossSecond.lines).toEqual(["aaaaaaa"])
+    expect(acrossSecond.partial).toBe("\u{1F600}zz")
+    for (const line of acrossSecond.lines) expect(wellFormed(line)).toBe(true)
+    expect(wellFormed(acrossSecond.partial)).toBe(true)
+  })
+
+  it("honors tiny maxPartial limits", () => {
+    const split = splitStderrChunk("", "xxxxx", 1)
+    expect(split.lines).toEqual(["x", "x", "x", "x"])
+    expect(split.partial).toBe("x")
+    const zero = splitStderrChunk("", "xx", 0)
+    expect(zero.lines).toEqual(["x"])
+    expect(zero.partial).toBe("x")
   })
 })

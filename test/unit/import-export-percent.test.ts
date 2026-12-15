@@ -106,6 +106,35 @@ describe("Jupytext percent format", () => {
     expect(parsePercentNotebook("# %% [md]\n# hi\n")).toEqual([
       { cell_type: "markdown", source: "hi" }
     ])
+    expect(parsePercentNotebook("# %% It's a demo [markdown]\n# hi\n")).toEqual([
+      { cell_type: "markdown", source: "hi" }
+    ])
+    expect(
+      parsePercentNotebook('# %% Bob\'s title name="x"\ny = 1\n')
+    ).toEqual([
+      { cell_type: "code", source: "y = 1", metadata: { name: "x" } }
+    ])
+    expect(
+      parsePercentNotebook("# %% Use {x} here [markdown]\n# hi\n")
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
+    expect(parsePercentNotebook("# %% [2024] Update\nx = 1\n")).toEqual([
+      { cell_type: "code", source: "x = 1" }
+    ])
+  })
+
+  it("rejects prototype-polluting metadata keys", () => {
+    expect(() =>
+      parsePercentNotebook("# %% __proto__.polluted=true\nx = 1\n")
+    ).toThrow("forbidden percent marker metadata key")
+    expect(() =>
+      parsePercentNotebook('# %% {"__proto__.pollutedJson": true}\ny = 2\n')
+    ).toThrow("forbidden percent marker metadata key")
+    expect(() =>
+      parsePercentNotebook("# %% a.__proto__.pollutedNested = true\nz = 3\n")
+    ).toThrow("forbidden percent marker metadata key")
+    expect(Object.prototype.hasOwnProperty.call({}, "polluted")).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call({}, "pollutedJson")).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call({}, "pollutedNested")).toBe(false)
   })
 
   it("imports JSON object and dotted marker metadata", () => {
