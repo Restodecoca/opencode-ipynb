@@ -32,7 +32,31 @@ def get_kernel_pid(client: Any) -> Optional[int]:
     return pid if isinstance(pid, int) and pid > 0 else None
 
 
-def descendant_pids(root_pid: int) -> List[int]:
+def _host_self_pid() -> Optional[int]:
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        host = int(os.readlink("/proc/self"))
+    except (OSError, ValueError):
+        return None
+    return host if host != os.getpid() else None
+
+
+def _read_proc_nspid(host_pid: int) -> Optional[List[int]]:
+    try:
+        status = pathlib.Path(f"/proc/{host_pid}/status").read_text()
+    except OSError:
+        return None
+    for line in status.splitlines():
+        if line.startswith("NSpid:"):
+            try:
+                return [int(value) for value in line.split()[1:]]
+            except ValueError:
+                return None
+    return None
+
+
+def _proc_parent_map() -> Dict[int, int]:
     parent_of: Dict[int, int] = {}
     proc = pathlib.Path("/proc")
     if proc.is_dir():
@@ -60,7 +84,11 @@ def descendant_pids(root_pid: int) -> List[int]:
                     parent_of[int(parts[0])] = int(parts[1])
         except Exception as exc:
             report_warning("listing descendant processes", exc)
-            return []
+            return {}
+    return parent_of
+
+
+def _descendants_from_map(root_pid: int, parent_of: Dict[int, int]) -> List[int]:
     children: Dict[int, List[int]] = {}
     for pid, parent in parent_of.items():
         children.setdefault(parent, []).append(pid)
@@ -73,7 +101,58 @@ def descendant_pids(root_pid: int) -> List[int]:
     return found
 
 
+def descendant_pids(root_pid: int) -> List[int]:
+    host_self = _host_self_pid()
+    parent_of = _proc_parent_map()
+    if host_self is None:
+        return _descendants_from_map(root_pid, parent_of)
+    self_nspid = _read_proc_nspid(host_self)
+    if not self_nspid:
+        return []
+    depth = len(self_nspid) - 1
+    host_subtree = _descendants_from_map(host_self, parent_of)
+    if root_pid == os.getpid() or root_pid == self_nspid[-1]:
+        root_host: Optional[int] = host_self
+    else:
+        root_host = None
+        for host_pid in host_subtree:
+            nspid = _read_proc_nspid(host_pid)
+            if nspid is not None and len(nspid) > depth and nspid[depth] == root_pid:
+                root_host = host_pid
+                break
+    if root_host is None:
+        return []
+    result: List[int] = []
+    for host_pid in _descendants_from_map(root_host, parent_of):
+        nspid = _read_proc_nspid(host_pid)
+        if nspid is not None and len(nspid) > depth and nspid[depth] > 0:
+            result.append(nspid[depth])
+    return result
+
+
+def reported_kernel_pid_for(pid: Optional[int]) -> Optional[int]:
+    if pid is None:
+        return None
+    host_self = _host_self_pid()
+    if host_self is None:
+        return pid
+    self_nspid = _read_proc_nspid(host_self)
+    if not self_nspid:
+        return None
+    depth = len(self_nspid) - 1
+    if pid == os.getpid() or pid == self_nspid[-1]:
+        return host_self
+    parent_of = _proc_parent_map()
+    for host_pid in _descendants_from_map(host_self, parent_of):
+        nspid = _read_proc_nspid(host_pid)
+        if nspid is not None and len(nspid) > depth and nspid[depth] == pid:
+            return host_pid
+    return None
+
 def become_subreaper() -> None:
+    if sys.platform == "win32":
+        _contain_windows_job()
+        return
     if not sys.platform.startswith("linux"):
         return
     try:
@@ -83,6 +162,85 @@ def become_subreaper() -> None:
         libc.prctl(36, 1, 0, 0, 0)
     except Exception as exc:
         report_warning("enabling child subreaper", exc)
+
+
+_WINDOWS_JOB_HANDLE: Any = None
+
+
+def _contain_windows_job() -> None:
+    global _WINDOWS_JOB_HANDLE
+    if _WINDOWS_JOB_HANDLE is not None:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x00002000
+        if not kernel32.SetInformationJobObject(
+            job, 9, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            kernel32.CloseHandle(job)
+            raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+        process = kernel32.GetCurrentProcess()
+        if not kernel32.AssignProcessToJobObject(job, process):
+            kernel32.CloseHandle(job)
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+        _WINDOWS_JOB_HANDLE = job
+    except Exception as exc:
+        report_warning("isolating helper in a Windows job object", exc)
 
 
 def kill_kernel_process_group(

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { Effect } from "effect"
 import { killProcessTree } from "../utils/process-tree.js"
+import { resolveContainedCommand } from "../utils/process-containment.js"
 import {
   NotebookExecutionError,
   PythonRunnerError
@@ -29,11 +30,12 @@ export const runPython = (
 ): Effect.Effect<RunResponse, NotebookExecutionError | PythonRunnerError, never> =>
   Effect.gen(function* () {
     const result = yield* Effect.tryPromise({
-      try: (signal) => {
+      try: async (signal) => {
+      const contained = await resolveContainedCommand(pythonPath, [helperPath])
       return new Promise<unknown>((resolve, reject) => {
         const child = spawn(
-          pythonPath,
-          [helperPath],
+          contained.command,
+          [...contained.args],
           {
             cwd: workingDirectory ?? process.cwd(),
             env: helperSpawnEnv(),
@@ -41,6 +43,7 @@ export const runPython = (
             detached: process.platform !== "win32"
           }
         )
+        Object.assign(child, { ipynbContainment: contained.containment })
         child.stdin.on("error", (error) => {
           warningSink?.add(warningFrom("cleanup", error, "writing to python runner stdin"))
         })

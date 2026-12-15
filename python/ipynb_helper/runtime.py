@@ -1,5 +1,7 @@
 import json
+from collections import deque
 import os
+import pathlib
 import queue
 import sys
 import threading
@@ -28,6 +30,17 @@ def start_request_reader(
             except Exception as exc:
                 report_warning_fn("stopping kernel on shutdown request", exc)
 
+    cancel_order: "deque[int]" = deque()
+
+    def record_cancel(req_id: int) -> None:
+        if req_id in cancelled:
+            return
+        cancelled.add(req_id)
+        cancel_order.append(req_id)
+        while len(cancel_order) > 1024:
+            oldest = cancel_order.popleft()
+            cancelled.discard(oldest)
+
     def read() -> None:
         while True:
             try:
@@ -51,7 +64,7 @@ def start_request_reader(
             if isinstance(req, dict) and req.get("mode") == "cancel":
                 req_id = req.get("id")
                 if is_int_fn(req_id) and isinstance(req_id, int):
-                    cancelled.add(req_id)
+                    record_cancel(req_id)
                 continue
             if isinstance(req, dict) and req.get("mode") == "shutdown":
                 stop_if_busy()
@@ -64,6 +77,23 @@ def start_request_reader(
 
     threading.Thread(target=read, name="request-reader", daemon=True).start()
     return requests
+
+
+def _host_parent_pid() -> Optional[int]:
+    try:
+        stat = pathlib.Path("/proc/self/stat").read_text()
+    except OSError:
+        return None
+    close = stat.rfind(")")
+    if close < 0:
+        return None
+    parts = stat[close + 2 :].split()
+    if len(parts) < 2:
+        return None
+    try:
+        return int(parts[1])
+    except ValueError:
+        return None
 
 
 def watch_parent(
@@ -104,6 +134,21 @@ def watch_parent(
                 return
             sleep_fn(0.25)
     else:
+        if parent == 0:
+            baseline = _host_parent_pid()
+            if baseline is None:
+                while not stdin_closed.is_set():
+                    sleep_fn(0.25)
+                return
+            while True:
+                current = _host_parent_pid()
+                if (
+                    stdin_closed.is_set()
+                    or current is None
+                    or current != baseline
+                ):
+                    return
+                sleep_fn(0.25)
         while os.getppid() == parent:
             sleep_fn(0.25)
 

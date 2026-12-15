@@ -112,11 +112,11 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   const forgetIfCurrent = (state: KernelState): void => {
     if (states.get(state.filePath) === state) forgetState(state.filePath)
   }
-  const spawnKernel = (
+  const spawnKernel = async (
     filePath: string,
     runtime: KernelRuntimeOptions,
     requestedKernel: string | undefined
-  ): KernelState =>
+  ): Promise<KernelState> =>
     spawnKernelProcess(
       {
         workingDirectory: opts.workingDirectory,
@@ -198,7 +198,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     if (existing && !existing.alive) {
       forgetState(filePath)
     }
-    const state = spawnKernel(filePath, runtime, request.kernel)
+    const state = await spawnKernel(filePath, runtime, request.kernel)
     states.set(filePath, state)
     writeInit(state, request)
     state.inflight += 1

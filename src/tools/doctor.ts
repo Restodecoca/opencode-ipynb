@@ -11,6 +11,7 @@ import {
   truncateMarkdown
 } from "../utils/markdown-safe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
+import { resolveContainmentMode } from "../utils/process-containment.js"
 
 const args = {
   includeSuggestions: z
@@ -68,6 +69,7 @@ export const ipynbDoctorTool = tool({
           { warningSink: context.warningSink }
         )
       )
+      const containment = await resolveContainmentMode()
       const lines: string[] = []
       lines.push("# opencode-ipynb doctor")
       lines.push("")
@@ -107,6 +109,9 @@ export const ipynbDoctorTool = tool({
           : "- (not found)"
       )
       lines.push("")
+      lines.push("## Process containment")
+      lines.push(`- mode: ${containment}`)
+      lines.push("")
       lines.push("## Jupyter dependencies")
       for (const d of doctor.dependencies) {
         const mark = d.available ? "[ok]" : "[missing]"
@@ -143,6 +148,7 @@ export const ipynbDoctorTool = tool({
               ? undefined
               : sanitizeInline(doctor.helperPath).slice(0, 500),
           preferUv: doctor.preferUv,
+          containment,
           missing: doctor.dependencies.filter((d) => !d.available).map((d) => d.name)
         }
       }

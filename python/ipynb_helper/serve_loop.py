@@ -6,7 +6,12 @@ from typing import Any, Dict
 
 from .env import kernel_env
 from .outputs import resolve_kernel_name, timeout_seconds
-from .processes import get_kernel_pid, kill_kernel_process_group, teardown_client
+from .processes import (
+    get_kernel_pid,
+    kill_kernel_process_group,
+    reported_kernel_pid_for,
+    teardown_client,
+)
 from .protocol import error_response, is_int, report_warning, write_response
 from .serve_request import KernelBroken, run_serve_request
 from .state import set_active_client
@@ -124,7 +129,7 @@ def serve_mode(
         "ready": True,
         "nonceVersion": 1,
         "pid": os.getpid(),
-        "kernelPid": get_kernel_pid_fn(client),
+        "kernelPid": reported_kernel_pid_for(get_kernel_pid_fn(client)),
         "kernelName": kernel_name,
         "durationMs": int((time.time() - started) * 1000),
     }

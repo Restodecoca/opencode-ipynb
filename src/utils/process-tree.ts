@@ -47,11 +47,23 @@ export const killProcessTree = (
   kernelPid?: number,
   notify?: (error: unknown) => void
 ): void => {
+  const containment = (proc as unknown as { ipynbContainment?: string }).ipynbContainment
   if (process.platform === "win32") {
     const pids = new Set<number>()
     if (kernelPid !== undefined && kernelPid > 1) pids.add(kernelPid)
     if (proc.pid !== undefined && proc.pid > 1) pids.add(proc.pid)
     for (const pid of pids) killWindowsTree(pid, notify)
+    return
+  }
+  if (containment === "linux-pidns") {
+    if (proc.pid === undefined || proc.pid <= 1) return
+    killTreeWithFallback(
+      () => process.kill(-proc.pid!, "SIGKILL"),
+      () => {
+        proc.kill("SIGKILL")
+      },
+      notify
+    )
     return
   }
   killPidTree(kernelPid, signal, notify)

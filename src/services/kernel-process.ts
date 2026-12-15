@@ -9,6 +9,7 @@ import { helperWarningForLine } from "../utils/helper-warnings.js"
 import { MAX_HELPER_STDOUT_BYTES } from "../utils/limits.js"
 import { type Warning, warningFrom } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
+import { resolveContainedCommand } from "../utils/process-containment.js"
 import {
   EMPTY_SHUTDOWN_RESPONSE,
   STDERR_TAIL_MAX,
@@ -93,7 +94,7 @@ export const splitStderrChunk = (
     }
   }
 
-export const spawnKernelProcess = (
+export const spawnKernelProcess = async (
   options: {
     readonly workingDirectory: string | undefined
     readonly record: (state: KernelState, warning: Warning) => void
@@ -102,7 +103,7 @@ export const spawnKernelProcess = (
   filePath: string,
   runtime: KernelRuntimeOptions,
   requestedKernel: string | undefined
-): KernelState => {
+): Promise<KernelState> => {
     const killFailure =
       (state: KernelState): ((error: unknown) => void) =>
       (error) =>
@@ -110,9 +111,10 @@ export const spawnKernelProcess = (
           state,
           warningFrom("cleanup", error, "killing the kernel process tree")
         )
+    const contained = await resolveContainedCommand(runtime.pythonPath, [runtime.helperPath])
     const proc = spawn(
-      runtime.pythonPath,
-      [runtime.helperPath],
+      contained.command,
+      [...contained.args],
       {
         cwd: options.workingDirectory ?? process.cwd(),
         env: helperSpawnEnv(),
@@ -120,6 +122,7 @@ export const spawnKernelProcess = (
         stdio: ["pipe", "pipe", "pipe"]
       }
     )
+    Object.assign(proc, { ipynbContainment: contained.containment })
     const startedAt = Date.now()
     const readyDeferred = createDeferred<void, PythonRunnerError>()
     const state: KernelState = {

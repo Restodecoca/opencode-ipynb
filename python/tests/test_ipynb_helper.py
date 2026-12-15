@@ -7,7 +7,7 @@ import pytest
 import os
 import threading
 
-from python.ipynb_helper import outputs, protocol, runtime, validation
+from python.ipynb_helper import outputs, processes, protocol, runtime, validation
 
 
 def test_is_int_rejects_bool():
@@ -376,3 +376,69 @@ def test_start_parent_watchdog_resolves_exit_at_call_time(monkeypatch):
     )
     assert done.wait(2)
     assert calls == [123, 0]
+
+
+def test_cancel_ids_are_bounded():
+    import io
+    import threading
+
+    lines = [json.dumps({"mode": "cancel", "id": i}) + "\n" for i in range(3000)]
+    stream = io.StringIO("".join(lines))
+    cancelled = set()
+    closed = threading.Event()
+    requests = runtime.start_request_reader(
+        None,
+        threading.Event(),
+        cancelled,
+        stdin=stream,
+        stdin_closed=closed,
+        is_int_fn=protocol.is_int,
+        kill_kernel_process_group_fn=lambda client: None,
+        report_warning_fn=lambda *args: None,
+    )
+    assert requests.get(timeout=2) is None
+    assert closed.is_set()
+    assert len(cancelled) <= 1024
+
+def test_pid_namespace_mapping_for_descendants_and_reported_kernel_pid(monkeypatch):
+    monkeypatch.setattr(processes, "_host_self_pid", lambda: 500)
+    monkeypatch.setattr(processes, "_proc_parent_map", lambda: {500: 400, 700: 500, 701: 700, 702: 700, 703: 701})
+    nspids = {
+        500: [500, 1],
+        700: [700, 3],
+        701: [701, 4],
+        702: [702, 5],
+        703: [703, 6],
+    }
+    monkeypatch.setattr(processes, "_read_proc_nspid", lambda host_pid: nspids.get(host_pid))
+    monkeypatch.setattr(processes.os, "getpid", lambda: 1)
+    assert set(processes.descendant_pids(3)) == {4, 5, 6}
+    assert processes.descendant_pids(4) == [6]
+    assert processes.descendant_pids(99) == []
+    assert processes.reported_kernel_pid_for(3) == 700
+    assert processes.reported_kernel_pid_for(1) == 500
+    assert processes.reported_kernel_pid_for(99) is None
+    assert processes.reported_kernel_pid_for(None) is None
+    monkeypatch.setattr(processes, "_host_self_pid", lambda: None)
+    assert set(processes.descendant_pids(700)) == {701, 702, 703}
+    assert processes.reported_kernel_pid_for(700) == 700
+
+
+def test_report_pid_returns_none_when_namespace_mapping_unavailable(monkeypatch):
+    monkeypatch.setattr(processes, "_host_self_pid", lambda: 500)
+    monkeypatch.setattr(processes, "_read_proc_nspid", lambda host_pid: None)
+    assert processes.reported_kernel_pid_for(3) is None
+
+
+def test_watch_parent_tracks_host_parent_when_pid_namespace_parent_is_zero(monkeypatch):
+    values = iter([100, 100, 101])
+    sleeps = []
+    monkeypatch.setattr(runtime, "_host_parent_pid", lambda: next(values))
+    runtime.watch_parent(
+        0,
+        platform="linux",
+        stdin_closed=threading.Event(),
+        sleep_fn=sleeps.append,
+    )
+    assert sleeps == [0.25]
+
