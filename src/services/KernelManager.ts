@@ -241,11 +241,15 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     reported.add(key)
     if (state.warnings.length >= KERNEL_WARNINGS_MAX) state.warnings.shift()
     state.warnings.push(warning)
-    const sink = currentSink()
-    if (sink !== undefined) sink.add(warning)
+    const targets = new Set<WarningSink>()
     for (const pending of state.pending.values()) {
-      if (pending.sink !== undefined && pending.sink !== sink) pending.sink.add(warning)
+      if (pending.sink !== undefined) targets.add(pending.sink)
     }
+    if (targets.size === 0) {
+      const sink = currentSink()
+      if (sink !== undefined) targets.add(sink)
+    }
+    for (const sink of targets) sink.add(warning)
   }
 
   const stopKernelIfIdle = (filePath: string, state: KernelState): void => {

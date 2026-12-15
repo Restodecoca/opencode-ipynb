@@ -549,6 +549,75 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
+  it.skipIf(process.platform === "win32")("delivers a shared kernel warning once", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-exec-dedupe-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify(notebook))
+    const helper = writeScript(
+      dir,
+      "warn-helper.sh",
+      `#!/bin/sh
+IFS= read -r init
+printf '{"ready": true, "pid": 1, "kernelPid": 2}\\n'
+IFS= read -r req
+printf 'not json either\\n'
+id=$(printf '%s' "$req" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p')
+nonce=$(printf '%s' "$req" | sed -n 's/.*"nonce"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p')
+printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "durationMs": 1, "outputs": []}\\n' "$id" "$nonce"
+`
+    )
+    const sink = makeWarningSink()
+    const manager = makeKernelManager({
+      pythonPath: "/bin/sh",
+      helperPath: helper,
+      workingDirectory: dir,
+      defaultTimeoutMs: 10_000,
+      warningSink: sink
+    })
+    const pythonSvc: PythonServiceShape = {
+      ...fakePython(),
+      probe: () =>
+        Effect.succeed({
+          pythonPath: "/bin/sh",
+          version: "sh",
+          executable: "/bin/sh",
+          from: "options" as const
+        }),
+      findHelper: () => Effect.succeed(helper)
+    }
+    const exec = makeExecutionImpl(
+      makePathService({ directory: dir, worktree: dir, platform: process.platform }),
+      makeNotebookFileService(),
+      makePermissionService(makeContext(dir)),
+      pythonSvc,
+      { kernelManager: manager, warmKernel: true, defaultTimeoutMs: 30_000 }
+    )
+    try {
+      const result = await Effect.runPromise(
+        exec.execute(
+          file,
+          {
+            mode: "all",
+            cellIndex: undefined,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 30_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          },
+          { warningSink: sink }
+        )
+      )
+      expect(result.warnings).toHaveLength(1)
+      expect(sink.drain()).toHaveLength(1)
+    } finally {
+      await Effect.runPromise(manager.disposeAll())
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("returns no warnings for a healthy execution", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-exec-clean-"))
     const file = path.join(dir, "n.ipynb")
