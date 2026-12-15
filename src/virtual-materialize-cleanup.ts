@@ -2,13 +2,13 @@ import { randomBytes } from "node:crypto"
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import { openStableDir } from "./utils/stable-dir.js"
+import { isMissingPathError } from "./utils/fs-errors.js"
 import { pathInside } from "./utils/paths.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import {
   activeSidecars,
   contentHash,
   defaultSidecarScope,
-  isMissing,
   LEGACY_DIRECTORY,
   LEGACY_FILE,
   MAX_AGE_MS,
@@ -23,7 +23,7 @@ const cleanupLegacyDirectory = async (
 ): Promise<void> => {
   const directory = path.join(rootReal, LEGACY_DIRECTORY)
   const stat = await fsp.lstat(directory).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${directory}`))
     }
     return undefined
@@ -34,7 +34,7 @@ const cleanupLegacyDirectory = async (
     return
   }
   const real = await fsp.realpath(directory).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${directory}`))
     }
     return undefined
@@ -57,7 +57,7 @@ const cleanupLegacyDirectory = async (
       .map(async (entry) => {
         const file = path.join(real, entry.name)
         const info = await fsp.stat(file).catch((error: unknown) => {
-          if (!isMissing(error)) {
+          if (!isMissingPathError(error)) {
             sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
           }
           return undefined
@@ -89,7 +89,7 @@ export const cleanupVirtualDocuments = async (
 ): Promise<void> => {
   const sink = options?.warningSink
   const rootReal = await fsp.realpath(worktree).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${worktree}`))
     }
     return undefined
@@ -107,7 +107,7 @@ export const cleanupVirtualDocuments = async (
         const parentReal = await fsp
           .realpath(path.dirname(file))
           .catch((error: unknown) => {
-            if (!isMissing(error)) {
+            if (!isMissingPathError(error)) {
               sink?.add(
                 warningFrom("sidecar-cleanup", error, `resolving ${path.dirname(file)}`)
               )
@@ -124,7 +124,7 @@ export const cleanupVirtualDocuments = async (
         const target = path.join(stableDir?.path ?? parentReal, path.basename(file))
         try {
           const stat = await fsp.lstat(target).catch((error: unknown) => {
-            if (!isMissing(error)) {
+            if (!isMissingPathError(error)) {
               sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
             }
             return undefined
@@ -141,7 +141,7 @@ export const cleanupVirtualDocuments = async (
           const moved = await fsp.rename(target, quarantine).then(
             () => true,
             (error: unknown) => {
-              if (!isMissing(error)) {
+              if (!isMissingPathError(error)) {
                 sink?.add(
                   warningFrom("sidecar-cleanup", error, `quarantining ${target}`)
                 )
@@ -160,7 +160,7 @@ export const cleanupVirtualDocuments = async (
             quarantined === undefined ||
             contentHash(quarantined) !== expectedHash
           ) {
-            const restored = await fsp.rename(quarantine, target).then(
+            await fsp.rename(quarantine, target).then(
               () => true,
               (error: unknown) => {
                 sink?.add(
@@ -173,7 +173,6 @@ export const cleanupVirtualDocuments = async (
                 return false
               }
             )
-            if (restored) return
             failed.add(file)
             return
           }

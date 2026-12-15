@@ -3,7 +3,6 @@ import {
   sanitizeMarkdownInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
-import { promises as fsp } from "node:fs"
 import { z } from "zod"
 import {
   rethrowPermissionDenied,
@@ -15,18 +14,19 @@ import {
   diagnosticFallbackTempPath,
   diagnosticTempPath,
   isPyrightAvailable,
-  resolvePyrightCommand
+  probePyrightCommand
 } from "../notebook-diagnostics.js"
 import { loadNotebookDocument } from "../load-document.js"
 import {
   materializeVirtualDocument,
   materializedPath
 } from "../virtual-materialize.js"
-import { resolvePythonPath } from "../plugin-options.js"
+import { probePythonPath } from "../plugin-options.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
+import { isRegularFile } from "../utils/fs-probe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
 import { capDiagnosticMetadata } from "../utils/metadata.js"
 
@@ -62,24 +62,24 @@ export const ipynbLspTool = tool({
       throw error
     }
     let pythonPath: string | undefined
-    try {
-      if (input.operation !== "materialize") {
-        pythonPath = resolvePythonPath(pluginOpts)
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        title: `ipynb_lsp ${input.filePath} (error)`,
-        output: truncateMarkdown(
-          `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
-          Math.min(
-            input.maxOutputChars ?? 6_000,
-            MAX_READ_RESPONSE_CHARS
+    if (input.operation !== "materialize") {
+      const pythonProbe = probePythonPath(pluginOpts)
+      if (!pythonProbe.ok) {
+        const message = pythonProbe.error.message
+        return {
+          title: `ipynb_lsp ${input.filePath} (error)`,
+          output: truncateMarkdown(
+            `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
+            Math.min(
+              input.maxOutputChars ?? 6_000,
+              MAX_READ_RESPONSE_CHARS
+            ),
+            "\n... (truncated)"
           ),
-          "\n... (truncated)"
-        ),
-        metadata: { error: true, message }
+          metadata: { error: true, message }
+        }
       }
+      pythonPath = pythonProbe.path
     }
     try {
       const document = await loadNotebookDocument(
@@ -224,18 +224,10 @@ export const ipynbLspTool = tool({
           cause: err
         })
       }
-      let pyrightBinary: string | undefined
-      try {
-        pyrightBinary = resolvePyrightCommand(pluginOpts.pyrightPath).command
-      } catch {
-        pyrightBinary = undefined
-      }
+      const pyrightProbe = probePyrightCommand(pluginOpts.pyrightPath)
+      const pyrightBinary = pyrightProbe.ok ? pyrightProbe.command : undefined
       const pyrightExists =
-        pyrightBinary !== undefined &&
-        (await fsp.access(pyrightBinary).then(
-          () => true,
-          () => false
-        ))
+        pyrightBinary !== undefined && isRegularFile(pyrightBinary)
       if (
         pyrightExists &&
         pyrightBinary !== undefined &&

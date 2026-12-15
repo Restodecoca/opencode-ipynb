@@ -129,12 +129,7 @@ export const expandMarkdownAttachments = (
   if (bounded === undefined) return source
   const positionOffset = source.startsWith("\uFEFF") ? 1 : 0
   const parseInput = bounded
-  let root: MarkdownNode
-  try {
-    root = fromMarkdown(parseInput) as unknown as MarkdownNode
-  } catch {
-    return source
-  }
+  const root = fromMarkdown(parseInput) as unknown as MarkdownNode
   const parserCode = astCodeRanges(root).map((range) => ({
     start: range.start + positionOffset,
     end: range.end + positionOffset

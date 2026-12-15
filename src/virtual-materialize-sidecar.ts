@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import * as fs from "node:fs"
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
+import { isMissingPathError } from "./utils/fs-errors.js"
+import { realpathSyncOrUndefined } from "./utils/fs-probe.js"
 import { MAX_NOTEBOOK_BYTES } from "./utils/limits.js"
 import { pathInside } from "./utils/paths.js"
 import { type Warning, type WarningSink, warningFrom } from "./utils/warnings.js"
@@ -31,24 +32,17 @@ export interface CleanupOptions {
   readonly scope?: object | undefined
 }
 
-export const isMissing = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
-}
-
 export const SIDECAR_PREFIX = "opencode-ipynb-lsp-"
 export const LEGACY_DIRECTORY = ".opencode/ipynb-lsp"
 export const LEGACY_FILE = /\.[0-9a-f]{16}\.py$/
 export const MAX_AGE_MS = 60 * 60 * 1000
 
 const realPath = (filePath: string): string => {
-  try {
-    return fs.realpathSync(filePath)
-  } catch {
-    const parent = path.dirname(filePath)
-    if (parent === filePath) return filePath
-    return path.join(realPath(parent), path.basename(filePath))
-  }
+  const resolved = realpathSyncOrUndefined(filePath)
+  if (resolved !== undefined) return resolved
+  const parent = path.dirname(filePath)
+  if (parent === filePath) return filePath
+  return path.join(realPath(parent), path.basename(filePath))
 }
 
 const hashFor = (filePath: string): string =>
@@ -69,12 +63,8 @@ export const materializedPath = (filePath: string, root?: string): string => {
   }
   const lexicalDir = path.dirname(path.resolve(filePath))
   const realDir = path.dirname(realFile)
-  try {
-    if (fs.realpathSync(lexicalDir) === realDir) {
-      return path.join(lexicalDir, fileNameFor(filePath))
-    }
-  } catch {
-    return path.join(realDir, fileNameFor(filePath))
+  if (realpathSyncOrUndefined(lexicalDir) === realDir) {
+    return path.join(lexicalDir, fileNameFor(filePath))
   }
   return path.join(realDir, fileNameFor(filePath))
 }
@@ -129,7 +119,7 @@ export const visiblePath = async (
   sink: WarningSink | undefined
 ): Promise<string> => {
   const visible = await fsp.realpath(target).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${target}`))
     }
     return undefined
@@ -142,7 +132,7 @@ export const readSidecar = async (
   sink: WarningSink | undefined
 ): Promise<string | undefined> => {
   const existing = await fsp.lstat(file).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
     }
     return undefined
@@ -180,7 +170,7 @@ export const readSidecar = async (
       bytes.subarray(0, total)
     )
   } catch (error) {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
     }
     return undefined

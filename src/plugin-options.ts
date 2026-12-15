@@ -1,6 +1,8 @@
 import { z } from "zod"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { isMissingPathError, isPermissionError } from "./utils/fs-errors.js"
+import { isExecutableFile } from "./utils/fs-probe.js"
 
 export const PluginOptionsSchema = z.object({
   pythonPath: z
@@ -80,16 +82,9 @@ const findExecutable = (name: string): string | undefined => {
       : [name]
   for (const dir of dirs) {
     if (!path.isAbsolute(dir)) continue
-    const dirAbs = dir
     for (const candidateName of names) {
-      const candidate = path.join(dirAbs, candidateName)
-      try {
-        if (!fs.statSync(candidate).isFile()) continue
-        if (process.platform !== "win32") fs.accessSync(candidate, fs.constants.X_OK)
-        return candidate
-      } catch {
-        continue
-      }
+      const candidate = path.join(dir, candidateName)
+      if (isExecutableFile(candidate)) return candidate
     }
   }
   return undefined
@@ -117,8 +112,15 @@ export const resolvePythonPath = (
   let stat: fs.Stats
   try {
     stat = fs.statSync(resolved)
-  } catch {
-    throw new Error(`pythonPath "${resolved}" does not exist`)
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      throw new Error(`pythonPath "${resolved}" does not exist`)
+    }
+    throw new Error(
+      `pythonPath "${resolved}" could not be inspected: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
   }
   if (!stat.isFile()) {
     throw new Error(`pythonPath "${resolved}" is not a regular file`)
@@ -131,11 +133,35 @@ export const resolvePythonPath = (
   if (process.platform !== "win32") {
     try {
       fs.accessSync(resolved, fs.constants.X_OK)
-    } catch {
-      throw new Error(`pythonPath "${resolved}" is not executable`)
+    } catch (error) {
+      if (isPermissionError(error)) {
+        throw new Error(`pythonPath "${resolved}" is not executable`)
+      }
+      throw new Error(
+        `pythonPath "${resolved}" could not be checked: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
     }
   }
   return resolved
+}
+
+export type PythonPathProbe =
+  | { readonly ok: true; readonly path: string | undefined }
+  | { readonly ok: false; readonly error: Error }
+
+export const probePythonPath = (
+  options: Pick<PluginOptions, "pythonPath">
+): PythonPathProbe => {
+  try {
+    return { ok: true, path: resolvePythonPath(options) }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error : new Error(String(error))
+    }
+  }
 }
 
 export const parsePluginOptions = (

@@ -1,10 +1,11 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import { loadNotebookDocument } from "../../src/load-document.js"
 import { parsePluginOptions } from "../../src/plugin-options.js"
+import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const notebook = {
   nbformat: 4,
@@ -116,4 +117,62 @@ describe("loadNotebookDocument pythonPath", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  it("reports an invalid interpreter to the warning sink and still loads", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-warn-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify(notebook))
+    const sink = makeWarningSink()
+    try {
+      const doc = await loadNotebookDocument(
+        {
+          ...context(dir, { pythonPath: path.join(dir, "missing-python") }),
+          warningSink: sink
+        },
+        file
+      )
+      expect(doc.pythonPath).toBeUndefined()
+      const warnings = sink.drain()
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]?.source).toBe("python-probe")
+      expect(warnings[0]?.detail).toContain("missing-python")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("forwards the warning sink to the notebook file service", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-sink-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify(notebook))
+    const sink = makeWarningSink()
+    const realDir = fs.realpathSync(dir)
+    const original = fs.promises.realpath
+    const spy = spyOn(fs.promises, "realpath").mockImplementation(((
+      target: fs.PathLike,
+      ...rest: unknown[]
+    ) => {
+      if (path.resolve(String(target)) === path.resolve(realDir)) {
+        return Promise.reject(
+          Object.assign(new Error("worktree realpath denied"), { code: "EACCES" })
+        )
+      }
+      return (original as unknown as (...args: unknown[]) => Promise<string>)(
+        target,
+        ...rest
+      )
+    }) as unknown as typeof fs.promises.realpath)
+    try {
+      const doc = await loadNotebookDocument(
+        { ...context(dir, {}), warningSink: sink },
+        file
+      )
+      expect(doc.text).toContain("x = 1")
+      const warnings = sink.drain()
+      expect(warnings.some((warning) => warning.source === "path-resolution")).toBe(true)
+    } finally {
+      spy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

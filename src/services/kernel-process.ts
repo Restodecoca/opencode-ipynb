@@ -5,6 +5,7 @@ import {
 } from "../domain/errors.js"
 import type { RunResponse } from "../domain/execution.js"
 import { helperSpawnEnv } from "./PythonService.js"
+import { helperWarningForLine } from "../utils/helper-warnings.js"
 import { MAX_HELPER_STDOUT_BYTES } from "../utils/limits.js"
 import { type Warning, warningFrom } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
@@ -16,15 +17,21 @@ import {
   type KernelState
 } from "./kernel-types.js"
 
-  const appendStderr = (state: KernelState, chunk: string): void => {
-    for (const line of chunk.split(/\r?\n/)) {
-      if (!line) continue
-      state.stderrTail.push(line.length > 2_000 ? `${line.slice(0, 2_000)}... (truncated)` : line)
-      if (state.stderrTail.length > STDERR_TAIL_MAX) {
-        state.stderrTail.shift()
-      }
+const appendStderr = (
+  state: KernelState,
+  chunk: string,
+  record: (state: KernelState, warning: Warning) => void
+): void => {
+  for (const line of chunk.split(/\r?\n/)) {
+    if (!line) continue
+    state.stderrTail.push(line.length > 2_000 ? `${line.slice(0, 2_000)}... (truncated)` : line)
+    if (state.stderrTail.length > STDERR_TAIL_MAX) {
+      state.stderrTail.shift()
     }
+    const warning = helperWarningForLine(line)
+    if (warning !== undefined) record(state, warning)
   }
+}
 
   const failAllPending = (state: KernelState, message: string, detail: string): void => {
     for (const [id, handler] of state.pending) {
@@ -287,7 +294,7 @@ export const spawnKernelProcess = (
     })
 
     proc.stderr.on("data", (chunk: Buffer) => {
-      appendStderr(state, chunk.toString("utf8"))
+      appendStderr(state, chunk.toString("utf8"), options.record)
     })
 
     proc.on("close", (code, signal) => {

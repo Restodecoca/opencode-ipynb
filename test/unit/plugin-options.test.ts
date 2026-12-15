@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { makePathService } from "../../src/services/PathService.js"
-import { parsePluginOptions, resolvePythonPath, type PluginOptions } from "../../src/plugin-options.js"
+import { parsePluginOptions, probePythonPath, resolvePythonPath, type PluginOptions } from "../../src/plugin-options.js"
 import { resolveToolOptions } from "../../src/tools/_resolveOptions.js"
 import { buildServices, resolveOptionsFromEnv } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
@@ -283,6 +283,29 @@ describe("OPENCODE_IPYNB_OPTIONS failure reporting", () => {
       expect(services.envOptionsError).toBeUndefined()
     } finally {
       setEnv(ORIGINAL_ENV)
+    }
+  })
+})
+
+describe("probePythonPath", () => {
+  it("returns a structured failure instead of throwing", () => {
+    const result = probePythonPath({ pythonPath: "./relative/python" })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).toContain("absolute or a bare command")
+    }
+  })
+
+  it("returns the resolved interpreter on success", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-probe-python-"))
+    const python = path.join(dir, "python")
+    fs.writeFileSync(python, "")
+    fs.chmodSync(python, 0o755)
+    try {
+      const result = probePythonPath({ pythonPath: python })
+      expect(result).toEqual({ ok: true, path: python })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })

@@ -1028,4 +1028,41 @@ exit 1
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  it("does not delete a caller temp file created concurrently before exclusive write", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-race-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, "{}")
+    const temp = path.join(dir, "caller-owned.py")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const originalWrite = fs.promises.writeFile
+    const writeSpy = spyOn(fs.promises, "writeFile").mockImplementation((async (
+      target: fs.PathLike,
+      data: unknown,
+      options?: unknown
+    ) => {
+      if (path.resolve(String(target)) === path.resolve(temp)) {
+        fs.writeFileSync(temp, "external writer")
+      }
+      return (originalWrite as unknown as (...args: unknown[]) => Promise<void>)(
+        target,
+        data,
+        options
+      )
+    }) as unknown as typeof fs.promises.writeFile)
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        tempFilePath: temp,
+        ownedTempFile: false,
+        pyrightPath: "definitely-not-a-pyright-binary"
+      })
+      expect(result.skipped).toBe("temp-unwritable")
+      expect(fs.readFileSync(temp, "utf8")).toBe("external writer")
+    } finally {
+      writeSpy.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

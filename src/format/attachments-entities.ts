@@ -7,10 +7,17 @@ export const decodeAttachmentName = (
   const unescaped = unescapeBackslashes
     ? raw.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1")
     : raw
+  const decoded = decodeURIComponentOrResult(unescaped)
+  return decoded.ok ? decoded.value : unescaped
+}
+
+const decodeURIComponentOrResult = (
+  value: string
+): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: unknown } => {
   try {
-    return decodeURIComponent(unescaped)
-  } catch {
-    return unescaped
+    return { ok: true, value: decodeURIComponent(value) }
+  } catch (error) {
+    return { ok: false, error }
   }
 }
 

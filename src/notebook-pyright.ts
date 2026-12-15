@@ -3,6 +3,7 @@ import { constants as fsConstants } from "node:fs"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { StringDecoder } from "node:string_decoder"
+import { isExecutableFile } from "./utils/fs-probe.js"
 import { killProcessTree } from "./utils/process-tree.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
@@ -188,26 +189,25 @@ const findOnPath = (name: string): string | undefined => {
       : [name]
   for (const dir of dirs) {
     if (!path.isAbsolute(dir)) continue
-    const dirAbs = dir
     for (const candidateName of names) {
-      const candidate = path.join(dirAbs, candidateName)
-      try {
-        if (!fs.statSync(candidate).isFile()) continue
-        if (process.platform !== "win32") {
-          fs.accessSync(candidate, fsConstants.X_OK)
-        }
-        return candidate
-      } catch {
-        continue
-      }
+      const candidate = path.join(dir, candidateName)
+      if (isExecutableFile(candidate)) return candidate
     }
   }
   return undefined
 }
 
-export const resolvePyrightCommand = (
+export type PyrightCommandProbe =
+  | { readonly ok: true; readonly command: string; readonly shell: boolean }
+  | {
+      readonly ok: false
+      readonly reason: "invalid" | "missing"
+      readonly error: Error
+    }
+
+export const probePyrightCommand = (
   configured: string | undefined
-): { readonly command: string; readonly shell: boolean } => {
+): PyrightCommandProbe => {
   const defaultName = configured === undefined || configured === "pyright"
   const requested = defaultName
     ? process.platform === "win32"
@@ -215,26 +215,40 @@ export const resolvePyrightCommand = (
       : "pyright"
     : configured
   if (!path.isAbsolute(requested) && /[\\/]/.test(requested)) {
-    throw new Error(
-      "pyrightPath must be absolute or a bare command name resolved through PATH"
-    )
+    return {
+      ok: false,
+      reason: "invalid",
+      error: new Error(
+        "pyrightPath must be absolute or a bare command name resolved through PATH"
+      )
+    }
   }
   const resolved = path.isAbsolute(requested)
     ? requested
     : findOnPath(defaultName ? "pyright" : requested)
   if (resolved === undefined) {
-    throw new Error(
-      `pyright executable "${requested}" was not found on an absolute PATH entry`
-    )
+    return {
+      ok: false,
+      reason: "missing",
+      error: new Error(
+        `pyright executable "${requested}" was not found on an absolute PATH entry`
+      )
+    }
   }
-  const command = resolved
   return {
-    command,
+    ok: true,
+    command: resolved,
     shell:
-      process.platform === "win32" &&
-      resolved !== undefined &&
-      /\.(cmd|bat)$/i.test(command)
+      process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved)
   }
+}
+
+export const resolvePyrightCommand = (
+  configured: string | undefined
+): { readonly command: string; readonly shell: boolean } => {
+  const probe = probePyrightCommand(configured)
+  if (!probe.ok) throw probe.error
+  return { command: probe.command, shell: probe.shell }
 }
 
 const pyrightAvailability = new Map<string, { at: number; ok: boolean }>()
@@ -290,20 +304,17 @@ export const isPyrightAvailable = async (
       return false
     }
   }
-  let command: string
-  let shell: boolean
-  try {
-    const resolved = resolvePyrightCommand(configured)
-    command = resolved.command
-    shell = resolved.shell
-  } catch (error) {
-    if (configured !== undefined && configured !== "pyright") {
+  const probe = probePyrightCommand(configured)
+  if (!probe.ok) {
+    if (!(probe.reason === "missing" && (configured === undefined || configured === "pyright"))) {
       sink?.add(
-        warningFrom("python-probe", error, `pyrightPath=${configured}`)
+        warningFrom("python-probe", probe.error, `pyrightPath=${configured}`)
       )
     }
     return false
   }
+  const command = probe.command
+  const shell = probe.shell
   const key = `${command}:${shell ? "shell" : "direct"}`
   const cached = pyrightAvailability.get(key)
   if (cached !== undefined && Date.now() - cached.at < PYRIGHT_AVAILABILITY_TTL_MS) {
@@ -325,9 +336,7 @@ export const isPyrightAvailable = async (
     if (outcome.timedOut || outcome.aborted) cacheable = false
   } catch (error) {
     ok = false
-    if (error instanceof ShellCommandError) {
-      sink?.add(warningFrom("python-probe", error, "checking pyright availability"))
-    }
+    sink?.add(warningFrom("python-probe", error, "checking pyright availability"))
   }
   if (cacheable) rememberPyrightAvailability(key, ok)
   return ok

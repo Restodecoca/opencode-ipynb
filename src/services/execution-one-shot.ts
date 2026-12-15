@@ -15,6 +15,7 @@ import {
   MAX_HELPER_STDOUT_BYTES,
   requestBudgetMs as budgetForTimeout
 } from "../utils/limits.js"
+import { helperStderrWarnings } from "../utils/helper-warnings.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 
 export const runPython = (
@@ -121,6 +122,9 @@ export const runPython = (
           cleanup()
           const stdout = Buffer.concat(stdoutChunks).toString("utf8")
           const stderr = Buffer.concat(stderrChunks).toString("utf8")
+          for (const warning of helperStderrWarnings(stderr)) {
+            warningSink?.add(warning)
+          }
           if (code !== 0) {
             reject(new Error(`python runner exited with code ${code}: ${stderr.slice(0, 500)}`))
             return

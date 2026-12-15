@@ -32,7 +32,8 @@ export const openStableDir = async (
   let handle: fs.promises.FileHandle
   try {
     handle = await fsp.open(expected, flag)
-  } catch {
+  } catch (error) {
+    sink?.add(warningFrom("cleanup", error, `opening ${expected}`))
     return { kind: "unavailable" }
   }
   const stablePath = `${base}/${handle.fd}`
@@ -45,9 +46,10 @@ export const openStableDir = async (
       })
       return { kind: "changed" }
     }
-  } catch {
-    await handle.close().catch((error: unknown) => {
-      sink?.add(warningFrom("cleanup", error, `closing ${expected}`))
+  } catch (error) {
+    sink?.add(warningFrom("cleanup", error, `pinning ${expected}`))
+    await handle.close().catch((closeError: unknown) => {
+      sink?.add(warningFrom("cleanup", closeError, `closing ${expected}`))
     })
     return { kind: "unavailable" }
   }

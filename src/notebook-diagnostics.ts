@@ -1,3 +1,5 @@
+import { isMissingPathError } from "./utils/fs-errors.js"
+import { realpathSyncOrUndefined } from "./utils/fs-probe.js"
 import { sanitizeInline } from "./utils/markdown-safe.js"
 import { createHash } from "node:crypto"
 import { constants as fsConstants, realpathSync, type Stats } from "node:fs"
@@ -14,7 +16,7 @@ import { type Warning, type WarningSink, warningFrom } from "./utils/warnings.js
 import { sanitizeNotebookText } from "./notebook-sanitize.js"
 import {
   ShellCommandError,
-  resolvePyrightCommand,
+  probePyrightCommand,
   runPyright,
   type PyrightOutput
 } from "./notebook-pyright.js"
@@ -23,6 +25,7 @@ export {
   ShellCommandError,
   hasShellMetacharacters,
   isPyrightAvailable,
+  probePyrightCommand,
   resolvePyrightCommand,
   shellCommandRefusal,
   type PyrightAvailabilityOptions
@@ -89,11 +92,6 @@ export const diagnosticsSkipReason = (
   return "invalid-output"
 }
 
-const isMissingPath = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
-}
-
 const formatDiagnostics = (
   diagnostics: ReadonlyArray<NotebookDiagnostic>,
   where: string,
@@ -122,23 +120,16 @@ const formatDiagnostics = (
 
 
 
+const diagnosticNameFor = (realPath: string): string =>
+  `opencode-ipynb-diag-${createHash("sha256").update(realPath).digest("hex").slice(0, 16)}.py`
+
 const diagnosticHash = (filePath: string): string => {
-  let real = path.resolve(filePath)
-  try {
-    real = realpathSync(filePath)
-  } catch {
-    real = path.resolve(filePath)
-  }
+  const real = realpathSyncOrUndefined(filePath) ?? path.resolve(filePath)
   return createHash("sha256").update(real).digest("hex").slice(0, 16)
 }
 
-const realFilePath = (filePath: string): string => {
-  try {
-    return realpathSync(filePath)
-  } catch {
-    return filePath
-  }
-}
+const realFilePath = (filePath: string): string =>
+  realpathSyncOrUndefined(filePath) ?? filePath
 
 const canonicalDiagnosticPath = (filePath: string): string => {
   const absolute = path.resolve(filePath)
@@ -146,11 +137,10 @@ const canonicalDiagnosticPath = (filePath: string): string => {
   return process.platform === "win32" ? real.toLowerCase() : real
 }
 
-export const diagnosticTempPath = (filePath: string): string =>
-  path.join(
-    path.dirname(realFilePath(filePath)),
-    `opencode-ipynb-diag-${diagnosticHash(filePath)}.py`
-  )
+export const diagnosticTempPath = (filePath: string): string => {
+  const real = realFilePath(filePath)
+  return path.join(path.dirname(real), diagnosticNameFor(real))
+}
 
 export const diagnosticFallbackTempPath = (filePath: string): string =>
   path.join(
@@ -279,7 +269,8 @@ export const diagnoseNotebook = async (
   const directory = path.dirname(resolvedFile)
   const explicitTemp = options.tempFilePath
   const owned = options.ownedTempFile === true || explicitTemp === undefined
-  let tempFile = explicitTemp ?? diagnosticTempPath(filePath)
+  let tempFile =
+    explicitTemp ?? path.join(path.dirname(resolvedFile), diagnosticNameFor(resolvedFile))
   const result: NotebookDiagnosticsResult = await withDiagnosticLock(tempFile, async () => {
     if (options.signal?.aborted) {
       return { filePath, diagnostics: [], text: "", skipped: "aborted" as const }
@@ -295,7 +286,7 @@ export const diagnoseNotebook = async (
     const openTemp = async (file: string): Promise<void> => {
       if (!owned) {
         const existing = await fsp.lstat(file).catch((error: unknown) => {
-          if (!isMissingPath(error)) {
+          if (!isMissingPathError(error)) {
             record(warningFrom("path-resolution", error, `inspecting ${file}`))
           }
           return undefined
@@ -310,15 +301,17 @@ export const diagnoseNotebook = async (
             mode: 0o600
           })
         } catch (error) {
-          await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
-            record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
-          })
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+            await fsp.rm(file, { force: true }).catch((cleanupError: unknown) => {
+              record(warningFrom("temp-unlink", cleanupError, `left ${file}`))
+            })
+          }
           throw error
         }
         return
       }
       const existing = await fsp.lstat(file).catch((error: unknown) => {
-        if (!isMissingPath(error)) {
+        if (!isMissingPathError(error)) {
           record(warningFrom("path-resolution", error, `inspecting ${file}`))
         }
         return undefined
@@ -347,7 +340,7 @@ export const diagnoseNotebook = async (
         process.platform === "win32" ? 0 : fsConstants.O_NONBLOCK
       if (existing !== undefined) {
         await fsp.unlink(file).catch((error: unknown) => {
-          if (!isMissingPath(error)) throw error
+          if (!isMissingPathError(error)) throw error
         })
       }
       let handle: Awaited<ReturnType<typeof fsp.open>> | undefined
@@ -434,13 +427,20 @@ export const diagnoseNotebook = async (
         }
       }
       wroteTemp = true
-      let command: string
-      let shell: boolean
-      try {
-        const resolved = resolvePyrightCommand(options.pyrightPath)
-        command = resolved.command
-        shell = resolved.shell
-      } catch {
+      const pyrightProbe = probePyrightCommand(options.pyrightPath)
+      if (!pyrightProbe.ok) {
+        const expectedMissing =
+          pyrightProbe.reason === "missing" &&
+          (options.pyrightPath === undefined || options.pyrightPath === "pyright")
+        if (!expectedMissing) {
+          record(
+            warningFrom(
+              "python-probe",
+              pyrightProbe.error,
+              `pyrightPath=${options.pyrightPath ?? "pyright"}`
+            )
+          )
+        }
         return {
           filePath,
           diagnostics: [],
@@ -448,6 +448,8 @@ export const diagnoseNotebook = async (
           skipped: "pyright-not-found"
         }
       }
+      const command = pyrightProbe.command
+      const shell = pyrightProbe.shell
       const args = ["--outputjson"]
       const pythonPath = options.pythonPath
       if (pythonPath !== undefined && pythonPath.length > 0) {

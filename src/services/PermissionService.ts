@@ -3,20 +3,16 @@ import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import type { ToolContext } from "../tool.js"
 import { PermissionDeniedError } from "../domain/errors.js"
+import { isMissingPathError } from "../utils/fs-errors.js"
 import { pathInside } from "../utils/paths.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
-
-const isMissingPath = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
-}
 
 const reportUnlessMissing = (
   sink: WarningSink | undefined,
   context: string,
   error: unknown
 ): void => {
-  if (!isMissingPath(error)) sink?.add(warningFrom("permission-alias", error, context))
+  if (!isMissingPathError(error)) sink?.add(warningFrom("permission-alias", error, context))
 }
 
 export interface AliasResolutionOptions {

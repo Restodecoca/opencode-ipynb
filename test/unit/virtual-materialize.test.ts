@@ -882,4 +882,40 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("keeps tracking a sidecar restored after a transient quarantine read failure", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-quarantine-read-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const materialized = await materializeVirtualDocument(document, dir)
+      const originalLstat = fs.promises.lstat
+      let failedOnce = false
+      const spy = spyOn(fs.promises, "lstat").mockImplementation(((
+        target: fs.PathLike,
+        options?: unknown
+      ) => {
+        if (!failedOnce && String(target).endsWith(".tmp")) {
+          failedOnce = true
+          return Promise.reject(
+            Object.assign(new Error("transient"), { code: "EIO" })
+          )
+        }
+        return (originalLstat as unknown as (...args: unknown[]) => Promise<unknown>)(
+          target,
+          options
+        )
+      }) as unknown as typeof fs.promises.lstat)
+      try {
+        await cleanupVirtualDocuments(dir)
+      } finally {
+        spy.mockRestore()
+      }
+      expect(fs.existsSync(materialized.path)).toBe(true)
+      await cleanupVirtualDocuments(dir)
+      expect(fs.existsSync(materialized.path)).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

@@ -1,5 +1,6 @@
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
+import { isMissingPathError } from "./fs-errors.js"
 import { type WarningSink, warningFrom } from "./warnings.js"
 
 const ATTEMPTS = 3
@@ -10,8 +11,9 @@ const parentIsStable = async (target: string): Promise<boolean> => {
   try {
     await fsp.stat(parent)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if (isMissingPathError(error)) return false
+    throw error
   }
 }
 
@@ -40,8 +42,7 @@ export const realpathOrUndefined = async (
   try {
     return await realpathWithRetry(target)
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined
+    if (isMissingPathError(error)) return undefined
     if (options?.warningSink === undefined) throw error
     options.warningSink.add(
       warningFrom(

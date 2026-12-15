@@ -7,6 +7,7 @@ import {
   NotebookValidationError,
   PathOutsideWorktreeError
 } from "../domain/errors.js"
+import { isMissingPathError } from "../utils/fs-errors.js"
 import { MAX_NOTEBOOK_BYTES } from "../utils/limits.js"
 import { pathInside } from "../utils/paths.js"
 import { realpathOrUndefined, realpathWithRetry } from "../utils/realpath.js"
@@ -54,17 +55,12 @@ export const locateTemp = async (
   return undefined
 }
 
-export const isMissingPath = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
-}
-
 export const reportLockFailure = (
   sink: WarningSink | undefined,
   context: string,
   error: unknown
 ): void => {
-  if (!isMissingPath(error)) sink?.add(warningFrom("lock", error, context))
+  if (!isMissingPathError(error)) sink?.add(warningFrom("lock", error, context))
 }
 
 export const probeRealpath = async (
@@ -74,7 +70,7 @@ export const probeRealpath = async (
   try {
     return await realpathWithRetry(target)
   } catch (error) {
-    if (!isMissingPath(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("path-resolution", error, `resolving ${target}`))
     }
     return undefined
@@ -88,7 +84,7 @@ export const probeStat = async (
   try {
     return await fsp.stat(target)
   } catch (error) {
-    if (!isMissingPath(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("path-resolution", error, `inspecting ${target}`))
     }
     return undefined
@@ -148,7 +144,7 @@ export const readTextBounded = async (filePath: string, sink?: WarningSink): Pro
     handle = await fsp.open(filePath, fsConstants.O_RDONLY | nonBlock)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" }
+    if (isMissingPathError(error)) return { kind: "absent" }
     return {
       kind: "unreadable",
       detail: code ?? (error instanceof Error ? error.message : String(error))

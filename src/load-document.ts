@@ -1,10 +1,10 @@
 import { pathToFileURL } from "node:url"
 import type { PluginOptions } from "./plugin-options.js"
-import { resolvePythonPath } from "./plugin-options.js"
+import { probePythonPath } from "./plugin-options.js"
 import { buildNotebookVirtualDocument, type NotebookVirtualDocument } from "./lsp.js"
 import { makeNotebookFileService, makePathService } from "./services/index.js"
 import { realpathOrUndefined } from "./utils/realpath.js"
-import type { WarningSink } from "./utils/warnings.js"
+import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import { runToolEffect } from "./tool.js"
 
 export interface LoadDocumentContext {
@@ -41,16 +41,26 @@ export const loadNotebookDocument = async (
       ...(context.allowOutsideWorktree === true
         ? {}
         : { worktree: context.worktree }),
-      ...(context.scope === undefined ? {} : { scope: context.scope })
+      ...(context.scope === undefined ? {} : { scope: context.scope }),
+      ...(context.warningSink === undefined
+        ? {}
+        : { warningSink: context.warningSink })
     }).read(canonical)
   )
   const notebookUri = pathToFileURL(canonical).href
   let pythonPath: string | undefined
   if (context.resolvePython !== false) {
-    try {
-      pythonPath = resolvePythonPath(context.options)
-    } catch {
-      pythonPath = undefined
+    const pythonProbe = probePythonPath(context.options)
+    if (pythonProbe.ok) {
+      pythonPath = pythonProbe.path
+    } else {
+      context.warningSink?.add(
+        warningFrom(
+          "python-probe",
+          pythonProbe.error,
+          `resolving pythonPath for ${canonical}`
+        )
+      )
     }
   }
   return buildNotebookVirtualDocument(notebook, {

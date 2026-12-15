@@ -5,6 +5,7 @@ import * as fs from "node:fs"
 import { replaceFile } from "../utils/atomic-replace.js"
 import { openStableDir, type StableDir } from "../utils/stable-dir.js"
 import { beforeRenameHook } from "../utils/rename-hook.js"
+import { isMissingPathError } from "../utils/fs-errors.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 import {
   NotebookNotFoundError,
@@ -32,11 +33,6 @@ export interface PathEnv {
 
 export interface PathServiceOptions extends PathEnv {
   readonly warningSink?: WarningSink | undefined
-}
-
-const isMissingPath = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
 }
 
 export interface PathServiceShape {
@@ -81,7 +77,7 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
   const makeWalkReporter = (): ((context: string, error: unknown) => void) => {
     let reported = false
     return (context, error) => {
-      if (reported || isMissingPath(error)) return
+      if (reported || isMissingPathError(error)) return
       reported = true
       sink?.add(warningFrom("path-resolution", error, context))
     }
@@ -197,7 +193,7 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
             try {
               fs.statSync(absPath)
             } catch (error) {
-              if (!isMissingPath(error)) {
+              if (!isMissingPathError(error)) {
                 sink?.add(
                   warningFrom("path-resolution", error, `checking ${absPath}`)
                 )

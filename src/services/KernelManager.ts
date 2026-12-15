@@ -263,7 +263,11 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       handlerCleanup = () => stdin.off("error", onStdinError)
       try {
         stdin.write(JSON.stringify({ id, mode: "shutdown" }) + "\n")
-      } catch {
+      } catch (error) {
+        record(
+          state,
+          warningFrom("cleanup", error, `sending shutdown to ${state.filePath}`)
+        )
         handlerCleanup()
         clearTimeout(timer)
         state.pending.delete(id)

@@ -1,0 +1,34 @@
+import { accessSync, constants as fsConstants, realpathSync, statSync } from "node:fs"
+import { isMissingPathError, isPermissionError } from "./fs-errors.js"
+
+export const isRegularFile = (candidate: string): boolean => {
+  try {
+    return statSync(candidate).isFile()
+  } catch (error) {
+    if (isMissingPathError(error)) return false
+    throw error
+  }
+}
+
+export const isExecutableFile = (
+  candidate: string,
+  platform: NodeJS.Platform = process.platform
+): boolean => {
+  try {
+    if (!statSync(candidate).isFile()) return false
+    if (platform !== "win32") accessSync(candidate, fsConstants.X_OK)
+    return true
+  } catch (error) {
+    if (isMissingPathError(error) || isPermissionError(error)) return false
+    throw error
+  }
+}
+
+export const realpathSyncOrUndefined = (target: string): string | undefined => {
+  try {
+    return realpathSync(target)
+  } catch (error) {
+    if (isMissingPathError(error)) return undefined
+    throw error
+  }
+}

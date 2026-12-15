@@ -2,6 +2,7 @@ import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import type { NotebookVirtualDocument } from "./lsp.js"
 import { sanitizeNotebookText } from "./notebook-diagnostics.js"
+import { isMissingPathError } from "./utils/fs-errors.js"
 import { pathInside } from "./utils/paths.js"
 import {
   type Warning,
@@ -10,7 +11,6 @@ import {
 } from "./utils/warnings.js"
 import {
   defaultSidecarScope,
-  isMissing,
   materializedPath,
   type MaterializeOptions,
   type MaterializedDocument
@@ -72,7 +72,7 @@ export const refreshMaterializedDocument = async (
   const existing = await fsp
     .lstat(materializedPath(document.filePath, worktree))
     .catch((error: unknown) => {
-      if (!isMissing(error)) {
+      if (!isMissingPathError(error)) {
         options?.warningSink?.add(
           warningFrom(
             "sidecar-cleanup",
@@ -101,7 +101,7 @@ export const hasMaterializedDocument = async (
 ): Promise<boolean> => {
   const sink = options?.warningSink
   const rootReal = await fsp.realpath(worktree).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `resolving ${worktree}`))
     }
     return undefined
@@ -111,7 +111,7 @@ export const hasMaterializedDocument = async (
   const targetDirReal = await fsp
     .realpath(path.dirname(target))
     .catch((error: unknown) => {
-      if (!isMissing(error)) {
+      if (!isMissingPathError(error)) {
         sink?.add(
           warningFrom(
             "sidecar-cleanup",
@@ -124,7 +124,7 @@ export const hasMaterializedDocument = async (
     })
   if (targetDirReal === undefined || !pathInside(rootReal, targetDirReal)) return false
   const stat = await fsp.lstat(target).catch((error: unknown) => {
-    if (!isMissing(error)) {
+    if (!isMissingPathError(error)) {
       sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
     }
     return undefined

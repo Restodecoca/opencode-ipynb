@@ -4,11 +4,11 @@ import { disposeSharedKernelManager, resolveOptionsFromEnv } from "./services/in
 import { registerV2Tools, resolveSessionLocation } from "./plugin-v2.js"
 import { parsePluginOptions } from "./plugin-options.js"
 import {
-  resolvePyrightCommand,
   diagnoseNotebook,
   diagnosticFallbackTempPath,
   diagnosticTempPath,
   isPyrightAvailable,
+  probePyrightCommand,
   sanitizeNotebookText
 } from "./notebook-diagnostics.js"
 import { loadNotebookDocument } from "./load-document.js"
@@ -237,7 +237,7 @@ const plugin: Plugin.Plugin = {
       }
       let permissionDenied = false
       try {
-        document ??= await loadDocument(filePath, location)
+        document ??= await loadDocument(filePath, location, sink)
         if (document.languageId !== "python") return
         const displayPath =
           path.relative(location.directory, document.filePath) ||
@@ -277,12 +277,8 @@ const plugin: Plugin.Plugin = {
           permissionDenied = true
           throw error
         }
-        let pyrightBinary: string | undefined
-        try {
-          pyrightBinary = resolvePyrightCommand(effectiveOptions.pyrightPath).command
-        } catch {
-          pyrightBinary = undefined
-        }
+        const pyrightProbe = probePyrightCommand(effectiveOptions.pyrightPath)
+        const pyrightBinary = pyrightProbe.ok ? pyrightProbe.command : undefined
         if (
           pyrightBinary !== undefined &&
           !lspPaths.includes(pyrightBinary)

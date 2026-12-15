@@ -14,6 +14,7 @@ import {
   applyNotebookDefaults,
   type NotebookRaw
 } from "../domain/notebook.js"
+import { isMissingPathError } from "../utils/fs-errors.js"
 import { MAX_JSON_DEPTH } from "../utils/json.js"
 import { jsonEqual } from "../utils/json-patch.js"
 import { pathInside } from "../utils/paths.js"
@@ -32,7 +33,6 @@ import { replaceFile } from "../utils/atomic-replace.js"
 import { afterRenameHook, beforeRenameHook } from "../utils/rename-hook.js"
 import type { WriteOutcome } from "./NotebookFileService.js"
 import {
-  isMissingPath,
   locateTemp,
   probeRealpath,
   probeStat,
@@ -213,8 +213,17 @@ export const makeNotebookWriteOperations = (options: {
         let verified = false
         try {
           verified = jsonEqual(JSON.parse(serialized), notebook)
-        } catch {
-          verified = false
+        } catch (error) {
+          return yield* new NotebookValidationError({
+            message:
+              "the notebook cannot be serialized without changing its values",
+            filePath,
+            issues: [
+              `serialized notebook is not valid JSON: ${
+                error instanceof Error ? error.message : String(error)
+              }`
+            ]
+          })
         }
         if (!verified) {
           return yield* new NotebookValidationError({
@@ -303,7 +312,7 @@ export const makeNotebookWriteOperations = (options: {
             try {
               await fsp.stat(target)
             } catch (error) {
-              if (!isMissingPath(error)) {
+              if (!isMissingPathError(error)) {
                 throw new NotebookValidationError({
                   message:
                     "the notebook could not be read; refusing to overwrite it",

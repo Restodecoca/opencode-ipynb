@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import {
   PluginOptionsSchema,
   parsePluginOptions,
-  resolvePythonPath,
+  probePythonPath,
   type PluginOptions
 } from "../plugin-options.js"
 import { makePathService, type PathServiceShape } from "./PathService.js"
@@ -141,12 +141,7 @@ const getOrCreateSharedKernelManager = (
     return existing
   }
   for (const [existingKey, existingManager] of [...managers.entries()]) {
-    let workingDirectory: unknown
-    try {
-      workingDirectory = (JSON.parse(existingKey) as unknown[])[2]
-    } catch {
-      continue
-    }
+    const workingDirectory: unknown = (JSON.parse(existingKey) as unknown[])[2]
     if (workingDirectory !== opts.workingDirectory) continue
     managers.delete(existingKey)
     retireSharedKernelManager(owner, existingManager)
@@ -219,15 +214,11 @@ export const buildServices = (
     signal: ctx.abort,
     scope: ctx.pluginScope
   })
-  let pythonPath: string | undefined
-  let pythonPathError: string | undefined
-  try {
-    pythonPath = resolvePythonPath(resolved)
-  } catch (error) {
-    pythonPathError =
-      error instanceof Error ? error.message : String(error)
-    pythonPath = undefined
-  }
+  const pythonProbe = probePythonPath(resolved)
+  const pythonPath = pythonProbe.ok ? pythonProbe.path : undefined
+  const pythonPathError = pythonProbe.ok
+    ? undefined
+    : pythonProbe.error.message
   const envPython = process.env.OPENCODE_IPYNB_PYTHON
   const pythonSource =
     envPython !== undefined && envPython === pythonPath

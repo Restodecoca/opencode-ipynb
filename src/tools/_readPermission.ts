@@ -7,13 +7,9 @@ import {
   recordPermissionAlias,
   resolveDeepReal
 } from "../services/PermissionService.js"
+import { isMissingPathError } from "../utils/fs-errors.js"
 import { recordReadIdentity } from "../utils/read-identity.js"
 import { warningFrom } from "../utils/warnings.js"
-
-const isMissingPath = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "ENOENT" || code === "ENOTDIR"
-}
 
 export const assertReadPermission = async (
   context: ToolContext,
@@ -26,7 +22,7 @@ export const assertReadPermission = async (
     warningSink: context.warningSink
   })
   const identity = await fsp.stat(canonical).catch((error: unknown) => {
-    if (!isMissingPath(error)) {
+    if (!isMissingPathError(error)) {
       context.warningSink?.add(
         warningFrom("permission-alias", error, `inspecting ${canonical}`)
       )

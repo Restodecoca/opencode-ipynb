@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
-import * as fs from "node:fs"
 import * as path from "node:path"
+import { isExecutableFile, isRegularFile, realpathSyncOrUndefined } from "../utils/fs-probe.js"
 import type { PythonDoctor } from "./PythonService.js"
 
 const HELPER_ENV_KEYS = [
@@ -35,17 +35,11 @@ export const pythonInterpreterResources = (
   const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
   const out = new Set<string>()
   const add = (candidate: string): boolean => {
-    try {
-      if (!fs.statSync(candidate).isFile()) return false
-    } catch {
-      return false
-    }
+    if (!isRegularFile(candidate)) return false
+    const real = realpathSyncOrUndefined(candidate)
+    if (real === undefined) return false
     out.add(candidate)
-    try {
-      out.add(fs.realpathSync(candidate))
-    } catch {
-      out.add(candidate)
-    }
+    out.add(real)
     return true
   }
   if (configured !== undefined && configured.length > 0) {
@@ -60,12 +54,7 @@ export const pythonInterpreterResources = (
         for (const dir of dirs) {
           if (!path.isAbsolute(dir)) continue
           const candidate = path.join(dir, name)
-          try {
-            fs.accessSync(candidate, fs.constants.X_OK)
-            if (add(candidate)) break outer
-          } catch {
-            continue
-          }
+          if (isExecutableFile(candidate) && add(candidate)) break outer
         }
       }
     }
@@ -76,14 +65,9 @@ export const pythonInterpreterResources = (
     for (const dir of dirs) {
       if (!path.isAbsolute(dir)) continue
       const candidate = path.join(dir, name)
-      try {
-        fs.accessSync(candidate, fs.constants.X_OK)
-        if (add(candidate)) {
-          found = true
-          break
-        }
-      } catch {
-        continue
+      if (isExecutableFile(candidate) && add(candidate)) {
+        found = true
+        break
       }
     }
     if (found) break
@@ -92,13 +76,9 @@ export const pythonInterpreterResources = (
 }
 
 export const pathPythonCandidates = (): ReadonlyArray<string> =>
-  pythonInterpreterResources().filter((value) => {
-    try {
-      return fs.realpathSync(value) === value
-    } catch {
-      return false
-    }
-  })
+  pythonInterpreterResources().filter(
+    (value) => realpathSyncOrUndefined(value) === value
+  )
 
 const __filename = fileURLToPath(import.meta.url)
 
@@ -117,11 +97,7 @@ export const findHelper = (rel: string): string | undefined => {
     )
   }
   for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c
-    } catch {
-      continue
-    }
+    if (isRegularFile(c)) return c
   }
   if (!findHelperWarned) {
     findHelperWarned = true

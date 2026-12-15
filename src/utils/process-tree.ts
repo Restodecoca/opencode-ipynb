@@ -1,5 +1,28 @@
 import type { ChildProcess } from "node:child_process"
+import { isProcessGoneError } from "./fs-errors.js"
 import { killWindowsTree } from "./windows.js"
+
+const killTreeWithFallback = (
+  groupKill: () => void,
+  directKill: () => void,
+  notify?: (error: unknown) => void
+): void => {
+  try {
+    groupKill()
+  } catch (groupError) {
+    try {
+      directKill()
+    } catch (directError) {
+      if (!isProcessGoneError(directError)) {
+        notify?.(directError)
+      } else if (!isProcessGoneError(groupError)) {
+        notify?.(groupError)
+      }
+      return
+    }
+    if (!isProcessGoneError(groupError)) notify?.(groupError)
+  }
+}
 
 export const killPidTree = (
   pid: number | undefined,
@@ -11,17 +34,11 @@ export const killPidTree = (
     killWindowsTree(pid, notify)
     return
   }
-  try {
-    process.kill(-pid, signal)
-  } catch {
-    try {
-      process.kill(pid, signal)
-    } catch (directError) {
-      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-        notify?.(directError)
-      }
-    }
-  }
+  killTreeWithFallback(
+    () => process.kill(-pid, signal),
+    () => process.kill(pid, signal),
+    notify
+  )
 }
 
 export const killProcessTree = (
@@ -39,16 +56,12 @@ export const killProcessTree = (
   }
   killPidTree(kernelPid, signal, notify)
   if (proc.pid === undefined) return
-  try {
-    process.kill(-proc.pid, signal)
-  } catch {
-    try {
+  killTreeWithFallback(
+    () => process.kill(-proc.pid!, signal),
+    () => {
       proc.kill(signal)
-    } catch (directError) {
-      if ((directError as NodeJS.ErrnoException).code !== "ESRCH") {
-        notify?.(directError)
-      }
-    }
-  }
+    },
+    notify
+  )
 }
 
