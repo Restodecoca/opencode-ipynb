@@ -37,7 +37,7 @@ export const LEGACY_DIRECTORY = ".opencode/ipynb-lsp"
 export const LEGACY_FILE = /\.[0-9a-f]{16}\.py$/
 export const SIDECAR_FILE = /^opencode-ipynb-lsp-[0-9a-f]{16}\.py$/
 export const QUARANTINE_FILE =
-  /^\.opencode-ipynb-lsp-[0-9a-f]{16}\.py\.[0-9a-f]{12}\.tmp$/
+  /^\.(opencode-ipynb-lsp-[0-9a-f]{16}\.py)\.[0-9a-f]{12}\.tmp$/
 export const MAX_AGE_MS = 60 * 60 * 1000
 
 const realPath = (filePath: string): string => {

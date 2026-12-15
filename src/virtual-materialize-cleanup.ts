@@ -26,13 +26,19 @@ import {
   isLeaseOwnerAlive,
   leaseFileForToken,
   ownerIdentityFor,
+  pendingQuarantineEntries,
   readOwnerLeases,
+  registerPendingQuarantines,
   relativeSidecarPath,
+  releasePendingQuarantine,
   removeEmptyLeaseRegistry,
   removeLeaseFile,
   resolveLeaseSidecarPath,
+  retainPendingQuarantine,
+  updatePendingQuarantines,
   writeOwnedLease,
   type LoadedSidecarLease,
+  type OwnerIdentity,
   type SidecarLeaseEntry
 } from "./virtual-materialize-lease.js"
 
@@ -260,8 +266,18 @@ const removeSidecarTarget = async (params: {
   readonly expectedHash: string
   readonly sink: WarningSink | undefined
   readonly tracked: Map<string, string>
+  readonly identity: OwnerIdentity
+  readonly markOwnLeaseDirty: () => void
 }): Promise<SidecarRemoval> => {
-  const { rootReal, file, expectedHash, sink, tracked } = params
+  const {
+    rootReal,
+    file,
+    expectedHash,
+    sink,
+    tracked,
+    identity,
+    markOwnLeaseDirty
+  } = params
   const parent = path.dirname(file)
   const parentReal = await fsp.realpath(parent).catch((error: unknown) => {
     if (!isMissingPathError(error)) {
@@ -286,6 +302,14 @@ const removeSidecarTarget = async (params: {
   }
   const base = path.basename(file)
   const target = path.join(parentReal, base)
+  const targetIsQuarantine = QUARANTINE_FILE.test(base)
+  const targetRelative = targetIsQuarantine
+    ? relativeSidecarPath(rootReal, target)
+    : undefined
+  const releaseTargetPending = (): void => {
+    if (targetRelative === undefined) return
+    releasePendingQuarantine(rootReal, identity, targetRelative)
+  }
   try {
     let stat: NativeStat
     try {
@@ -293,19 +317,62 @@ const removeSidecarTarget = async (params: {
     } catch (error) {
       if (!isMissingPathError(error)) {
         sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${target}`))
+      } else {
+        releaseTargetPending()
       }
       return "skipped"
     }
-    if (stat.isDirectory) return "skipped"
+    if (stat.isDirectory) {
+      releaseTargetPending()
+      return "skipped"
+    }
     const content = await readPinnedSidecar(dir, base, target, sink)
-    if (content.kind === "skipped") return "skipped"
+    if (content.kind === "skipped") {
+      releaseTargetPending()
+      return "skipped"
+    }
     if (content.kind === "failed") return "failed"
-    if (contentHash(content.text) !== expectedHash) return "skipped"
-    const quarantineName = `.${base}.${randomBytes(6).toString("hex")}.tmp`
+    if (contentHash(content.text) !== expectedHash) {
+      releaseTargetPending()
+      return "skipped"
+    }
+    if (targetRelative !== undefined) {
+      retainPendingQuarantine(rootReal, identity, {
+        path: targetRelative,
+        hash: expectedHash
+      })
+    }
+    const quarantineMatch = QUARANTINE_FILE.exec(base)
+    const quarantineBase = quarantineMatch?.[1] ?? base
+    const quarantineName = `.${quarantineBase}.${randomBytes(6).toString("hex")}.tmp`
     const quarantine = path.join(parentReal, quarantineName)
+    const plannedRelative = relativeSidecarPath(rootReal, quarantine)
+    const registerPlanned = async (): Promise<void> => {
+      if (plannedRelative === undefined) {
+        sink?.add(
+          warningFrom(
+            "sidecar-cleanup",
+            new Error("refusing to journal a quarantine path outside the session directory"),
+            quarantine
+          )
+        )
+        return
+      }
+      const entries: SidecarLeaseEntry[] = [
+        { path: plannedRelative, hash: expectedHash }
+      ]
+      if (targetRelative !== undefined && targetRelative !== plannedRelative) {
+        entries.push({ path: targetRelative, hash: expectedHash })
+      }
+      markOwnLeaseDirty()
+      await registerPendingQuarantines(rootReal, identity, entries, sink)
+    }
     const restoreQuarantine = async (): Promise<boolean> => {
       try {
         await dir.rename(quarantineName, base, false)
+        if (plannedRelative !== undefined) {
+          releasePendingQuarantine(rootReal, identity, plannedRelative)
+        }
         return true
       } catch (error) {
         sink?.add(
@@ -330,14 +397,45 @@ const removeSidecarTarget = async (params: {
             )
           )
         }
+        releaseTargetPending()
+        const durableRelative = relativeSidecarPath(rootReal, durableQuarantine)
+        if (durableRelative === undefined) {
+          sink?.add(
+            warningFrom(
+              "sidecar-cleanup",
+              new Error("refusing to track a quarantine path outside the session directory"),
+              durableQuarantine
+            )
+          )
+        } else {
+          const removedPaths = [plannedRelative, targetRelative].filter(
+            (value): value is string =>
+              value !== undefined && value !== durableRelative
+          )
+          markOwnLeaseDirty()
+          await updatePendingQuarantines(
+            rootReal,
+            identity,
+            removedPaths,
+            [{ path: durableRelative, hash: expectedHash }],
+            sink
+          )
+        }
         tracked.set(durableQuarantine, expectedHash)
         return false
       }
     }
+    await registerPlanned()
     try {
       await dir.rename(base, quarantineName, false)
     } catch (error) {
-      if (isMissingPathError(error)) return "skipped"
+      if (isMissingPathError(error)) {
+        if (plannedRelative !== undefined) {
+          releasePendingQuarantine(rootReal, identity, plannedRelative)
+        }
+        releaseTargetPending()
+        return "skipped"
+      }
       sink?.add(warningFrom("sidecar-cleanup", error, `quarantining ${target}`))
       return "failed"
     }
@@ -356,6 +454,10 @@ const removeSidecarTarget = async (params: {
       await restoreQuarantine()
       return "failed"
     }
+    if (plannedRelative !== undefined) {
+      releasePendingQuarantine(rootReal, identity, plannedRelative)
+    }
+    releaseTargetPending()
     return "removed"
   } finally {
     try {
@@ -417,6 +519,10 @@ export const cleanupVirtualDocuments = async (
 
   const owned = activeSidecars.get(scope)
   const tracked = owned?.get(rootReal)
+  let ownLeaseDirty = false
+  const markOwnLeaseDirty = (): void => {
+    ownLeaseDirty = true
+  }
   const snapshot: Array<{ readonly file: string; readonly resolved: string; readonly hash: string }> = []
   const seen = new Set<string>()
   if (tracked !== undefined) {
@@ -440,6 +546,12 @@ export const cleanupVirtualDocuments = async (
       }
     }
   }
+  for (const entry of pendingQuarantineEntries(rootReal, ownToken)) {
+    const resolved = resolveLeaseSidecarPath(rootReal, entry.path)
+    if (resolved === undefined || seen.has(resolved)) continue
+    seen.add(resolved)
+    snapshot.push({ file: resolved, resolved, hash: entry.hash })
+  }
   const failed = new Set<string>()
   const workingTracked = tracked ?? new Map<string, string>()
   await Promise.all(
@@ -451,7 +563,9 @@ export const cleanupVirtualDocuments = async (
         file: item.file,
         expectedHash: item.hash,
         sink,
-        tracked: workingTracked
+        tracked: workingTracked,
+        identity,
+        markOwnLeaseDirty
       })
       if (result === "failed") failed.add(item.resolved)
     })
@@ -497,7 +611,9 @@ export const cleanupVirtualDocuments = async (
         file: resolved,
         expectedHash: entry.hash,
         sink,
-        tracked: restoreTracked
+        tracked: restoreTracked,
+        identity,
+        markOwnLeaseDirty
       })
       if (result === "failed") {
         retry = true
@@ -526,7 +642,8 @@ export const cleanupVirtualDocuments = async (
     if (!leaseTracked.has(file)) leaseTracked.set(file, hash)
   }
   const remaining = leaseEntriesFromTracked(rootReal, leaseTracked)
-  if (remaining.length > 0) {
+  const pending = pendingQuarantineEntries(rootReal, ownToken)
+  if (remaining.length > 0 || pending.length > 0) {
     const wroteLease = await writeOwnedLease(rootReal, identity, remaining, sink)
     if (!wroteLease && restoreTracked.size > 0) {
       let ownedTracked = activeSidecars.get(scope)
@@ -543,7 +660,7 @@ export const cleanupVirtualDocuments = async (
         rootTracked.set(file, hash)
       }
     }
-  } else if (ownLeasePresent) {
+  } else if (ownLeasePresent || ownLeaseDirty) {
     await removeLeaseFile(leaseFileForToken(rootReal, ownToken), sink)
   }
   if (failedStale.length === 0) {

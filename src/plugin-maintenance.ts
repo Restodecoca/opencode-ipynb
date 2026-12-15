@@ -3,6 +3,7 @@ import { sanitizeErrorText } from "./utils/markdown-safe.js"
 import { bestEffort, type Warning, type WarningSink } from "./utils/warnings.js"
 import { cleanupVirtualDocuments } from "./virtual-materialize.js"
 import { scavengeStaleDiagnosticTemps } from "./diagnostic-temp.js"
+import { scavengeStaleWriteTemps } from "./write-temp-recovery.js"
 
 export const MAX_NOTEBOOK_WARNINGS = 50
 
@@ -33,6 +34,15 @@ export const runStartupMaintenance = async (
         warningSink: sink
       })
     }
+  )
+  await bestEffort(
+    sink,
+    "temp-unlink",
+    "startup stale write temp files",
+    () =>
+      scavengeStaleWriteTemps(directory, {
+        warningSink: sink
+      })
   )
 }
 

@@ -275,6 +275,51 @@ const withLeaseLock = async <T>(
   }
 }
 
+const pendingQuarantines = new Map<string, Map<string, string>>()
+
+const pendingLeaseKey = (rootReal: string, token: string): string =>
+  `${path.resolve(rootReal)}\0${token}`
+
+const ensurePendingQuarantineMap = (
+  rootReal: string,
+  token: string
+): Map<string, string> => {
+  const key = pendingLeaseKey(rootReal, token)
+  const existing = pendingQuarantines.get(key)
+  if (existing !== undefined) return existing
+  const created = new Map<string, string>()
+  pendingQuarantines.set(key, created)
+  return created
+}
+
+export const pendingQuarantineEntries = (
+  rootReal: string,
+  token: string
+): ReadonlyArray<SidecarLeaseEntry> => {
+  const pending = pendingQuarantines.get(pendingLeaseKey(rootReal, token))
+  if (pending === undefined) return []
+  return [...pending.entries()].map(([entryPath, hash]) => ({
+    path: entryPath,
+    hash
+  }))
+}
+
+const withPendingEntries = (
+  rootReal: string,
+  token: string,
+  entries: ReadonlyArray<SidecarLeaseEntry>
+): ReadonlyArray<SidecarLeaseEntry> => {
+  const merged = new Map<string, string>()
+  for (const entry of entries) merged.set(entry.path, entry.hash)
+  for (const entry of pendingQuarantineEntries(rootReal, token)) {
+    merged.set(entry.path, entry.hash)
+  }
+  return [...merged.entries()].map(([entryPath, hash]) => ({
+    path: entryPath,
+    hash
+  }))
+}
+
 const writeOwnedLeaseUnlocked = async (
   rootReal: string,
   identity: OwnerIdentity,
@@ -284,8 +329,8 @@ const writeOwnedLeaseUnlocked = async (
   const registry = await openRegistryDirectory(rootReal, sink, true)
   if (registry.kind !== "opened") return false
   closePinned(registry.dir, sink)
-  const sidecars = [...new Map(entries.map((entry) => [entry.path, entry.hash])).entries()]
-    .map(([relative, hash]) => ({ path: relative, hash }))
+  const sidecars = withPendingEntries(rootReal, identity.token, entries)
+    .slice()
     .sort((left, right) => left.path.localeCompare(right.path))
   const data = JSON.stringify({
     version: 1,
@@ -328,6 +373,142 @@ export const writeOwnedLease = (
   withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), () =>
     writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
   )
+
+const readLeaseEntriesForToken = async (
+  rootReal: string,
+  token: string,
+  sink: WarningSink | undefined
+): Promise<ReadonlyArray<SidecarLeaseEntry> | undefined> => {
+  const registry = await openRegistryDirectory(rootReal, sink, false)
+  if (registry.kind === "missing") return []
+  if (registry.kind !== "opened") return undefined
+  const dir = registry.dir
+  const name = `${token}.json`
+  const file = path.join(registryDirectoryPath(rootReal), name)
+  try {
+    let stat: NativeStat
+    try {
+      stat = await dir.stat(name)
+    } catch (error) {
+      if (isMissingPathError(error)) return []
+      sink?.add(warningFrom("sidecar-cleanup", error, `inspecting ${file}`))
+      return undefined
+    }
+    if (stat.isSymbolicLink || !stat.isFile || stat.nlink > 1) {
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          new Error("refusing an unsafe sidecar lease file"),
+          file
+        )
+      )
+      return undefined
+    }
+    if (stat.size > MAX_LEASE_BYTES) {
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          new Error(`sidecar lease exceeds ${MAX_LEASE_BYTES} bytes`),
+          file
+        )
+      )
+      return undefined
+    }
+    let bytes: Buffer
+    try {
+      bytes = await dir.read(name, MAX_LEASE_BYTES)
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        sink?.add(warningFrom("sidecar-cleanup", error, `reading ${file}`))
+      }
+      return undefined
+    }
+    if (bytes.length !== stat.size) {
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          new Error("sidecar lease changed while it was being read"),
+          file
+        )
+      )
+      return undefined
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(bytes.toString("utf8"))
+    } catch (error) {
+      sink?.add(warningFrom("sidecar-cleanup", error, `parsing ${file}`))
+      return undefined
+    }
+    const lease = validateLease(parsed, token)
+    if (lease === undefined) {
+      sink?.add(
+        warningFrom(
+          "sidecar-cleanup",
+          new Error("invalid sidecar lease contents"),
+          file
+        )
+      )
+      return undefined
+    }
+    return lease.sidecars
+  } finally {
+    closePinned(dir, sink)
+  }
+}
+
+export const retainPendingQuarantine = (
+  rootReal: string,
+  identity: OwnerIdentity,
+  entry: SidecarLeaseEntry
+): void => {
+  ensurePendingQuarantineMap(rootReal, identity.token).set(entry.path, entry.hash)
+}
+
+export const releasePendingQuarantine = (
+  rootReal: string,
+  identity: OwnerIdentity,
+  relativePath: string
+): void => {
+  const key = pendingLeaseKey(rootReal, identity.token)
+  const pending = pendingQuarantines.get(key)
+  if (pending === undefined) return
+  pending.delete(relativePath)
+  if (pending.size === 0) pendingQuarantines.delete(key)
+}
+
+export const registerPendingQuarantines = (
+  rootReal: string,
+  identity: OwnerIdentity,
+  entries: ReadonlyArray<SidecarLeaseEntry>,
+  sink: WarningSink | undefined
+): Promise<boolean> =>
+  withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), async () => {
+    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
+    for (const entry of entries) pending.set(entry.path, entry.hash)
+    const current = await readLeaseEntriesForToken(rootReal, identity.token, sink)
+    if (current === undefined) return false
+    return writeOwnedLeaseUnlocked(rootReal, identity, current, sink)
+  })
+
+export const updatePendingQuarantines = (
+  rootReal: string,
+  identity: OwnerIdentity,
+  removedPaths: ReadonlyArray<string>,
+  entries: ReadonlyArray<SidecarLeaseEntry>,
+  sink: WarningSink | undefined
+): Promise<boolean> =>
+  withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), async () => {
+    const pending = ensurePendingQuarantineMap(rootReal, identity.token)
+    for (const removed of removedPaths) pending.delete(removed)
+    for (const entry of entries) pending.set(entry.path, entry.hash)
+    const current = await readLeaseEntriesForToken(rootReal, identity.token, sink)
+    if (current === undefined) return false
+    const retained = current.filter(
+      (entry) => !removedPaths.includes(entry.path)
+    )
+    return writeOwnedLeaseUnlocked(rootReal, identity, retained, sink)
+  })
 
 export const readOwnerLeases = async (
   rootReal: string,
@@ -521,7 +702,7 @@ export const syncScopeLease = async (
         entries.push({ path: relative, hash })
       }
     }
-    if (entries.length === 0) {
+    if (withPendingEntries(rootReal, identity.token, entries).length === 0) {
       await removeLeaseFileInRoot(rootReal, `${identity.token}.json`, sink)
       return
     }
