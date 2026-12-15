@@ -36,9 +36,9 @@ npm pack --dry-run
 
 - `bun run build:native` builds `native/build/<platform-tag>/opencode_ipynb_native.node` (`linux-x64`/`linux-arm64`, `darwin` universal or host thin locally, `win32-x64`); `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately, and the loader does not use an untagged root addon).
 - `bun test` runs all unit/integration suites. Some execution tests are
-  skipped when the venv is missing. Multi-step filesystem tests that perform
-  several tool calls set an explicit 20 s timeout so coverage overhead cannot
-  trip Bun's 5 s default.
+  skipped when the venv is missing. The multi-step `ipynb_create` rejection
+  test sets an explicit 20 s timeout because coverage scheduling can exceed
+  Bun's 5 s default while it waits on filesystem retries.
 - `./scripts-verify.sh` is the local evidence runner: typecheck, ast-grep lint
   and rule tests, `bun test --coverage` with the coverage gate, Python pytest,
   benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a

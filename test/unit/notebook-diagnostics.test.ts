@@ -548,6 +548,30 @@ sys.stdout.buffer.flush()
     }
   })
 
+  it.skipIf(process.platform === "win32")("does not scavenge a stale-pattern caller-supplied temp file it does not own", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-caller-stale-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const existing = path.join(dir, "opencode-ipynb-diag-0123456789abcdef.py")
+    fs.writeFileSync(existing, "KEEP ME")
+    fs.chmodSync(existing, 0o600)
+    const old = new Date(Date.now() - MAX_DIAGNOSTIC_TEMP_AGE_MS - 60_000)
+    fs.utimesSync(existing, old, old)
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        tempFilePath: existing,
+        ownedTempFile: false,
+        pyrightPath: "definitely-not-a-pyright-binary"
+      })
+      expect(result.skipped).toBe("temp-unwritable")
+      expect(fs.readFileSync(existing, "utf8")).toBe("KEEP ME")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("never deletes a caller-supplied temp path it did not create", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-existing-"))
     const file = path.join(dir, "notebook.ipynb")
