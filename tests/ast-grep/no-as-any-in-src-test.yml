@@ -5,3 +5,5 @@ valid:
 invalid:
   - |
     const value = JSON.parse(text) as any
+  - |
+    const value = JSON.parse(text) as never

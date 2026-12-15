@@ -1,8 +1,10 @@
 id: no-as-any-in-src
 language: TypeScript
 severity: error
-message: Avoid `as any` in src/; narrow the type, validate at the boundary, or use an explicit unknown conversion.
+message: Avoid `as any`/`as never` in src/; narrow the type, validate at the boundary, or use an explicit unknown conversion.
 files:
   - src/**/*.ts
 rule:
-  pattern: $VALUE as any
+  any:
+    - pattern: $VALUE as any
+    - pattern: $VALUE as never

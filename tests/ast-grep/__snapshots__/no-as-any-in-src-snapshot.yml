@@ -6,3 +6,9 @@ snapshots:
       style: primary
       start: 14
       end: 37
+  "const value = JSON.parse(text) as never\n":
+    labels:
+    - source: JSON.parse(text) as never
+      style: primary
+      start: 14
+      end: 39
