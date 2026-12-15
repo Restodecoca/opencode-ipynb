@@ -89,6 +89,19 @@ const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>>
       properties: { action: { enum: ["list", "status"] } },
       required: ["action"]
     }
+  ],
+  ipynb_export: [
+    {
+      properties: { format: { enum: ["python"] } },
+      required: ["filePath", "format"]
+    },
+    {
+      properties: {
+        format: { enum: ["markdown", "summary"] },
+        style: { type: "null" }
+      },
+      required: ["filePath", "format"]
+    }
   ]
 }
 

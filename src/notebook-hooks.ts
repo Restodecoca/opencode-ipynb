@@ -83,7 +83,7 @@ export const changesCode = (
       return metadata?.cellType === "code"
     case "ipynb_create":
     case "ipynb_import":
-      return metadata?.hasCodeCells === true
+      return metadata?.hasCodeCells === true || metadata?.overwritten === true
     default:
       return false
   }

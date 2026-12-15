@@ -17,14 +17,43 @@ import {
   type KernelState
 } from "./kernel-types.js"
 
+const STDERR_PARTIAL_MAX = 8_000
+
 export const splitStderrChunk = (
   partial: string,
-  chunk: string
+  chunk: string,
+  maxPartial = STDERR_PARTIAL_MAX
 ): { readonly lines: ReadonlyArray<string>; readonly partial: string } => {
-  const combined = partial + chunk
-  const parts = combined.split(/\r?\n/)
-  const nextPartial = parts.pop() ?? ""
-  return { lines: parts.filter((line) => line.length > 0), partial: nextPartial }
+  const lines: string[] = []
+  const pushLine = (raw: string): void => {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
+    const bounded = line.length > maxPartial ? line.slice(0, maxPartial) : line
+    if (bounded.length > 0) lines.push(bounded)
+  }
+  let buffer = partial
+  let remaining = chunk
+  while (remaining.length > 0) {
+    const newline = remaining.indexOf("\n")
+    if (newline >= 0) {
+      pushLine(buffer + remaining.slice(0, newline))
+      buffer = ""
+      remaining = remaining.slice(newline + 1)
+      continue
+    }
+    if (buffer.length + remaining.length > maxPartial) {
+      const room = Math.max(0, maxPartial - buffer.length)
+      if (room > 0) {
+        buffer += remaining.slice(0, room)
+        remaining = remaining.slice(room)
+      }
+      pushLine(buffer)
+      buffer = ""
+      continue
+    }
+    buffer += remaining
+    remaining = ""
+  }
+  return { lines, partial: buffer }
 }
 
   const failAllPending = (state: KernelState, message: string, detail: string): void => {
@@ -300,12 +329,15 @@ export const spawnKernelProcess = (
       }
     })
 
+    const stderrDecoder = new StringDecoder("utf8")
     proc.stderr.on("data", (chunk: Buffer) => {
-      appendStderr(chunk.toString("utf8"))
+      const text = stderrDecoder.write(chunk)
+      if (text.length > 0) appendStderr(text)
     })
 
     proc.on("close", (code, signal) => {
-      appendStderr("", true)
+      const trailing = stderrDecoder.end()
+      appendStderr(trailing, true)
       state.alive = false
       if (code === 0) {
         if (!state.readyResolved) {

@@ -79,10 +79,19 @@ export const makeImportImpl = (
         })
       }
       const text = yield* fileSvc.readText(sourceAbs)
-      const parsed = parsePercentNotebook(text)
+      const parsed = yield* Effect.try({
+        try: () => parsePercentNotebook(text),
+        catch: (error) =>
+          new NotebookValidationError({
+            message: "the percent-format source could not be parsed",
+            filePath: sourceAbs,
+            issues: [error instanceof Error ? error.message : String(error)]
+          })
+      })
       const cells = parsed.map((cell) => ({
         cellType: cell.cell_type,
-        source: cell.source
+        source: cell.source,
+        ...(cell.metadata === undefined ? {} : { metadata: cell.metadata })
       }))
       const created = yield* createSvc.create(options.outputPath, {
         cells,

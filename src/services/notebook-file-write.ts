@@ -169,12 +169,18 @@ export const makeNotebookWriteOperations = (options: {
         options?.format !== undefined && options?.previousText !== undefined
           ? undefined
           : yield* readExistingText(filePath)
-      if (options?.createOnly === true && stored !== undefined) {
-        return yield* new NotebookValidationError({
-          message: "notebook already exists",
-          filePath,
-          issues: ["set overwrite=true to replace the existing notebook"]
-        })
+      if (options?.createOnly === true) {
+        const existing =
+          stored !== undefined
+            ? stored
+            : yield* readExistingText(filePath)
+        if (existing !== undefined) {
+          return yield* new NotebookValidationError({
+            message: "notebook already exists",
+            filePath,
+            issues: ["set overwrite=true to replace the existing notebook"]
+          })
+        }
       }
       const format = options?.format ?? (stored === undefined ? DEFAULT_NOTEBOOK_FORMAT : detectNotebookFormat(stored))
       const previousText = options?.previousText ?? stored
@@ -447,10 +453,43 @@ export const makeNotebookWriteOperations = (options: {
               }
               return undefined
             })
+            const placeTemp = async (
+              source: string,
+              destination: string
+            ): Promise<void> => {
+              if (options?.createOnly !== true) {
+                await replaceFile(source, destination, warningSink)
+                return
+              }
+              try {
+                await fsp.link(source, destination)
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+                  throw new NotebookValidationError({
+                    message: "notebook already exists",
+                    filePath,
+                    issues: [
+                      "another process created the notebook while it was being written",
+                      "set overwrite=true to replace the existing notebook"
+                    ]
+                  })
+                }
+                throw error
+              }
+              await fsp.unlink(source).catch((error: unknown) => {
+                warningSink?.add(
+                  warningFrom(
+                    "temp-unlink",
+                    error,
+                    `left ${source} after creating ${destination}`
+                  )
+                )
+              })
+            }
             await beforeRenameHook(targetPath)
             let freshTarget: string
             if (stable !== undefined) {
-              await replaceFile(tmp, targetPath, warningSink)
+              await placeTemp(tmp, targetPath)
               freshTarget = targetPath
               if (root !== undefined) {
                 const landedDir = await stable.readPath().catch((error: unknown) => {
@@ -501,9 +540,9 @@ export const makeNotebookWriteOperations = (options: {
                   () => tmp
                 )
                 extraCleanup.push(path.join(path.dirname(target), path.basename(tmp)))
-                await replaceFile(moved, freshTarget, warningSink)
+                await placeTemp(moved, freshTarget)
               } else {
-                await replaceFile(tmp, target, warningSink)
+                await placeTemp(tmp, target)
               }
             }
             await afterRenameHook(freshTarget)

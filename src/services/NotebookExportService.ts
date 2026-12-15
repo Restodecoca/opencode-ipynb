@@ -205,6 +205,13 @@ const makeExportImpl = (
 ): NotebookExportServiceShape => ({
   export: (filePath, options) =>
     Effect.gen(function* () {
+      if (options.style !== undefined && options.format !== "python") {
+        return yield* new NotebookValidationError({
+          message: "style is only supported for python exports",
+          filePath,
+          issues: ["omit style or set format='python'"]
+        })
+      }
       const abs = yield* pathSvc.resolve(filePath)
       yield* pathSvc.ensureInsideWorktree(abs)
       yield* pathSvc.ensureExists(abs)

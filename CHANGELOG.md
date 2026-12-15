@@ -181,6 +181,14 @@
   warm-kernel stderr chunks for helper warnings, and added the negative
   execution-count mutation regression.
 
+- Hardened `ipynb_create` no-overwrite with atomic hard-link placement,
+  extended percent import for marker metadata/titles, UTF-8 BOM, escaped
+  marker-looking markdown/raw lines, and explicit errors for unknown labels,
+  fixed stale kernel language metadata on overrides, bounded warm-kernel
+  stderr buffering with streaming UTF-8 decoding, restored strict literal
+  fallback for malformed attachment percent escapes, rejected `style` outside
+  Python exports, and refreshed sidecars when an overwrite removes code.
+
 ### Tooling and assurance
 
 - Coverage now enforces a per-source-file line floor in addition to the

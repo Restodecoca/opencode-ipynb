@@ -1,19 +1,8 @@
 import { decodeNamedCharacterReference } from "decode-named-character-reference"
 
 const HEX_PAIR = /^[0-9a-fA-F]{2}$/
-const utf8 = new TextDecoder("utf-8")
-
-const decodePercentBytes = (value: string, start: number): { readonly text: string; readonly next: number } => {
-  const bytes: number[] = []
-  let cursor = start
-  while (cursor + 2 < value.length + 1 && value[cursor] === "%") {
-    const pair = value.slice(cursor + 1, cursor + 3)
-    if (!HEX_PAIR.test(pair)) break
-    bytes.push(Number.parseInt(pair, 16))
-    cursor += 3
-  }
-  return { text: utf8.decode(Uint8Array.from(bytes)), next: cursor }
-}
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true })
+const utf8Encoder = new TextEncoder()
 
 const decodePercentEncoded = (value: string): string => {
   if (!value.includes("%")) return value
@@ -21,12 +10,26 @@ const decodePercentEncoded = (value: string): string => {
   let index = 0
   while (index < value.length) {
     if (value[index] === "%") {
-      const decoded = decodePercentBytes(value, index)
-      if (decoded.next > index) {
-        out += decoded.text
-        index = decoded.next
-        continue
+      const bytes: number[] = []
+      let cursor = index
+      while (cursor < value.length && value[cursor] === "%") {
+        const pair = value.slice(cursor + 1, cursor + 3)
+        if (pair.length !== 2 || !HEX_PAIR.test(pair)) return value
+        bytes.push(Number.parseInt(pair, 16))
+        cursor += 3
       }
+      const encodedBytes = Uint8Array.from(bytes)
+      const decoded = utf8.decode(encodedBytes)
+      const roundTrip = utf8Encoder.encode(decoded)
+      if (
+        roundTrip.length !== encodedBytes.length ||
+        encodedBytes.some((byte, byteIndex) => byte !== roundTrip[byteIndex])
+      ) {
+        return value
+      }
+      out += decoded
+      index = cursor
+      continue
     }
     out += value[index]
     index += 1

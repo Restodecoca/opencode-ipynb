@@ -99,21 +99,50 @@ export const buildNotebook = (spec: NotebookBuildSpec): NotebookBuildResult => {
     : existingKernelName.length > 0
       ? existingKernelName
       : "python3"
+  const explicitKernel = requestedKernel !== undefined && requestedKernel.length > 0
   const existingLanguage =
     typeof existingKernelSpec.language === "string" ? existingKernelSpec.language : undefined
-  const language = existingLanguage ?? languageFor(kernel)
+  const inferredLanguage = languageFor(kernel)
+  const language = explicitKernel
+    ? inferredLanguage ??
+      (requestedKernel === existingKernelName ? existingLanguage : undefined)
+    : existingLanguage ?? inferredLanguage
   const existingDisplay =
-    typeof existingKernelSpec.display_name === "string" && requestedKernel === undefined
+    typeof existingKernelSpec.display_name === "string" && !explicitKernel
       ? existingKernelSpec.display_name
       : undefined
-  metadata.kernelspec = {
+  const kernelspec: Record<string, unknown> = {
     ...existingKernelSpec,
     name: kernel,
-    display_name: existingDisplay ?? displayNameFor(kernel),
-    ...(language === undefined ? {} : { language })
+    display_name: existingDisplay ?? displayNameFor(kernel)
   }
-  if (language === "python" && !isRecord(metadata.language_info)) {
-    metadata.language_info = { name: "python", file_extension: ".py" }
+  if (language === undefined) {
+    delete kernelspec.language
+  } else {
+    kernelspec.language = language
+  }
+  metadata.kernelspec = kernelspec
+  const existingLanguageInfo = isRecord(metadata.language_info)
+    ? metadata.language_info
+    : undefined
+  const existingLanguageInfoName =
+    typeof existingLanguageInfo?.name === "string" ? existingLanguageInfo.name : undefined
+  if (language !== undefined) {
+    if (
+      existingLanguageInfo === undefined ||
+      existingLanguageInfoName?.toLowerCase() !== language.toLowerCase()
+    ) {
+      metadata.language_info =
+        language === "python"
+          ? { name: "python", file_extension: ".py" }
+          : { name: language }
+    }
+  } else if (
+    explicitKernel &&
+    existingLanguageInfo !== undefined &&
+    existingLanguageInfoName !== kernel
+  ) {
+    delete metadata.language_info
   }
   const cells = spec.cells.map(buildCell)
   const cellCounts: Record<CreateCellType, number> = {

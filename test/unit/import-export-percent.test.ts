@@ -60,6 +60,33 @@ describe("Jupytext percent format", () => {
     expect(parsePercentNotebook("x = 1\n")).toEqual([{ cell_type: "code", source: "x = 1" }])
   })
 
+  it("accepts marker metadata, titles, BOM, and rejects unknown labels", () => {
+    const cells = parsePercentNotebook(
+      "\uFEFF# %% [markdown] tags=[\"parameters\"]\n# # Title\n# %% intro [code] name=\"first\"\nx = 1\n# %% language=\"R\"\ny <- 2\n"
+    )
+    expect(cells).toEqual([
+      { cell_type: "markdown", source: "# Title", metadata: { tags: ["parameters"] } },
+      { cell_type: "code", source: "x = 1", metadata: { name: "first" } },
+      { cell_type: "code", source: "y <- 2", metadata: { language: "R" } }
+    ])
+    expect(() => parsePercentNotebook("# %% [mystery]\ntext\n")).toThrow(
+      "unsupported percent cell label"
+    )
+    expect(() => parsePercentNotebook("# %% tags=[not-json]\nx = 1\n")).toThrow(
+      "invalid percent marker metadata value"
+    )
+  })
+
+  it("round-trips empty notebooks and markdown/raw marker-looking lines", () => {
+    expect(parsePercentNotebook(formatNotebookAsPython({ style: "percent", cells: [] }))).toEqual([])
+    const cells = [
+      { cell_type: "markdown" as const, source: "%% [markdown]\nnormal" },
+      { cell_type: "raw" as const, source: "%% raw" }
+    ]
+    const out = formatNotebookAsPython({ style: "percent", cells })
+    expect(parsePercentNotebook(out)).toEqual(cells)
+  })
+
   it("round-trips percent export to parser", () => {
     const cells = [
       { cell_type: "code" as const, source: "import math\nprint(math.pi)" },
@@ -139,6 +166,43 @@ describe("ipynb_import", () => {
         ["code", "print(LR)"]
       ])
       expect(new Set(parsed.cells.map((cell) => cell.id)).size).toBe(4)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("imports marker metadata/tags and rejects unknown percent labels", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-import-meta-"))
+    const source = path.join(dir, "meta.py")
+    const output = path.join(dir, "meta.ipynb")
+    fs.writeFileSync(
+      source,
+      "# %% [markdown] tags=[\"setup\"]\n# # Intro\n# %% [code] tags=[\"parameters\"]\nx = 1\n"
+    )
+    try {
+      const imported = await resultOf(
+        ipynbImportTool.execute(
+          { filePath: source, outputPath: output },
+          makeContext(dir)
+        )
+      )
+      expect(imported.metadata).toMatchObject({ cellCount: 2, cellCounts: { code: 1, markdown: 1 } })
+      const parsed = JSON.parse(fs.readFileSync(output, "utf8")) as {
+        cells: Array<{ metadata: { tags?: string[] } }>
+      }
+      expect(parsed.cells[0]?.metadata.tags).toEqual(["setup"])
+      expect(parsed.cells[1]?.metadata.tags).toEqual(["parameters"])
+      const bad = path.join(dir, "bad.py")
+      fs.writeFileSync(bad, "# %% [mystery]\ntext\n")
+      const rejected = await resultOf(
+        ipynbImportTool.execute(
+          { filePath: bad, outputPath: path.join(dir, "bad.ipynb") },
+          makeContext(dir)
+        )
+      )
+      expect(rejected.metadata?.error).toBe(true)
+      expect(rejected.output).toContain("unsupported percent cell label")
+      expect(fs.existsSync(path.join(dir, "bad.ipynb"))).toBe(false)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -250,6 +314,39 @@ describe("ipynb_export percent style", () => {
         ["markdown", "# Title"],
         ["code", "x = 1"]
       ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects style for non-python exports in tool and service", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-style-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {},
+        cells: []
+      })
+    )
+    try {
+      const rejected = await resultOf(
+        ipynbExportTool.execute(
+          {
+            filePath: file,
+            format: "markdown",
+            style: "percent",
+            includeOutputs: false,
+            includeErrors: true,
+            maxExportChars: 60_000
+          },
+          makeContext(dir)
+        )
+      )
+      expect(rejected.metadata?.error).toBe(true)
+      expect(rejected.output).toContain("style is only supported")
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

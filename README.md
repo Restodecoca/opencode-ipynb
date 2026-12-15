@@ -208,13 +208,13 @@ The compatibility model is the **file-based virtual document** used by jupyter-l
 - `opencode-ipynb/lsp` exports `buildNotebookVirtualDocument()` plus `toCellPosition()` / `toVirtualPosition()` / `makePositionMapper()`. The document also carries `languageId`, `fileExtension`, `kernelName`, and the configured `pythonPath` so a client can select the right environment (including a conda or uv environment) before starting pyright/pylsp/jedi.
 - The `opencode-ipynb` RPC contract (`opencode-ipynb/rpc`) exposes:
   - `document({ filePath })` → `{ filePath, notebookUri, languageId, fileExtension, kernelName, pythonPath, text, sanitizedText, cells }`
-  - `changed({ filePath })` → emitted after tools that modify the notebook (`ipynb_edit`, cell insert/delete/move, `ipynb_clean`, output clearing, and `ipynb_run` when `save` is not `false`).
+  - `changed({ filePath })` → emitted after tools that modify the notebook (`ipynb_edit`, cell insert/delete/move, `ipynb_create`, `ipynb_import`, `ipynb_clean`, output clearing, and `ipynb_run` when `save` is not `false`).
 
 The RPC document is client-facing and is not routed through model tool permissions; it resolves relative paths against the plugin location, so callers should pass absolute paths when sessions live elsewhere. A third-party server plugin can subscribe to `changed`, call `document`, and feed `sanitizedText` to pyright/jedi (`text` is the raw concatenation; `sanitizedText` blanks IPython magics and `?`/`!!` help syntax). The per-cell `text`/`uri` fields are a starting point for an LSP 3.17 notebook client, which remains responsible for notebook/cell versions and stable cell identity.
 
 The plugin also ships a small built-in consumer so diagnostics are useful without a third-party plugin:
 
-- After code-changing tools (`ipynb_edit`, cell insert/delete/move), it runs pyright on the virtual document for Python notebooks and appends mapped errors to the tool result in the same wrapper shape used by `opencode-v2-lsp-support` (`LSP errors detected ... <diagnostics file=...>`). The inner error lines add `[cell N, line L:C]`; `opencode-v2-lsp-support` does not parse blocks produced by other plugins.
+- After code-changing tools (`ipynb_edit`, cell insert/delete/move, `ipynb_create`, `ipynb_import`), it runs pyright on the virtual document for Python notebooks and appends mapped errors to the tool result in the same wrapper shape used by `opencode-v2-lsp-support` (`LSP errors detected ... <diagnostics file=...>`). The inner error lines add `[cell N, line L:C]`; `opencode-v2-lsp-support` does not parse blocks produced by other plugins.
 - `ipynb_lsp` runs the same check on demand.
 - Non-Python notebooks are left alone; a missing default pyright is reported as `pyright-not-found` without a warning, while configured path errors and timeout/invalid-output are reported explicitly.
 - Set `lspDiagnostics: false` to disable the automatic pass, or `pyrightPath` to point at a specific executable. Missing pyright is ignored; the notebook tools keep working.
@@ -323,7 +323,7 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
    - `defaultTimeoutMs` (number, default `120000`): timeout in milliseconds for `ipynb_run`.
    - `defaultMaxOutputChars` (number, default `6000`): fallback for `ipynb_read`, `ipynb_outputs read`, and `ipynb_run` when the user does not pass `maxOutputChars`.
    - `warmKernel` (boolean, default `false`): keep a long-lived Python subprocess per notebook path for faster repeated `ipynb_run mode=all` / `mode=cell` calls. Manage it with `ipynb_kernel`.
-   - `lspDiagnostics` (boolean, default `true`): after `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, or `ipynb_cell_move`, run pyright on the notebook's virtual Python document and append errors to the tool result. Set `false` to disable the extra pass.
+   - `lspDiagnostics` (boolean, default `true`): after `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_create`, or `ipynb_import`, run pyright on the notebook's virtual Python document and append errors to the tool result. Set `false` to disable the extra pass.
    - `pyrightPath` (string, default `pyright`): pyright executable for the diagnostics pass. Use an absolute path if pyright is not on `PATH`.
    - `diagnosticsTimeoutMs` (number, default `15000`): timeout for the diagnostics pass.
    - `allowOutsideWorktree` (boolean, default `false`): power-user escape hatch — when `true`, the plugin will read and write `.ipynb` files outside the OpenCode worktree. Leave at `false` unless you know why you need it.
@@ -466,7 +466,7 @@ src/
   virtual-materialize.ts  # safe notebook-adjacent sidecar writer/cleanup
   lsp.ts                  # virtual notebook document + position mapping for LSPs
   rpc.ts                  # public RPC contract (document method, changed event)
-  tool.ts                 # internal zod tool contract shared by the 14 tool implementations
+  tool.ts                 # internal zod tool contract shared by the 16 tool implementations
   domain/                 # zod schemas + types for cells, outputs, execution
   services/               # Effect-style services (Path, Permission, File, ...)
   format/                 # markdown / output / diagnostic / export formatters

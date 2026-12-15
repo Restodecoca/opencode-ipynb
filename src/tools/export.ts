@@ -39,11 +39,33 @@ const args = {
     .describe("Maximum characters returned in the tool output (default 60000, hard-capped at 120000). Files are written in full except error tracebacks (8000 characters each) and attachment images beyond a cumulative 4 MiB budget, which are omitted with a notice.")
 }
 
+export const exportArgsSchema = z.object(args).superRefine((input, ctx) => {
+  if (input.style !== undefined && input.format !== "python") {
+    ctx.addIssue({
+      code: "custom",
+      message: "style is only supported when format='python'",
+      path: ["style"]
+    })
+  }
+})
+
 export const ipynbExportTool = tool({
   description:
     "Export a Jupyter Notebook to markdown, python, or a textual summary. Python supports plain or Jupytext percent style (use style=\"percent\" for round-trippable # %% [markdown]/[raw] markers). Markdown exports without outputs prepend YAML front matter. Optionally write the result to a file (after permission).",
   args,
-  async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
+  async execute(rawInput: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
+    const parsed = exportArgsSchema.safeParse(rawInput)
+    if (!parsed.success) {
+      const message = parsed.error.issues
+        .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
+        .join("; ")
+      return {
+        title: `Export ${String(rawInput.filePath ?? "")} (error)`,
+        output: `Error: ${sanitizeErrorText(message)}`,
+        metadata: { error: true, message }
+      }
+    }
+    const input = parsed.data
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
       const readPath = await assertReadPermission(context, input.filePath)
@@ -54,7 +76,7 @@ export const ipynbExportTool = tool({
           includeErrors: input.includeErrors ?? true,
           outputPath: input.outputPath,
           maxExportChars: input.maxExportChars,
-          style: input.style ?? "plain"
+          ...(input.style === undefined ? {} : { style: input.style })
         })
       )
       const head = result.writtenTo

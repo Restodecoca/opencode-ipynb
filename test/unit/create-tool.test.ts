@@ -6,6 +6,8 @@ import * as path from "node:path"
 import { ipynbCreateTool } from "../../src/tools/create.js"
 import { makeCreateImpl } from "../../src/services/NotebookCreateService.js"
 import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { setBeforeRenameHook } from "../../src/utils/rename-hook.js"
+import { detectNotebookFormat } from "../../src/utils/json.js"
 import { makePathService } from "../../src/services/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
 import { buildNotebook } from "../../src/format/notebook-build.js"
@@ -270,4 +272,108 @@ describe("ipynb_create", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+  it("does not clobber a notebook created concurrently before final placement", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-create-race-"))
+    const file = path.join(dir, "race.ipynb")
+    try {
+      setBeforeRenameHook(async (target) => {
+        if (path.basename(target) === "race.ipynb") {
+          fs.writeFileSync(target, "COMPETITOR")
+        }
+      })
+      const result = await resultOf(
+        ipynbCreateTool.execute(
+          { filePath: file, cells: [{ cellType: "code", source: "x = 1" }] },
+          makeContext(dir)
+        )
+      )
+      expect(result.metadata?.error).toBe(true)
+      expect(result.output).toContain("already exists")
+      expect(fs.readFileSync(file, "utf8")).toBe("COMPETITOR")
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps createOnly atomic even when previousText and format bypass the early read", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-create-only-"))
+    const file = path.join(dir, "existing.ipynb")
+    const built = buildNotebook({ cells: [{ cellType: "code", source: "x = 1" }] })
+    const previous = JSON.stringify(built.notebook)
+    fs.writeFileSync(file, previous)
+    try {
+      const fileSvc = makeNotebookFileService()
+      const exit = await Effect.runPromiseExit(
+        fileSvc.writeAtomic(file, built.notebook, {
+          format: detectNotebookFormat(previous),
+          previousText: previous,
+          createOnly: true,
+          noFollowFinal: true
+        })
+      )
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(file, "utf8")).toBe(previous)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("replaces stale kernel language metadata when kernel is overridden", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-create-kernel-override-"))
+    const toPython = path.join(dir, "to-python.ipynb")
+    const toR = path.join(dir, "to-r.ipynb")
+    try {
+      await resultOf(
+        ipynbCreateTool.execute(
+          {
+            filePath: toPython,
+            kernel: "python3",
+            metadata: {
+              kernelspec: { name: "ir", display_name: "R", language: "R" },
+              language_info: { name: "R" }
+            },
+            cells: [{ cellType: "code", source: "x = 1" }]
+          },
+          makeContext(dir)
+        )
+      )
+      const pythonMeta = (JSON.parse(fs.readFileSync(toPython, "utf8")) as {
+        metadata: Record<string, unknown>
+      }).metadata
+      expect(pythonMeta.kernelspec).toMatchObject({
+        name: "python3",
+        display_name: "Python 3",
+        language: "python"
+      })
+      expect(pythonMeta.language_info).toEqual({ name: "python", file_extension: ".py" })
+      await resultOf(
+        ipynbCreateTool.execute(
+          {
+            filePath: toR,
+            kernel: "ir",
+            metadata: {
+              kernelspec: { name: "python3", display_name: "Python 3", language: "python" },
+              language_info: { name: "python", file_extension: ".py" }
+            },
+            cells: [{ cellType: "code", source: "x <- 1" }]
+          },
+          makeContext(dir)
+        )
+      )
+      const rMeta = (JSON.parse(fs.readFileSync(toR, "utf8")) as {
+        metadata: Record<string, unknown>
+      }).metadata
+      expect(rMeta.kernelspec).toMatchObject({
+        name: "ir",
+        display_name: "ir",
+        language: "R"
+      })
+      expect(rMeta.language_info).toEqual({ name: "R" })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

@@ -7,7 +7,10 @@ import type { Plugin } from "@opencode/plugin"
 interface JsonSchema {
   readonly anyOf?: ReadonlyArray<Record<string, unknown>>
   readonly required?: ReadonlyArray<string>
-  readonly properties?: Record<string, { readonly enum?: ReadonlyArray<string> }>
+  readonly properties?: Record<
+    string,
+    { readonly enum?: ReadonlyArray<string>; readonly type?: string }
+  >
 }
 
 const schemaFor = (name: string): JsonSchema => {
@@ -47,12 +50,18 @@ const validates = (
       if (excluded) return false
     }
     const properties = branch.properties as
-      | Record<string, { enum?: ReadonlyArray<string> }>
+      | Record<string, { enum?: ReadonlyArray<string>; type?: string }>
       | undefined
     if (properties !== undefined) {
       for (const [key, constraint] of Object.entries(properties)) {
-        if (constraint.enum !== undefined && key in value) {
-          if (!constraint.enum.includes(String(value[key]))) return false
+        if (key in value) {
+          if (
+            constraint.enum !== undefined &&
+            !constraint.enum.includes(String(value[key]))
+          ) {
+            return false
+          }
+          if (constraint.type === "null" && value[key] !== null) return false
         }
       }
     }
@@ -154,6 +163,20 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(validates(schema, { action: "status" })).toBe(true)
     expect(validates(schema, { action: "restart" })).toBe(false)
     expect(validates(schema, { action: "shutdown" })).toBe(false)
+  })
+
+  it("only accepts style for python exports", () => {
+    const schema = schemaFor("ipynb_export")
+    expect(
+      validates(schema, { filePath: "n.ipynb", format: "python", style: "percent" })
+    ).toBe(true)
+    expect(validates(schema, { filePath: "n.ipynb", format: "markdown" })).toBe(true)
+    expect(
+      validates(schema, { filePath: "n.ipynb", format: "markdown", style: "percent" })
+    ).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", format: "summary", style: "plain" })
+    ).toBe(false)
   })
 
   it("leaves tools without conditional requirements unchanged", () => {
