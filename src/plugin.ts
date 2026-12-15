@@ -31,7 +31,8 @@ import {
   bestEffort,
   makeWarningSink,
   warningFrom,
-  type Warning
+  type Warning,
+  type WarningSink
 } from "./utils/warnings.js"
 import { v2ToolRegistrations } from "./registrations.js"
 import {
@@ -80,7 +81,8 @@ const plugin: Plugin.Plugin = {
     }
     const loadDocument = (
       filePath: string,
-      location: typeof pluginLocation = pluginLocation
+      location: typeof pluginLocation = pluginLocation,
+      warningSink?: WarningSink
     ) =>
       loadNotebookDocument(
         {
@@ -88,7 +90,8 @@ const plugin: Plugin.Plugin = {
           worktree: location.worktree,
           allowOutsideWorktree: effectiveOptions.allowOutsideWorktree === true,
           options: effectiveOptions,
-          scope: context
+          scope: context,
+          warningSink
         },
         filePath
       )
@@ -181,7 +184,7 @@ const plugin: Plugin.Plugin = {
             { warningSink: sink }
           ))
         ) {
-          document = await loadDocument(filePath, location)
+          document = await loadDocument(filePath, location, sink)
           const sidecar = materializedPath(
             document.filePath,
             location.directory

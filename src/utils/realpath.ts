@@ -1,5 +1,6 @@
 import { promises as fsp } from "node:fs"
 import * as path from "node:path"
+import { type WarningSink, warningFrom } from "./warnings.js"
 
 const ATTEMPTS = 3
 
@@ -27,4 +28,28 @@ export const realpathWithRetry = async (target: string): Promise<string> => {
     }
   }
   throw failure
+}
+
+export const realpathOrUndefined = async (
+  target: string,
+  options?: {
+    readonly warningSink?: WarningSink | undefined
+    readonly context?: string | undefined
+  }
+): Promise<string | undefined> => {
+  try {
+    return await realpathWithRetry(target)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined
+    if (options?.warningSink === undefined) throw error
+    options.warningSink.add(
+      warningFrom(
+        "path-resolution",
+        error,
+        options.context ?? `resolving ${target}`
+      )
+    )
+    return undefined
+  }
 }

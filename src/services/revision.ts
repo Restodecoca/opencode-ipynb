@@ -15,8 +15,26 @@ type RevisionError =
   | NotebookValidationError
   | PathOutsideWorktreeError
 
-export const pinRealPath = (filePath: string): Effect.Effect<string, never> =>
-  Effect.promise(() => realpathWithRetry(filePath).catch(() => filePath))
+export const pinRealPath = (
+  filePath: string
+): Effect.Effect<string, NotebookNotFoundError | NotebookValidationError> =>
+  Effect.tryPromise({
+    try: () => realpathWithRetry(filePath),
+    catch: (error) => {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return new NotebookNotFoundError({
+          message: "file does not exist",
+          filePath
+        })
+      }
+      return new NotebookValidationError({
+        message: "failed to resolve notebook path",
+        filePath,
+        issues: [error instanceof Error ? error.message : String(error)]
+      })
+    }
+  })
 
 export const contentHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex")

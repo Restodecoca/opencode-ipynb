@@ -89,6 +89,7 @@ export const ipynbLspTool = tool({
           allowOutsideWorktree: pluginOpts.allowOutsideWorktree === true,
           options: pluginOpts,
           scope: context.pluginScope,
+          warningSink: context.warningSink,
           resolvePython: input.operation !== "materialize",
           assertReadPermission: async (canonicalPath) => {
             if (canonicalPath !== approvedPath) {

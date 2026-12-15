@@ -14,7 +14,7 @@ import { NotebookSchema, applyNotebookDefaults, type NotebookRaw } from "../doma
 import { MAX_JSON_DEPTH, type PatchFailureReason, type WriteMode } from "../utils/json.js"
 import { jsonEqual } from "../utils/json-patch.js"
 import { pathInside } from "../utils/paths.js"
-import { realpathWithRetry } from "../utils/realpath.js"
+import { realpathOrUndefined, realpathWithRetry } from "../utils/realpath.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 
 export type { WriteMode }
@@ -290,7 +290,11 @@ const buildFileService = (
   }
   const resolveInside = async (filePath: string): Promise<string> => {
     if (worktree === undefined) return filePath
-    const root = await realpathWithRetry(worktree).catch(() => worktree)
+    const root =
+      (await realpathOrUndefined(worktree, {
+        warningSink,
+        context: `resolving the worktree root ${worktree}`
+      })) ?? worktree
     const real = await realpathWithRetry(filePath)
     if (!pathInside(root, real)) {
       throw new PathOutsideWorktreeError({
@@ -345,10 +349,16 @@ const buildFileService = (
           const root =
             worktree === undefined
               ? undefined
-              : await realpathWithRetry(worktree).catch(() => worktree)
+              : (await realpathOrUndefined(worktree, {
+                  warningSink,
+                  context: `resolving the worktree root ${worktree}`
+                })) ?? worktree
           const target =
             worktree === undefined
-              ? await realpathWithRetry(resolved).catch(() => resolved)
+              ? (await realpathOrUndefined(resolved, {
+                  warningSink,
+                  context: `resolving the notebook path ${resolved}`
+                })) ?? resolved
               : resolved
           if (root !== undefined && !pathInside(root, target)) {
             throw new PathOutsideWorktreeError({

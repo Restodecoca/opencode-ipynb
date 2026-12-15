@@ -3,7 +3,8 @@ import type { PluginOptions } from "./plugin-options.js"
 import { resolvePythonPath } from "./plugin-options.js"
 import { buildNotebookVirtualDocument, type NotebookVirtualDocument } from "./lsp.js"
 import { makeNotebookFileService, makePathService } from "./services/index.js"
-import { realpathWithRetry } from "./utils/realpath.js"
+import { realpathOrUndefined } from "./utils/realpath.js"
+import type { WarningSink } from "./utils/warnings.js"
 import { runToolEffect } from "./tool.js"
 
 export interface LoadDocumentContext {
@@ -14,6 +15,7 @@ export interface LoadDocumentContext {
   readonly resolvePython?: boolean
   readonly assertReadPermission?: (canonicalPath: string) => Promise<void>
   readonly scope?: object | undefined
+  readonly warningSink?: WarningSink | undefined
 }
 
 export const loadNotebookDocument = async (
@@ -28,7 +30,11 @@ export const loadNotebookDocument = async (
   })
   const absolute = await runToolEffect(paths.resolve(filePath))
   await runToolEffect(paths.ensureInsideWorktree(absolute))
-  const canonical = await realpathWithRetry(absolute).catch(() => absolute)
+  const canonical =
+    (await realpathOrUndefined(absolute, {
+      warningSink: context.warningSink,
+      context: `resolving the notebook path ${absolute}`
+    })) ?? absolute
   await context.assertReadPermission?.(canonical)
   const notebook = await runToolEffect(
     makeNotebookFileService({

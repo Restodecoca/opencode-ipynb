@@ -2,7 +2,6 @@ import { sanitizeErrorText, sanitizeInline } from "../utils/markdown-safe.js"
 import { z } from "zod"
 import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import { Effect } from "effect"
-import { promises as fsp } from "node:fs"
 import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import {
@@ -11,6 +10,7 @@ import {
   type PermissionDeniedError
 } from "../domain/errors.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
+import { realpathOrUndefined } from "../utils/realpath.js"
 
 const args = {
   action: z
@@ -120,9 +120,14 @@ const run = (
     const abs = yield* services.path.resolve(filePath)
     yield* services.path.ensureInsideWorktree(abs)
     const ipynb = yield* services.path.ensureIpynb(abs)
-    const kernelPath = yield* Effect.promise(() =>
-      fsp.realpath(abs).catch(() => abs)
-    )
+    const warningSink = context?.warningSink
+    const kernelPath =
+      (yield* Effect.promise(() =>
+        realpathOrUndefined(abs, {
+          warningSink,
+          context: `resolving the kernel path ${abs}`
+        })
+      )) ?? abs
     const permissionPaths = yield* services.permission.aliases(abs)
     yield* services.permission.ask({
       kind: "shell",

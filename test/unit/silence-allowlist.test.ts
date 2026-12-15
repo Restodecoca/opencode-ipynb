@@ -7,13 +7,7 @@ const srcRoot = path.join(import.meta.dir, "..", "..", "src")
 const silentCatch =
   /\.catch\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\s*\}|undefined|false|null|\[\]|""|[A-Za-z_$][\w$]*)\s*\)|\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g
 
-const allowlist = new Map<string, number>([
-  ["services/revision.ts|.catch(() => filePath)", 1],
-  ["services/NotebookFileService.ts|.catch(() => worktree)", 2],
-  ["services/NotebookFileService.ts|.catch(() => resolved)", 1],
-  ["tools/kernel.ts|.catch(() => abs)", 1],
-  ["load-document.ts|.catch(() => absolute)", 1]
-])
+const allowlist = new Map<string, number>()
 
 const listFiles = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
