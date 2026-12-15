@@ -597,6 +597,25 @@ const patchArray = (
   }
 }
 
+const arrayIndexKey = (key: string): number | undefined => {
+  if (!/^(?:0|[1-9]\d*)$/.test(key)) return undefined
+  const value = Number(key)
+  return Number.isSafeInteger(value) && value >= 0 && value < 4_294_967_295
+    ? value
+    : undefined
+}
+
+const compareOwnKeys = (left: string, right: string): number => {
+  const leftIndex = arrayIndexKey(left)
+  const rightIndex = arrayIndexKey(right)
+  if (leftIndex !== undefined && rightIndex !== undefined) {
+    return leftIndex - rightIndex
+  }
+  if (leftIndex !== undefined) return -1
+  if (rightIndex !== undefined) return 1
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 const patchObject = (
   value: Record<string, unknown>,
   node: ObjectNode,
@@ -678,10 +697,10 @@ const patchObject = (
     const groups = new Map<string, { anchor: ObjectEntry; keys: string[] }>()
     const appended: string[] = []
     let anchorPosition = 0
-    for (const key of [...added].sort()) {
+    for (const key of [...added].sort(compareOwnKeys)) {
       while (
         anchorPosition < surviving.length &&
-        surviving[anchorPosition]!.key <= key
+        compareOwnKeys(surviving[anchorPosition]!.key, key) <= 0
       ) {
         anchorPosition += 1
       }

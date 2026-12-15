@@ -102,6 +102,26 @@ describe("applyEdits", () => {
   })
 })
 
+describe("patchJsonTextDetailed > key insertion order", () => {
+  it("inserts integer-like keys in numeric order before string keys", () => {
+    const style: JsonTextStyle = {
+      unit: " ",
+      newline: "\n",
+      itemSeparator: ", ",
+      keySeparator: ": ",
+      ensureAscii: false
+    }
+    const text = `{\n "m": {\n  "b": 1\n }\n}\n`
+    const out = patchJsonTextDetailed(
+      text,
+      { m: { "2": 2, "10": 10, b: 1 } },
+      { style }
+    )
+    expect(out.reason).toBeUndefined()
+    expect(out.text).toContain('"m": {\n  "2": 2,\n  "10": 10,\n  "b": 1\n }')
+  })
+})
+
 describe("patchJsonTextDetailed > linear object insertion", () => {
   const style: JsonTextStyle = {
     unit: " ",
