@@ -8,6 +8,7 @@ import { ShellCommandError } from "./notebook-pyright.js"
 import {
   diagnosticFallbackTempPath,
   diagnosticNameFor,
+  scavengeStaleDiagnosticTemps,
   withDiagnosticLock
 } from "./diagnostic-temp.js"
 import { runPyrightDiagnostics } from "./diagnostic-pyright.js"
@@ -111,6 +112,9 @@ export const diagnoseNotebook = async (
   const owned = options.ownedTempFile === true || explicitTemp === undefined
   let tempFile =
     explicitTemp ?? path.join(path.dirname(resolvedFile), diagnosticNameFor(resolvedFile))
+  await scavengeStaleDiagnosticTemps(directory, {
+    warningSink: { add: record, drain: () => [] }
+  })
   const result: NotebookDiagnosticsResult = await withDiagnosticLock(tempFile, async () => {
     if (options.signal?.aborted) {
       return { filePath, diagnostics: [], text: "", skipped: "aborted" as const }

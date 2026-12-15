@@ -514,6 +514,40 @@ sys.stdout.buffer.flush()
     }
   })
 
+  it.skipIf(process.platform === "win32")("scavenges stale temps in nested notebook directories on the next diagnostic run", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-nested-"))
+    const nested = path.join(root, "notebooks", "analysis")
+    fs.mkdirSync(nested, { recursive: true })
+    const file = path.join(nested, "notebook.ipynb")
+    fs.writeFileSync(file, "{}")
+    const stale = path.join(nested, "opencode-ipynb-diag-0123456789abcdef.py")
+    const fresh = path.join(nested, "opencode-ipynb-diag-fedcba9876543210.py")
+    fs.writeFileSync(stale, "stale")
+    fs.writeFileSync(fresh, "fresh")
+    fs.chmodSync(stale, 0o600)
+    fs.chmodSync(fresh, 0o600)
+    const old = new Date(Date.now() - MAX_DIAGNOSTIC_TEMP_AGE_MS - 60_000)
+    fs.utimesSync(stale, old, old)
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const sink = makeWarningSink()
+    try {
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        warningSink: sink,
+        pyrightPath: path.join(root, "missing-pyright")
+      })
+      expect(result.skipped).toBe("pyright-not-found")
+      expect(fs.existsSync(stale)).toBe(false)
+      expect(fs.existsSync(fresh)).toBe(true)
+      expect(
+        sink.drain().filter((warning) => warning.source === "temp-unlink")
+      ).toEqual([])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("never deletes a caller-supplied temp path it did not create", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-existing-"))
     const file = path.join(dir, "notebook.ipynb")
