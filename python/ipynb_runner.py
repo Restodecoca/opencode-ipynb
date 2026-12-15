@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import queue
 import signal
@@ -9,7 +8,6 @@ import sys
 import tempfile
 import threading
 import time
-import traceback
 from typing import Any, Dict, Optional
 
 _RUNNER_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +19,7 @@ from ipynb_helper import one_shot as _one_shot
 from ipynb_helper import outputs as _outputs
 from ipynb_helper import processes as _processes
 from ipynb_helper import protocol as _protocol
+from ipynb_helper import runtime as _runtime
 from ipynb_helper import serve_loop as _serve_loop
 from ipynb_helper import serve_request as _serve_request
 from ipynb_helper import validation as _validation
@@ -323,259 +322,47 @@ def _start_request_reader(
     preempt: threading.Event,
     cancelled: "set[int]",
 ) -> "queue.Queue[Optional[Dict[str, Any]]]":
-    requests: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
-
-    def stop_if_busy() -> None:
-        if preempt.is_set():
-            try:
-                _kill_kernel_process_group(client)
-            except Exception as exc:
-                _protocol.report_warning("stopping kernel on shutdown request", exc)
-
-    def read() -> None:
-        while True:
-            try:
-                line = sys.stdin.readline()
-            except Exception as exc:
-                _protocol.report_warning("reading request from stdin", exc)
-                _STDIN_CLOSED.set()
-                stop_if_busy()
-                requests.put(None)
-                return
-            if line == "":
-                _STDIN_CLOSED.set()
-                stop_if_busy()
-                requests.put(None)
-                return
-            try:
-                req = json.loads(line)
-            except Exception:
-                requests.put({"__invalid_json__": line})
-                continue
-            if isinstance(req, dict) and req.get("mode") == "cancel":
-                req_id = req.get("id")
-                if _is_int(req_id):
-                    cancelled.add(req_id)
-                continue
-            if isinstance(req, dict) and req.get("mode") == "shutdown":
-                stop_if_busy()
-                requests.put(None)
-                return
-            if isinstance(req, dict):
-                requests.put(req)
-            else:
-                requests.put({"__invalid_request__": True})
-
-    threading.Thread(target=read, name="request-reader", daemon=True).start()
-    return requests
+    return _runtime.start_request_reader(
+        client,
+        preempt,
+        cancelled,
+        stdin=sys.stdin,
+        stdin_closed=_STDIN_CLOSED,
+        is_int_fn=_is_int,
+        kill_kernel_process_group_fn=_kill_kernel_process_group,
+        report_warning_fn=_protocol.report_warning,
+    )
 
 
 def _watch_parent(parent: int) -> None:
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.argtypes = [
-            wintypes.DWORD,
-            wintypes.BOOL,
-            wintypes.DWORD,
-        ]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        kernel32.WaitForSingleObject.restype = wintypes.DWORD
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        while True:
-            handle = kernel32.OpenProcess(0x00100000, False, parent)
-            if handle:
-                try:
-                    while kernel32.WaitForSingleObject(handle, 500) == 0x102:
-                        continue
-                finally:
-                    kernel32.CloseHandle(handle)
-                return
-            error = ctypes.get_last_error()
-            if error == 87 or _STDIN_CLOSED.is_set():
-                return
-            time.sleep(0.25)
-    else:
-        while os.getppid() == parent:
-            time.sleep(0.25)
+    _runtime.watch_parent(
+        parent,
+        platform=sys.platform,
+        stdin_closed=_STDIN_CLOSED,
+        sleep_fn=time.sleep,
+    )
 
 
 def _start_parent_watchdog() -> None:
-    def watch() -> None:
-        try:
-            _watch_parent(os.getppid())
-        except Exception as exc:
-            _protocol.report_warning("watching parent process", exc)
-        client = _ACTIVE_CLIENT
-        if client is not None:
-            try:
-                _kill_kernel_process_group(client)
-            except Exception as exc:
-                _protocol.report_warning("cleaning up kernel after parent exit", exc)
-        os._exit(0)
-
-    thread = threading.Thread(target=watch, name="parent-watchdog", daemon=True)
-    thread.start()
+    _runtime.start_parent_watchdog(
+        watch_parent_fn=_watch_parent,
+        active_client_getter=lambda: _ACTIVE_CLIENT,
+        kill_kernel_process_group_fn=_kill_kernel_process_group,
+        report_warning_fn=_protocol.report_warning,
+    )
 
 
 def _run() -> int:
-    _become_subreaper()
-    started = time.time()
-    try:
-        req = _read_first_request()
-    except Exception as exc:
-        sys.stdout.write(
-            json.dumps(
-                _error_response(
-                    None,
-                    started,
-                    "PythonRunnerError",
-                    type(exc).__name__,
-                    str(exc),
-                    -1,
-                    traceback.format_exception(exc),
-                )
-            )
-        )
-        sys.stdout.write("\n")
-        return 0
-
-    _start_parent_watchdog()
-
-    if isinstance(req, dict) and req.get("mode") == "serve":
-        try:
-            return _serve_mode(req)
-        except Exception as exc:
-            sys.stdout.write(
-                json.dumps(
-                    _error_response(
-                        req,
-                        time.time(),
-                        "PythonRunnerError",
-                        type(exc).__name__,
-                        f"failed to start serve mode: {exc}",
-                        -1,
-                        traceback.format_exception(exc),
-                    )
-                )
-            )
-            sys.stdout.write("\n")
-            return 0
-
-    try:
-        _validate_request(req)
-    except Exception as exc:
-        sys.stdout.write(
-            json.dumps(
-                _error_response(
-                    req if isinstance(req, dict) else None,
-                    started,
-                    "PythonRunnerError",
-                    type(exc).__name__,
-                    str(exc),
-                    -1,
-                    traceback.format_exception(exc),
-                )
-            )
-        )
-        sys.stdout.write("\n")
-        return 0
-
-    if req["mode"] == "env":
-        try:
-            response = _build_env_report(req["filePath"], started)
-        except Exception as exc:
-            response = _error_response(
-                req,
-                started,
-                "PythonRunnerError",
-                type(exc).__name__,
-                str(exc),
-                -1,
-                traceback.format_exception(exc),
-            )
-        sys.stdout.write(json.dumps(response))
-        sys.stdout.write("\n")
-        return 0
-
-    try:
-        import nbformat  # type: ignore
-        from nbclient import NotebookClient  # type: ignore  # noqa: F401
-    except ImportError as exc:
-        sys.stdout.write(
-            json.dumps(
-                _error_response(
-                    req,
-                    started,
-                    "PythonRunnerError",
-                    "DependencyError",
-                    (
-                        f"Missing Python dependency: {exc.name}. Install with "
-                        f"`uv pip install nbformat nbclient jupyter_client ipykernel`."
-                    ),
-                    -1,
-                    traceback.format_exception(exc),
-                )
-            )
-        )
-        sys.stdout.write("\n")
-        return 0
-
-    file_path = req["filePath"]
-    try:
-        nb = nbformat.read(file_path, as_version=4)
-    except Exception as exc:
-        sys.stdout.write(
-            json.dumps(
-                _error_response(
-                    req,
-                    started,
-                    "PythonRunnerError",
-                    type(exc).__name__,
-                    f"Failed to read notebook {file_path}: {exc}",
-                    -1,
-                    traceback.format_exception(exc),
-                )
-            )
-        )
-        sys.stdout.write("\n")
-        return 0
-
-    response = _run_nbclient(req, nb, file_path, started)
-    saved = bool(req.get("save", False))
-    if saved and response.get("success"):
-        try:
-            import nbformat  # type: ignore
-
-            nbformat.write(nb, file_path)
-            response["saved"] = True
-        except Exception as exc:
-            sys.stdout.write(
-                json.dumps(
-                    _error_response(
-                        req,
-                        started,
-                        "PythonRunnerError",
-                        type(exc).__name__,
-                        f"Failed to save notebook {file_path}: {exc}",
-                        -1,
-                        traceback.format_exception(exc),
-                    )
-                )
-            )
-            sys.stdout.write("\n")
-            return 0
-    elif saved:
-        response["saved"] = False
-
-    sys.stdout.write(json.dumps(response))
-    sys.stdout.write("\n")
-    return 0
-
+    return _runtime.run(
+        become_subreaper_fn=_become_subreaper,
+        read_first_request_fn=_read_first_request,
+        error_response_fn=_error_response,
+        start_parent_watchdog_fn=_start_parent_watchdog,
+        serve_mode_fn=_serve_mode,
+        validate_request_fn=_validate_request,
+        build_env_report_fn=_build_env_report,
+        run_nbclient_fn=_run_nbclient,
+    )
 
 if __name__ == "__main__":
     raise SystemExit(_run())

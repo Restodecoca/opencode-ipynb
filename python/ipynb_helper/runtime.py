@@ -1,0 +1,298 @@
+import json
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+from typing import Any, Callable, Optional
+
+
+def start_request_reader(
+    client: Any,
+    preempt: threading.Event,
+    cancelled: "set[int]",
+    *,
+    stdin: Any,
+    stdin_closed: threading.Event,
+    is_int_fn: Callable[[Any], bool],
+    kill_kernel_process_group_fn: Callable[[Any], None],
+    report_warning_fn: Callable[[str, BaseException], None],
+) -> "queue.Queue[Optional[dict[str, Any]]]":
+    requests: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
+
+    def stop_if_busy() -> None:
+        if preempt.is_set():
+            try:
+                kill_kernel_process_group_fn(client)
+            except Exception as exc:
+                report_warning_fn("stopping kernel on shutdown request", exc)
+
+    def read() -> None:
+        while True:
+            try:
+                line = stdin.readline()
+            except Exception as exc:
+                report_warning_fn("reading request from stdin", exc)
+                stdin_closed.set()
+                stop_if_busy()
+                requests.put(None)
+                return
+            if line == "":
+                stdin_closed.set()
+                stop_if_busy()
+                requests.put(None)
+                return
+            try:
+                req = json.loads(line)
+            except Exception:
+                requests.put({"__invalid_json__": line})
+                continue
+            if isinstance(req, dict) and req.get("mode") == "cancel":
+                req_id = req.get("id")
+                if is_int_fn(req_id) and isinstance(req_id, int):
+                    cancelled.add(req_id)
+                continue
+            if isinstance(req, dict) and req.get("mode") == "shutdown":
+                stop_if_busy()
+                requests.put(None)
+                return
+            if isinstance(req, dict):
+                requests.put(req)
+            else:
+                requests.put({"__invalid_request__": True})
+
+    threading.Thread(target=read, name="request-reader", daemon=True).start()
+    return requests
+
+
+def watch_parent(
+    parent: int,
+    *,
+    platform: str,
+    stdin_closed: threading.Event,
+    sleep_fn: Callable[[float], None],
+) -> None:
+    if platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        win_dll = getattr(ctypes, "WinDLL")
+        get_last_error = getattr(ctypes, "get_last_error")
+        kernel32 = win_dll("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        while True:
+            handle = kernel32.OpenProcess(0x00100000, False, parent)
+            if handle:
+                try:
+                    while kernel32.WaitForSingleObject(handle, 500) == 0x102:
+                        continue
+                finally:
+                    kernel32.CloseHandle(handle)
+                return
+            error = get_last_error()
+            if error == 87 or stdin_closed.is_set():
+                return
+            sleep_fn(0.25)
+    else:
+        while os.getppid() == parent:
+            sleep_fn(0.25)
+
+
+def start_parent_watchdog(
+    *,
+    watch_parent_fn: Callable[[int], None],
+    active_client_getter: Callable[[], Any],
+    kill_kernel_process_group_fn: Callable[[Any], None],
+    report_warning_fn: Callable[[str, BaseException], None],
+    exit_fn: Callable[[int], None] = os._exit,
+) -> None:
+    def watch() -> None:
+        try:
+            watch_parent_fn(os.getppid())
+        except Exception as exc:
+            report_warning_fn("watching parent process", exc)
+        client = active_client_getter()
+        if client is not None:
+            try:
+                kill_kernel_process_group_fn(client)
+            except Exception as exc:
+                report_warning_fn("cleaning up kernel after parent exit", exc)
+        exit_fn(0)
+
+    thread = threading.Thread(target=watch, name="parent-watchdog", daemon=True)
+    thread.start()
+
+
+def run(
+    *,
+    become_subreaper_fn: Callable[[], None],
+    read_first_request_fn: Callable[[], Any],
+    error_response_fn: Callable[..., dict[str, Any]],
+    start_parent_watchdog_fn: Callable[[], None],
+    serve_mode_fn: Callable[[dict[str, Any]], int],
+    validate_request_fn: Callable[[Any], None],
+    build_env_report_fn: Callable[[str, float], dict[str, Any]],
+    run_nbclient_fn: Callable[[dict[str, Any], Any, str, float], dict[str, Any]],
+) -> int:
+    become_subreaper_fn()
+    started = time.time()
+    try:
+        req = read_first_request_fn()
+    except Exception as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_response_fn(
+                    None,
+                    started,
+                    "PythonRunnerError",
+                    type(exc).__name__,
+                    str(exc),
+                    -1,
+                    traceback.format_exception(exc),
+                )
+            )
+        )
+        sys.stdout.write("\n")
+        return 0
+
+    start_parent_watchdog_fn()
+
+    if isinstance(req, dict) and req.get("mode") == "serve":
+        try:
+            return serve_mode_fn(req)
+        except Exception as exc:
+            sys.stdout.write(
+                json.dumps(
+                    error_response_fn(
+                        req,
+                        time.time(),
+                        "PythonRunnerError",
+                        type(exc).__name__,
+                        f"failed to start serve mode: {exc}",
+                        -1,
+                        traceback.format_exception(exc),
+                    )
+                )
+            )
+            sys.stdout.write("\n")
+            return 0
+
+    try:
+        validate_request_fn(req)
+    except Exception as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_response_fn(
+                    req if isinstance(req, dict) else None,
+                    started,
+                    "PythonRunnerError",
+                    type(exc).__name__,
+                    str(exc),
+                    -1,
+                    traceback.format_exception(exc),
+                )
+            )
+        )
+        sys.stdout.write("\n")
+        return 0
+
+    if req["mode"] == "env":
+        try:
+            response = build_env_report_fn(req["filePath"], started)
+        except Exception as exc:
+            response = error_response_fn(
+                req,
+                started,
+                "PythonRunnerError",
+                type(exc).__name__,
+                str(exc),
+                -1,
+                traceback.format_exception(exc),
+            )
+        sys.stdout.write(json.dumps(response))
+        sys.stdout.write("\n")
+        return 0
+
+    try:
+        import nbformat  # type: ignore
+        from nbclient import NotebookClient  # type: ignore  # noqa: F401
+    except ImportError as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_response_fn(
+                    req,
+                    started,
+                    "PythonRunnerError",
+                    "DependencyError",
+                    (
+                        f"Missing Python dependency: {exc.name}. Install with "
+                        f"`uv pip install nbformat nbclient jupyter_client ipykernel`."
+                    ),
+                    -1,
+                    traceback.format_exception(exc),
+                )
+            )
+        )
+        sys.stdout.write("\n")
+        return 0
+
+    file_path = req["filePath"]
+    try:
+        nb = nbformat.read(file_path, as_version=4)
+    except Exception as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_response_fn(
+                    req,
+                    started,
+                    "PythonRunnerError",
+                    type(exc).__name__,
+                    f"Failed to read notebook {file_path}: {exc}",
+                    -1,
+                    traceback.format_exception(exc),
+                )
+            )
+        )
+        sys.stdout.write("\n")
+        return 0
+
+    response = run_nbclient_fn(req, nb, file_path, started)
+    saved = bool(req.get("save", False))
+    if saved and response.get("success"):
+        try:
+            import nbformat  # type: ignore
+
+            nbformat.write(nb, file_path)
+            response["saved"] = True
+        except Exception as exc:
+            sys.stdout.write(
+                json.dumps(
+                    error_response_fn(
+                        req,
+                        started,
+                        "PythonRunnerError",
+                        type(exc).__name__,
+                        f"Failed to save notebook {file_path}: {exc}",
+                        -1,
+                        traceback.format_exception(exc),
+                    )
+                )
+            )
+            sys.stdout.write("\n")
+            return 0
+    elif saved:
+        response["saved"] = False
+
+    sys.stdout.write(json.dumps(response))
+    sys.stdout.write("\n")
+    return 0
