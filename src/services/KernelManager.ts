@@ -1,7 +1,5 @@
-import { spawn } from "node:child_process"
 import { promises as fsp, realpathSync } from "node:fs"
 import { Effect } from "effect"
-import { StringDecoder } from "node:string_decoder"
 import { randomUUID } from "node:crypto"
 import {
   NotebookExecutionError,
@@ -13,22 +11,17 @@ import {
   type RunRequest,
   type RunResponse
 } from "../domain/execution.js"
-import { helperSpawnEnv } from "./PythonService.js"
-import {
-  MAX_HELPER_STDOUT_BYTES,
-  requestBudgetMs
-} from "../utils/limits.js"
+import { requestBudgetMs } from "../utils/limits.js"
 import {
   type Warning,
   type WarningSink,
   warningFrom
 } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
+import { spawnKernelProcess } from "./kernel-process.js"
 import {
-  EMPTY_SHUTDOWN_RESPONSE,
   KERNEL_WARNINGS_MAX,
   STDERR_TAIL_MAX,
-  createDeferred,
   withTimeout,
   type KernelInfo,
   type KernelManagerOptions,
@@ -117,314 +110,24 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     }
   }
 
-  const appendStderr = (state: KernelState, chunk: string): void => {
-    for (const line of chunk.split(/\r?\n/)) {
-      if (!line) continue
-      state.stderrTail.push(line.length > 2_000 ? `${line.slice(0, 2_000)}... (truncated)` : line)
-      if (state.stderrTail.length > STDERR_TAIL_MAX) {
-        state.stderrTail.shift()
-      }
-    }
+  const forgetIfCurrent = (state: KernelState): void => {
+    if (states.get(state.filePath) === state) forgetState(state.filePath)
   }
-
-  const failAllPending = (state: KernelState, message: string, detail: string): void => {
-    for (const [id, handler] of state.pending) {
-      clearTimeout(handler.timer)
-      handler.cleanup?.()
-      handler.reject(new PythonRunnerError({ message, detail: `${detail} (id=${id})` }))
-    }
-    state.pending.clear()
-    if (!state.readyResolved && state.rejectReady) {
-      state.rejectReady(new PythonRunnerError({ message, detail }))
-    }
-  }
-
   const spawnKernel = (
     filePath: string,
     runtime: KernelRuntimeOptions,
     requestedKernel: string | undefined
-  ): KernelState => {
-    const proc = spawn(
-      runtime.pythonPath,
-      [runtime.helperPath],
+  ): KernelState =>
+    spawnKernelProcess(
       {
-        cwd: opts.workingDirectory ?? process.cwd(),
-        env: helperSpawnEnv(),
-        detached: process.platform !== "win32",
-        stdio: ["pipe", "pipe", "pipe"]
-      }
-    )
-    proc.stdin?.on("error", () => {})
-    const startedAt = Date.now()
-    const readyDeferred = createDeferred<void, PythonRunnerError>()
-    const state: KernelState = {
-      proc,
+        workingDirectory: opts.workingDirectory,
+        record,
+        forgetIfCurrent
+      },
       filePath,
-      reportedPath: filePath,
-      pythonPath: runtime.pythonPath,
-      helperPath: runtime.helperPath,
-      requestedKernel,
-      pid: proc.pid ?? -1,
-      kernelPid: undefined,
-      nextId: 1,
-      inflight: 0,
-      nonceRequired: false,
-      pending: new Map(),
-      readyPromise: readyDeferred.promise,
-      resolveReady: readyDeferred.resolve,
-      rejectReady: readyDeferred.reject,
-      readyResolved: false,
-      lastUsed: startedAt,
-      requestsHandled: 0,
-      stderrTail: [],
-      warnings: [],
-      alive: true,
-      startedAt,
-      shutdownRequestId: undefined
-    }
-
-    const handleLine = (line: string): void => {
-      if (!line.trim()) return
-      if (Buffer.byteLength(line, "utf8") > MAX_HELPER_STDOUT_BYTES) {
-        for (const handler of state.pending.values()) {
-          clearTimeout(handler.timer)
-          handler.cleanup?.()
-          handler.reject(
-            new PythonRunnerError({
-              message: `kernel response exceeded ${MAX_HELPER_STDOUT_BYTES} bytes`,
-              detail: "use ipynb_run maxOutputChars or run the cell in smaller pieces"
-            })
-          )
-        }
-        state.pending.clear()
-        return
-      }
-      let msg: unknown
-      try {
-        msg = JSON.parse(line)
-      } catch (error) {
-        record(
-          state,
-          warningFrom("python-probe", error, `ignored non-JSON kernel output: ${line.slice(0, 200)}`)
-        )
-        return
-      }
-      if (!msg || typeof msg !== "object") {
-        record(
-          state,
-          warningFrom(
-            "python-probe",
-            new Error("kernel emitted a non-object JSON line"),
-            `ignored: ${line.slice(0, 200)}`
-          )
-        )
-        return
-      }
-      const m = msg as Record<string, unknown>
-      if (!state.readyResolved && m.ready === true) {
-        if (typeof m.kernelPid === "number" && m.kernelPid > 0) {
-          state.kernelPid = m.kernelPid
-        }
-        state.nonceRequired = m.nonceVersion === 1
-        state.readyResolved = true
-        state.resolveReady()
-        return
-      }
-      if (!state.readyResolved && m.ready === undefined && m.error) {
-        state.readyResolved = true
-        const errorObject =
-          typeof m.error === "object" && m.error !== null
-            ? (m.error as {
-                message?: unknown
-                detail?: unknown
-                ename?: unknown
-                evalue?: unknown
-                traceback?: unknown
-              })
-            : undefined
-        const ename =
-          typeof errorObject?.ename === "string" ? errorObject.ename : undefined
-        const evalue =
-          typeof errorObject?.evalue === "string" ? errorObject.evalue : ""
-        const message =
-          errorObject !== undefined && errorObject.message !== undefined
-            ? String(errorObject.message ?? "kernel init failed")
-            : ename !== undefined
-              ? `${ename}: ${evalue}`
-              : "kernel init failed"
-        const structuredDetail =
-          typeof errorObject?.traceback === "string"
-            ? errorObject.traceback
-            : Array.isArray(errorObject?.traceback)
-              ? errorObject.traceback
-                  .filter((line): line is string => typeof line === "string")
-                  .join("\n")
-              : ""
-        const reportedDetail =
-          errorObject !== undefined && errorObject.detail !== undefined
-            ? String(errorObject.detail ?? "")
-            : structuredDetail
-        const detail =
-          reportedDetail.length > 0
-            ? reportedDetail.slice(-4_000)
-            : state.stderrTail.slice(-8).join("\n").slice(-4_000)
-        state.rejectReady(
-          new PythonRunnerError({
-            message,
-            detail
-          })
-        )
-        return
-      }
-      const id = typeof m.id === "number" ? m.id : undefined
-      if (id === undefined) return
-      const handler = state.pending.get(id)
-      if (!handler) return
-      if (
-        state.nonceRequired &&
-        (typeof m.nonce !== "string" || m.nonce !== handler.nonce)
-      ) {
-        record(
-          state,
-          warningFrom(
-            "python-probe",
-            new Error("ignored a kernel line whose nonce does not match the request"),
-            `id=${id}`
-          )
-        )
-        return
-      }
-      state.pending.delete(id)
-      clearTimeout(handler.timer)
-      handler.cleanup?.()
-      if (m.error) {
-        if (typeof m.error !== "object" || m.error === null) {
-          handler.reject(
-            new PythonRunnerError({
-              message: "kernel returned a non-object error payload",
-              detail: typeof m.error === "string" ? m.error : String(m.error)
-            })
-          )
-          return
-        }
-        const e = m.error as { ename?: unknown; evalue?: unknown; traceback?: unknown }
-        const ename = typeof e.ename === "string" ? e.ename : "Error"
-        const evalue = typeof e.evalue === "string" ? e.evalue : ""
-        if (ename === "KernelRestartRequired" || ename === "DeadKernelError") {
-          state.alive = false
-          if (states.get(state.filePath) === state) forgetState(state.filePath)
-          handler.reject(
-            new PythonRunnerError({
-              message: `${ename}: ${evalue}`,
-              detail: ""
-            })
-          )
-          return
-        }
-        handler.resolve(m as unknown as RunResponse)
-        return
-      }
-      handler.resolve(m as unknown as RunResponse)
-    }
-
-    let pending: Buffer[] = []
-    let pendingBytes = 0
-    const decoder = new StringDecoder("utf8")
-    proc.stdout.on("data", (chunk: Buffer) => {
-      pending.push(chunk)
-      pendingBytes += chunk.length
-      if (pendingBytes > MAX_HELPER_STDOUT_BYTES) {
-        pending = []
-        pendingBytes = 0
-        for (const handler of state.pending.values()) {
-          clearTimeout(handler.timer)
-          handler.cleanup?.()
-          handler.reject(
-            new PythonRunnerError({
-              message: `kernel response exceeded ${MAX_HELPER_STDOUT_BYTES} bytes`,
-              detail: "use ipynb_run maxOutputChars or run the cell in smaller pieces"
-            })
-          )
-        }
-        state.pending.clear()
-        killProcessTree(proc, "SIGKILL", state.kernelPid, killFailure(state))
-        state.alive = false
-        if (states.get(state.filePath) === state) forgetState(state.filePath)
-        return
-      }
-      if (chunk.indexOf(0x0a) === -1) return
-      const combined = Buffer.concat(pending)
-      pending = []
-      pendingBytes = 0
-      let offset = 0
-      let newline = combined.indexOf(0x0a, offset)
-      while (newline >= 0) {
-        const rawLine = combined.subarray(offset, newline)
-        offset = newline + 1
-        const line = decoder.write(rawLine).replace(/\r$/, "")
-        if (line.trim()) handleLine(line)
-        newline = combined.indexOf(0x0a, offset)
-      }
-      if (offset < combined.length) {
-        const rest = combined.subarray(offset)
-        pending.push(rest)
-        pendingBytes = rest.length
-      }
-    })
-
-    proc.stderr.on("data", (chunk: Buffer) => {
-      appendStderr(state, chunk.toString("utf8"))
-    })
-
-    proc.on("close", (code, signal) => {
-      state.alive = false
-      if (code === 0) {
-        if (!state.readyResolved) {
-          state.readyResolved = true
-          state.rejectReady(
-            new PythonRunnerError({
-              message: "kernel helper exited before it became ready",
-              detail: `code=${code} signal=${signal ?? "none"}`
-            })
-          )
-        }
-        for (const [id, handler] of state.pending) {
-          clearTimeout(handler.timer)
-          handler.cleanup?.()
-          if (id === state.shutdownRequestId) {
-            handler.resolve(EMPTY_SHUTDOWN_RESPONSE)
-            continue
-          }
-          handler.reject(
-            new PythonRunnerError({
-              message: "kernel exited unexpectedly",
-              detail: `code=${code ?? "?"} signal=${signal ?? "none"} id=${id}`
-            })
-          )
-        }
-        state.pending.clear()
-        killProcessTree(proc, "SIGKILL", state.kernelPid, killFailure(state))
-        if (states.get(state.filePath) === state) forgetState(state.filePath)
-        return
-      }
-      killProcessTree(proc, "SIGKILL", state.kernelPid, killFailure(state))
-      failAllPending(
-        state,
-        "kernel subprocess exited",
-        `code=${code ?? "?"} signal=${signal ?? "none"}`
-      )
-      if (states.get(state.filePath) === state) forgetState(state.filePath)
-    })
-
-    proc.on("error", (err) => {
-      state.alive = false
-      killProcessTree(proc, "SIGKILL", state.kernelPid, killFailure(state))
-      failAllPending(state, "kernel subprocess error", err.message)
-      if (states.get(state.filePath) === state) forgetState(state.filePath)
-    })
-
-    return state
-  }
+      runtime,
+      requestedKernel
+    )
 
   const writeInit = (state: KernelState, request: RunRequest): void => {
     const init = { ...request, id: 0, mode: "serve" as const }
