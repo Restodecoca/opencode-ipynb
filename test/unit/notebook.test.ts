@@ -676,7 +676,7 @@ describe("Clean", () => {
       JSON.stringify({
         nbformat: 4,
         nbformat_minor: 5,
-        metadata: { widgets: { state: {} } },
+        metadata: { widgets: { state: {} }, jupyter: { widgets: {} } },
         cells: [
           {
             cell_type: "code",
@@ -715,6 +715,9 @@ describe("Clean", () => {
         cells: Array<{ metadata: Record<string, unknown> }>
       }
       expect(after.metadata.widgets).toBeUndefined()
+      expect(
+        (after.metadata.jupyter as Record<string, unknown> | undefined)?.widgets
+      ).toBeUndefined()
       expect(after.cells[0]?.metadata.widgets).toBeUndefined()
       expect(
         (after.cells[1]?.metadata.jupyter as Record<string, unknown> | undefined)

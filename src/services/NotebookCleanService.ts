@@ -223,16 +223,11 @@ const makeCleanImpl = (
             })
 
             let notebookMetadata = notebook.metadata
-            if (
-              opts.stripWidgetState &&
-              notebookMetadata !== null &&
-              typeof notebookMetadata === "object" &&
-              "widgets" in (notebookMetadata as Record<string, unknown>)
-            ) {
+            if (opts.stripWidgetState && hasWidgetState(notebookMetadata)) {
               removedWidgets++
-              const { widgets: _widgets, ...rest } =
+              notebookMetadata = stripWidget(
                 notebookMetadata as Record<string, unknown>
-              notebookMetadata = rest as NotebookRaw["metadata"]
+              ) as NotebookRaw["metadata"]
             }
             const newNotebook: NotebookRaw = {
               ...notebook,
