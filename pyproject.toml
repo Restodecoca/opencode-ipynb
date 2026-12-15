@@ -9,3 +9,4 @@ only_mutate = [
 pytest_add_cli_args = ["-q"]
 pytest_add_cli_args_test_selection = ["python/tests"]
 mutants_dir = "mutants"
+on_dependency_change = "rerun"
