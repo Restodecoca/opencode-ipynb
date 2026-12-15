@@ -146,7 +146,10 @@ over `pythonPath`. `OPENCODE_IPYNB_OPTIONS` is the exception: it is a
 process-global JSON override that replaces the whole options object. Other
 options are per instance.
 Warm kernels are grouped by plugin scope so two projects cannot share Python
-state.
+state, and each scope is bounded by `warmKernelIdleTimeoutMs` and
+`warmKernelMaxKernels` (idle reaping and LRU eviction skip kernels with
+in-flight requests). `range` and `from` executions reuse the warm kernel too;
+`workingDirectory` remains rejected for warm kernels.
 
 ## Tests and packaging
 
@@ -205,14 +208,17 @@ These are boundary conventions, not conflicting values; conversions happen in
   live-owner retention, stale-lease scavenging, and startup cleanup; materialization
   is still limited to the session directory (the root used by the external `lsp`
   tool).
-- A crash during an active write can leave a hidden `.<base>.<pid>.<hex>.tmp`
-  file next to the target; no startup or diagnostic scavenger matches that
-  pattern, so it remains until manual removal. Diagnostics temp files under
-  nested notebook directories are scavenged on the next diagnostic run rather
-  than only by the top-level startup scan. A crash during sidecar cleanup between
-  the quarantine rename and persisting the lease can leave an unregistered hidden
-  `.tmp` sidecar for manual removal; ordinary restore or lease-write failures
-  retain tracking in the lease or the in-process registry.
+- Startup maintenance scavenges stale active-write temps matching
+  `.<base>.<pid>.<hex>.tmp` across the session directory (bounded depth/entry
+  traversal through pinned directory handles, age > 1 hour, regular files with
+  one link and matching uid where available); fresh temps and non-regular/
+  hardlinked entries are left untouched. Diagnostics temp files under nested
+  notebook directories are scavenged on the next diagnostic run rather than
+  only by the top-level startup scan. Sidecar cleanup pre-registers each planned
+  quarantine path in the own lease before renaming, so a crash between the
+  quarantine rename and final lease write is recovered by the next cleanup; if
+  that journal write itself fails, the cleanup aborts the quarantine with a
+  warning instead of risking an unregistered `.tmp`.
 - Linux process containment requires `unshare` and `setpriv` to be present and
   usable (probed; reported as `containment: none` otherwise); Windows uses a
   helper Job Object (`windows-job`), and macOS descendant cleanup is

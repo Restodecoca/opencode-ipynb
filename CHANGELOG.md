@@ -39,6 +39,21 @@
   list nesting/repeated delimiter runs in attachment expansion, and removed
   quadratic percent-marker bracket scanning plus Python octal/Unicode parsing
   gaps.
+- Warm kernels now have configurable idle-timeout reaping and per-scope LRU
+  limits (`warmKernelIdleTimeoutMs`, `warmKernelMaxKernels`), and `ipynb_run`
+  `range`/`from` reuse the warm kernel while busy kernels are never evicted.
+- Missing-target lock resolution performs one `realpath` attempt instead of
+  spinning `setImmediate` retries; remaining CPU-bound performance budgets use
+  CPU time via `process.cpuUsage()` to avoid coverage/scheduling flakes.
+- Extended Stryker mutation testing to paths, fs-errors, and json-patch-failure
+  (94% score), configured mutmut to rerun on dependency changes, raised `src/`
+  coverage through targeted error/platform tests, and added conditional Windows
+  NTFS junction and macOS case-insensitive alias coverage.
+- Startup maintenance now scavenges stale active-write `.<base>.<pid>.<hex>.tmp`
+  files through bounded pinned-directory traversal with age/uid/link/regular-file
+  safety checks and warnings; sidecar cleanup durably pre-registers planned
+  quarantine paths before rename so a crash between rename and lease update is
+  recovered on the next cleanup, and aborts with a warning if journaling fails.
 - Removed test-only hooks and runner-level monkeypatch facades from production
   code; tests patch modules or use dependency injection explicitly.
 - Windows native addon support now builds with MSVC, uses relative

@@ -160,12 +160,15 @@ read `process.env` for options inside tools/services.
 
 ## Mutation testing
 
-- `stryker.config.json` targets `src/utils/execution-order.ts` with the command
-  runner and the 75% break threshold; the remaining two mutants are behavior-
-  preserving guards (out-of-range cell filtering and a number/undefined
-  comparison that is false in JavaScript).
+- `stryker.config.json` mutates `src/utils/execution-order.ts`,
+  `src/utils/paths.ts`, `src/utils/fs-errors.ts`, and
+  `src/utils/json-patch-failure.ts` (159 mutants, 75% break threshold) with
+  targeted tests; the surviving execution-order mutants are behavior-preserving
+  guards (out-of-range cell filtering and a number/undefined comparison that is
+  false in JavaScript).
 - `pyproject.toml` configures `mutmut` for the Python helper's pure output,
-  protocol, and validation modules; `python/tests/test_ipynb_helper.py` is the
+  protocol, and validation modules and reruns on dependency changes
+  (`on_dependency_change = "rerun"`); `python/tests/test_ipynb_helper.py` is the
   pytest oracle. `python/requirements-mutation.txt` pins `mutmut`/`pytest`.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
   below the 75% threshold or when any mutant has no covering test.
@@ -284,14 +287,14 @@ The cases below announce themselves explicitly rather than staying silent:
 
 ### Known limitations
 
-- **Kernel caches are per scope, not LRU-bounded.** One kernel manager (and one
-  live kernel) exists per session directory and notebook path, and both are
-  released when the plugin's dispose runs (`disposeSharedKernelManager`,
-  `disposeAll`). A long-lived host that creates many sessions without ever
-  unloading the plugin accumulates them; a measured 200-notebook probe showed
-  no fd, child-process or listener growth, so this is a policy gap rather than
-  a leak. Bounding it would need an idle-kernel reaper, which changes when a
-  warm kernel disappears and is deliberately not done here.
+- **Warm-kernel lifecycle is bounded per scope.** Each plugin scope shares warm
+  kernels up to `warmKernelMaxKernels` (default 8) and reaps idle kernels after
+  `warmKernelIdleTimeoutMs` (default 30 minutes); busy kernels are never evicted
+  and `dispose`/`retire` still tear down every kernel.
+- **Startup recovery bounds.** Active-write temp scavenging is conservative
+  (older than 1 hour, regular one-link files with matching uid, pinned
+  traversal bounded to depth 16 and 10,000 entries); deeper/larger trees warn
+  and leave remaining files for manual cleanup.
 - **Write-path memory.** A one-cell edit in a 17 MB / 64k-cell notebook
   measured 91-231 MB RSS and 421-585 ms over eighteen runs on this machine.
   Array nodes store item spans and only materialize the child nodes for the

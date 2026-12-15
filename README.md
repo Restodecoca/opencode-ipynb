@@ -311,6 +311,8 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
            "defaultTimeoutMs": 120000,
            "defaultMaxOutputChars": 6000,
            "warmKernel": false,
+           "warmKernelIdleTimeoutMs": 1800000,
+           "warmKernelMaxKernels": 8,
            "allowOutsideWorktree": false
          }
        }
@@ -323,7 +325,9 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
    - `preferUv` (boolean, default `true`): the doctor and the Python service prefer `uv pip install` over `pip install` in their suggestions.
    - `defaultTimeoutMs` (number, default `120000`): timeout in milliseconds for `ipynb_run`.
    - `defaultMaxOutputChars` (number, default `6000`): fallback for `ipynb_read`, `ipynb_outputs read`, and `ipynb_run` when the user does not pass `maxOutputChars`.
-   - `warmKernel` (boolean, default `false`): keep a long-lived Python subprocess per notebook path for faster repeated `ipynb_run mode=all` / `mode=cell` calls. Manage it with `ipynb_kernel`.
+   - `warmKernel` (boolean, default `false`): keep a long-lived Python subprocess per notebook path for faster repeated `ipynb_run` calls in `mode=all`, `cell`, `range`, or `from`. Manage it with `ipynb_kernel`.
+   - `warmKernelIdleTimeoutMs` (number, default `1800000`): shut down an unused warm kernel after this idle timeout; busy kernels are not reaped.
+   - `warmKernelMaxKernels` (number, default `8`): maximum live warm kernels per plugin scope; least-recently-used idle kernels are evicted when exceeded.
    - `lspDiagnostics` (boolean, default `true`): after `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_create`, or `ipynb_import`, run pyright on the notebook's virtual Python document and append errors to the tool result. Set `false` to disable the extra pass.
    - `pyrightPath` (string, default `pyright`): pyright executable for the diagnostics pass. Use an absolute path if pyright is not on `PATH`.
    - `diagnosticsTimeoutMs` (number, default `15000`): timeout for the diagnostics pass.
@@ -355,10 +359,10 @@ It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missin
 - The package ships prebuilt native N-API filesystem addons only under platform-tagged paths: Linux x64/arm64 (manylinux_2_28-compatible), macOS 11.0+ universal x64/arm64, and Windows x64. Windows arm64 and other platforms are intentionally unsupported; the loader resolves only the matching platform-tagged path (no untagged root fallback) and reports unsupported platforms clearly. If the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare`/`setpriv` (probed and reported by `ipynb_doctor`); Windows uses a Job Object; macOS descendant cleanup is best-effort because the OS has no unprivileged equivalent.
 - Python execution depends on the user's local Python/Jupyter environment. The plugin diagnoses missing packages but never installs them.
 - Attachment expansion skips cells over 300,000 characters/10,000 lines or with extreme delimiter/link markers and returns them unchanged rather than risking unbounded parser work.
-- Warm kernels are intentionally limited to `ipynb_run mode=all` and `mode=cell`; `range`, `from`, and `env` use one-shot helper processes.
+- Warm kernels are bounded per plugin scope by `warmKernelIdleTimeoutMs` and `warmKernelMaxKernels` (LRU eviction skips busy kernels). `ipynb_repro` environment reports and one-shot execution paths remain separate; warm kernels still reject `workingDirectory`.
 - Large notebooks and rich outputs are truncated in tool responses to protect context. When `ipynb_run save=true` completes successfully, the executed code cells write their nbformat outputs to disk; a failed run returns its error without writing partial results.
 - `allowOutsideWorktree` is a power-user escape hatch. Keep it disabled unless you explicitly need cross-worktree notebook access. Enabling it also bypasses the host's `external_directory` deny rules for plugin tools; restrict the plugin tools themselves if that matters.
-- `ipynb_run` `workingDirectory` controls the one-shot helper process, not the notebook cell cwd; nbclient always runs cells in the notebook directory. Warm kernels reject any non-undefined `workingDirectory`.
+- `ipynb_run` `workingDirectory` controls the one-shot helper process, not the notebook cell cwd; nbclient always runs cells in the notebook directory. Warm kernels reject any non-undefined `workingDirectory` so a shared kernel cannot silently change its working directory.
 
 ## Examples
 
