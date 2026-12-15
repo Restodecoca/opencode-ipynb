@@ -576,6 +576,39 @@ describe("CI release gates", () => {
     expect(read("scripts/build-native.mjs")).toContain("-mmacosx-version-min=")
   })
 
+  it("resolves the addon from the package root without probing parent node_modules", () => {
+    const dir = temporaryRoot()
+    try {
+      const packageRoot = path.join(dir, "node_modules", "opencode-ipynb")
+      const distDir = path.join(packageRoot, "dist")
+      fs.mkdirSync(distDir, { recursive: true })
+      fs.writeFileSync(path.join(packageRoot, "package.json"), JSON.stringify({ name: "opencode-ipynb" }))
+      const modulePath = path.join(distDir, "native-fs-addon.ts")
+      fs.copyFileSync(path.join(root, "src", "utils", "native-fs-addon.ts"), modulePath)
+      const tag =
+        process.platform === "darwin"
+          ? "darwin"
+          : `${process.platform}-${process.arch}`
+      const built = path.join(root, "native", "build", tag, "opencode_ipynb_native.node")
+      expect(fs.existsSync(built)).toBe(true)
+      const fakeParent = path.join(dir, "node_modules", "native", "build", tag)
+      fs.mkdirSync(fakeParent, { recursive: true })
+      fs.copyFileSync(built, path.join(fakeParent, "opencode_ipynb_native.node"))
+      const result = spawnSync(
+        bun,
+        [
+          "-e",
+          `const { pathToFileURL } = await import("node:url"); const mod = await import(pathToFileURL(${JSON.stringify(modulePath)}).href); mod.nativeFileSystem();`
+        ],
+        { cwd: root, encoding: "utf8" }
+      )
+      expect(result.status).not.toBe(0)
+      expect(String(result.stderr)).toContain("native filesystem addon is not built")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("audits dependencies and configures Dependabot", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const security = ci.jobs.security.steps as Array<{ run?: string }>

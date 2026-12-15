@@ -92,6 +92,9 @@ import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
 import { createRequire } from "node:module"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 const nativeRequire = createRequire(import.meta.url)
 const nativeAddon = nativeRequire(${JSON.stringify(path.join(installed, hostNative.path))})
 assert.equal(typeof nativeAddon.openDir, "function")
@@ -117,7 +120,45 @@ assert.deepEqual(mapper.toCellPosition(0, 1), { cellIndex: 0, line: 0, character
 assert.equal(typeof sanitizeNotebookText(document), "string")
 assert.equal(NotebookRpc.id, "opencode-ipynb")
 assert.equal(typeof NotebookRpc.methods.document, "object")
-console.log("tarball-smoke: root, lsp, rpc and server.js imports passed")
+const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-smoke-"))
+const savedTmp = {
+  TMPDIR: process.env.TMPDIR,
+  TEMP: process.env.TEMP,
+  TMP: process.env.TMP
+}
+process.env.TMPDIR = workdir
+process.env.TEMP = workdir
+process.env.TMP = workdir
+const context = {
+  location: { directory: workdir, project: { directory: workdir } },
+  options: { lspDiagnostics: false },
+  permission: { assert: async () => {} },
+  session: { get: async () => ({ location: { directory: workdir } }) },
+  rpc: {
+    register: async () => ({
+      dispose: async () => {},
+      events: { emit: async () => {} }
+    })
+  },
+  tool: {
+    transform: async (callback) => {
+      callback({ add: () => {}, namespace: () => {} })
+      return { dispose: async () => {} }
+    },
+    hook: async () => ({ dispose: async () => {} })
+  }
+}
+const cleanup = await plugin.setup(context)
+try {
+  await cleanup()
+} finally {
+  for (const key of ["TMPDIR", "TEMP", "TMP"]) {
+    if (savedTmp[key] === undefined) delete process.env[key]
+    else process.env[key] = savedTmp[key]
+  }
+  fs.rmSync(workdir, { recursive: true, force: true })
+}
+console.log("tarball-smoke: root, lsp, rpc, server.js and bundled native loader passed")
 `
   )
   execFileSync(process.execPath, [path.join(consumer, "smoke.mjs")], {

@@ -115,8 +115,9 @@ job, or a documented disposition.
   x64). Each build job verifies the binary format/architecture and loads the
   host artifact; prepack validates ELF/PE machines and Mach-O universal slices
   plus deployment targets, checks the packed file set excludes untagged addons,
-  and the tarball smoke test loads the installed host platform-tagged addon. The
-  local prepack path validates and exercises the host addon.
+  and the tarball smoke test loads the installed host platform-tagged addon and
+  runs plugin setup/cleanup through the packaged loader. The local prepack path
+  validates and exercises the host addon.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the

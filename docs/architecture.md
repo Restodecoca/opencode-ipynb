@@ -205,8 +205,9 @@ These are boundary conventions, not conflicting values; conversions happen in
   live-owner retention, stale-lease scavenging, and startup cleanup; materialization
   is still limited to the session directory (the root used by the external `lsp`
   tool).
-- A crash during an active write can still leave a hidden temp file until the
-  next startup/diagnostic cleanup or manual removal; diagnostics temp files under
+- A crash during an active write can leave a hidden `.<base>.<pid>.<hex>.tmp`
+  file next to the target; no startup or diagnostic scavenger matches that
+  pattern, so it remains until manual removal. Diagnostics temp files under
   nested notebook directories are scavenged on the next diagnostic run rather
   than only by the top-level startup scan. A crash during sidecar cleanup between
   the quarantine rename and persisting the lease can leave an unregistered hidden
