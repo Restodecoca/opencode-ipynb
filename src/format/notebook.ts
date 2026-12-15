@@ -176,6 +176,14 @@ const findQuotedEnd = (text: string, start: number): number | undefined => {
   return undefined
 }
 
+const isQuoteStart = (text: string, index: number): boolean => {
+  const char = text[index]
+  if (char !== '"' && char !== "'") return false
+  if (index === 0) return true
+  const previous = text[index - 1]!
+  return /\s/.test(previous) || "=([{,:".includes(previous)
+}
+
 const skipQuotedString = (text: string, start: number): number =>
   findQuotedEnd(text, start) ?? text.length
 
@@ -189,7 +197,7 @@ const findBalancedEnd = (
   let index = start
   while (index < text.length) {
     const char = text[index]!
-    if (char === '"' || char === "'") {
+    if (isQuoteStart(text, index)) {
       const end = findQuotedEnd(text, index)
       if (end !== undefined) {
         index = end
@@ -227,7 +235,7 @@ const findPercentTypeBrackets = (
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
-    if (char === '"' || char === "'") {
+    if (isQuoteStart(remainder, index)) {
       const end = findQuotedEnd(remainder, index)
       if (end !== undefined) {
         index = end
@@ -380,7 +388,8 @@ const parsePercentJsonObject = (raw: string): Record<string, unknown> => {
   }
 }
 
-const looksLikeJsonObject = (raw: string): boolean => /^\{\s*(?:"|\})/.test(raw)
+const looksLikeJsonObject = (raw: string): boolean =>
+  /^\{\s*"(?:[^"\\]|\\.)*"\s*:/.test(raw)
 
 const parsePercentMarkerMetadata = (
   remainder: string
@@ -389,7 +398,7 @@ const parsePercentMarkerMetadata = (
   let index = 0
   while (index < remainder.length) {
     const char = remainder[index]!
-    if (char === '"' || char === "'") {
+    if (isQuoteStart(remainder, index)) {
       const end = findQuotedEnd(remainder, index)
       if (end !== undefined) {
         index = end

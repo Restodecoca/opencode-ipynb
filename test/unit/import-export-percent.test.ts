@@ -126,6 +126,24 @@ describe("Jupytext percent format", () => {
     expect(
       parsePercentNotebook("# %% {config} example [markdown]\n# hi\n")
     ).toEqual([{ cell_type: "markdown", source: "hi" }])
+    expect(
+      parsePercentNotebook("# %% Bob's [markdown] cat's\n# hi\n")
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
+    expect(
+      parsePercentNotebook('# %% It\'s a demo name="x" isn\'t it\ny = 1\n')
+    ).toEqual([
+      { cell_type: "code", source: "y = 1", metadata: { name: "x" } }
+    ])
+    expect(
+      parsePercentNotebook(
+        '# %% Bob\'s {"tags": ["x"]} cat\'s\nx = 1\n'
+      )
+    ).toEqual([
+      { cell_type: "code", source: "x = 1", metadata: { tags: ["x"] } }
+    ])
+    expect(
+      parsePercentNotebook('# %% { "My Title" } example [markdown]\n# hi\n')
+    ).toEqual([{ cell_type: "markdown", source: "hi" }])
   })
 
   it("keeps brackets in JSON metadata strings out of cell-type selection", () => {
