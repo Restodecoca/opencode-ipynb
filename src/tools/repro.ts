@@ -11,11 +11,11 @@ import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import {
   errorToMessage,
+  NotebookValidationError,
   PermissionDeniedError,
   type NotebookNotFoundError,
   type NotebookNotImplementedError,
   type NotebookParseError,
-  type NotebookValidationError,
   type PathOutsideWorktreeError,
   type PythonRunnerError
 } from "../domain/errors.js"
@@ -34,6 +34,23 @@ import {
 } from "../utils/limits.js"
 import { codeFence } from "../utils/fence.js"
 import type { WarningSink } from "../utils/warnings.js"
+import { isCancelled } from "../utils/abort.js"
+
+const assertNotCancelled = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  Effect.suspend(() =>
+    isCancelled(signal)
+      ? Effect.fail(
+          new NotebookValidationError({
+            message: "the request was cancelled; nothing was changed",
+            filePath,
+            issues: ["the tool call was cancelled by the host"]
+          })
+        )
+      : Effect.void
+  )
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file")
@@ -221,10 +238,12 @@ const run = (
   | PermissionDeniedError
 > =>
   Effect.gen(function* () {
+    yield* assertNotCancelled(signal, input.filePath)
     const abs = yield* services.path.resolve(input.filePath)
     yield* services.path.ensureInsideWorktree(abs)
     yield* services.path.ensureExists(abs)
     const notebook = yield* services.file.read(abs)
+    yield* assertNotCancelled(signal, abs)
     const displayPath = services.path.toDisplay(abs)
 
     let env: EnvReport | undefined
@@ -242,7 +261,12 @@ const run = (
       always: absAliases,
       metadata: { filePath: abs }
     })
-    const probe = yield* services.python.probe({ warningSink })
+    yield* assertNotCancelled(signal, abs)
+    const probe = yield* services.python.probe({
+      warningSink,
+      ...(signal === undefined ? {} : { signal })
+    })
+    yield* assertNotCancelled(signal, abs)
     if (probe.from !== "none") {
       if (
         !pythonInterpreterResources(services.pythonPath).includes(
@@ -256,6 +280,7 @@ const run = (
           always: [probe.pythonPath],
           metadata: { filePath: abs, pythonPath: probe.pythonPath }
         })
+        yield* assertNotCancelled(signal, abs)
       }
       const exit = yield* Effect.exit(
         services.execution.reportEnv(abs, {
@@ -277,6 +302,7 @@ const run = (
           envError = "python helper failed without a structured error"
         }
       }
+      yield* assertNotCancelled(signal, abs)
     }
 
     const reproWarnings = analyzeReproducibility(notebook)
@@ -294,6 +320,7 @@ const run = (
           always: [env.pythonExecutable],
           metadata: { filePath: abs, pythonPath: env.pythonExecutable }
         })
+        yield* assertNotCancelled(signal, abs)
       }
       missingPackageWarnings = yield* analyzeMissingPackagesForPython(
         notebook,
@@ -303,6 +330,7 @@ const run = (
         signal,
         warningSink
       )
+      yield* assertNotCancelled(signal, abs)
     }
 
     const fsHits = detectFilesystemReads(notebook)

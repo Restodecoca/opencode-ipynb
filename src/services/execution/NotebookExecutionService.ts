@@ -25,6 +25,7 @@ import {
   type WarningSink,
   warningFrom
 } from "../../utils/warnings.js"
+import { isCancelled } from "../../utils/abort.js"
 import { runPython } from "./execution-one-shot.js"
 import { truncateRunResponse } from "./execution-truncate.js"
 import {
@@ -98,6 +99,21 @@ export interface ExecutionOptions {
   readonly warningSink?: WarningSink | undefined
 }
 
+const cancelledError = (filePath: string): NotebookValidationError =>
+  new NotebookValidationError({
+    message: "the request was cancelled; nothing was changed",
+    filePath,
+    issues: ["the tool call was cancelled by the host"]
+  })
+
+const assertNotCancelled = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  Effect.suspend(() =>
+    isCancelled(signal) ? Effect.fail(cancelledError(filePath)) : Effect.void
+  )
+
 const makeExecutionImpl = (
   pathSvc: PathServiceShape,
   fileSvc: NotebookFileServiceShape,
@@ -125,6 +141,8 @@ const makeExecutionImpl = (
   return {
     execute: (filePath, request, options) =>
       Effect.gen(function* () {
+        const signal = options?.signal
+        yield* assertNotCancelled(signal, filePath)
         const { record, finish, requestedSink } = makeExecutionResultTracker(
           defaultSink,
           options?.warningSink
@@ -132,6 +150,7 @@ const makeExecutionImpl = (
         const abs = yield* pathSvc.resolve(filePath)
         yield* pathSvc.ensureInsideWorktree(abs)
         yield* pathSvc.ensureExists(abs)
+        yield* assertNotCancelled(signal, abs)
         const stat = yield* Effect.tryPromise({
           try: () => fsp.stat(abs),
           catch: (err) =>
@@ -249,6 +268,7 @@ const makeExecutionImpl = (
               end: request.end
             }
           })
+          yield* assertNotCancelled(signal, abs)
         }
         yield* permSvc.ask({
           kind: "shell",
@@ -267,10 +287,13 @@ const makeExecutionImpl = (
             timeoutMs: request.timeoutMs
           }
         })
+        yield* assertNotCancelled(signal, abs)
 
         const probe = yield* pythonSvc.probe({
-          warningSink: requestedSink
+          warningSink: requestedSink,
+          ...(signal === undefined ? {} : { signal })
         })
+        yield* assertNotCancelled(signal, abs)
         if (probe.from === "none") {
           return yield* new NotebookNotImplementedError({
             message:
@@ -294,10 +317,13 @@ const makeExecutionImpl = (
               mode: request.mode
             }
           })
+          yield* assertNotCancelled(signal, abs)
         }
         const deps = yield* pythonSvc.checkDependencies(probe.pythonPath, {
-          warningSink: requestedSink
+          warningSink: requestedSink,
+          ...(signal === undefined ? {} : { signal })
         })
+        yield* assertNotCancelled(signal, abs)
         const missing = deps.filter((d) => !d.available).map((d) => d.name)
         if (missing.length > 0) {
           return yield* new NotebookNotImplementedError({
@@ -362,6 +388,8 @@ const makeExecutionImpl = (
           }
         }
 
+        yield* assertNotCancelled(signal, abs)
+
         const startTs = Date.now()
         const response = useWarm && kernelManager
           ? yield* kernelManager.execute(
@@ -382,7 +410,7 @@ const makeExecutionImpl = (
               payload,
               workingDirectory,
               request.timeoutMs,
-              options?.signal,
+              signal,
               requestedSink
             )
         const durationMs = Date.now() - startTs

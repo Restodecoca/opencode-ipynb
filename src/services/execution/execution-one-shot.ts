@@ -24,6 +24,7 @@ import {
 } from "../../utils/limits.js"
 import { helperStderrWarnings } from "../../utils/helper-warnings.js"
 import { type WarningSink, warningFrom } from "../../utils/warnings.js"
+import { isCancelled } from "../../utils/abort.js"
 
 export const runPython = (
   pythonPath: string,
@@ -37,8 +38,19 @@ export const runPython = (
   Effect.gen(function* () {
     const result = yield* Effect.tryPromise({
       try: async (signal) => {
+      const isAborted = (): boolean => isCancelled(externalSignal) || signal.aborted
+      if (isAborted()) {
+        throw new Error("python runner aborted")
+      }
       const contained = await resolveContainedCommand(pythonPath, [helperPath])
+      if (isAborted()) {
+        throw new Error("python runner aborted")
+      }
       return new Promise<unknown>((resolve, reject) => {
+        if (isAborted()) {
+          reject(new Error("python runner aborted"))
+          return
+        }
         const notifyWindowsJob = (error: unknown): void => {
           warningSink?.add(
             warningFrom(
@@ -49,6 +61,11 @@ export const runPython = (
           )
         }
         const windowsJob = prepareWindowsJob({ notify: notifyWindowsJob })
+        if (isAborted()) {
+          discardWindowsJob(windowsJob, notifyWindowsJob)
+          reject(new Error("python runner aborted"))
+          return
+        }
         const createChild = () =>
           spawn(
             contained.command,
@@ -99,10 +116,6 @@ export const runPython = (
           cleanup()
           killTree()
           reject(new Error("python runner aborted"))
-        }
-        if (externalSignal?.aborted) {
-          onAbort()
-          return
         }
         externalSignal?.addEventListener("abort", onAbort, { once: true })
         signal.addEventListener("abort", onAbort, { once: true })

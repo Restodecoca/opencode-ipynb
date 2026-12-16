@@ -8,7 +8,8 @@ import {
   formatInspectSummary,
   analyzeMissingPackagesForPython
 } from "../services/NotebookInspectService.js"
-import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
+import { errorToMessage, NotebookValidationError, PermissionDeniedError } from "../domain/errors.js"
+import { isCancelled } from "../utils/abort.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
 import { pythonInterpreterResources } from "../services/python/PythonService.js"
@@ -38,6 +39,22 @@ const args = {
     )
 }
 
+const assertNotCancelled = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  Effect.suspend(() =>
+    isCancelled(signal)
+      ? Effect.fail(
+          new NotebookValidationError({
+            message: "the request was cancelled; nothing was changed",
+            filePath,
+            issues: ["the tool call was cancelled by the host"]
+          })
+        )
+      : Effect.void
+  )
+
 const run = (
   services: NotebookServices,
   input: z.infer<z.ZodObject<typeof args>>,
@@ -45,14 +62,20 @@ const run = (
   warningSink?: WarningSink
 ) =>
   Effect.gen(function* () {
+    yield* assertNotCancelled(signal, input.filePath)
     const summary = yield* services.inspect.inspect(input.filePath, {
       includeMetadata: input.includeMetadata ?? false,
       includeOutputsSummary: input.includeOutputsSummary ?? true,
       maxCells: input.maxCells ?? 200
     })
+    yield* assertNotCancelled(signal, summary.filePath)
     let missingPackageWarnings: ReadonlyArray<string> = []
     if (input.checkMissingPackages === true) {
-      const probe = yield* services.python.probe({ warningSink })
+      const probe = yield* services.python.probe({
+        warningSink,
+        ...(signal === undefined ? {} : { signal })
+      })
+      yield* assertNotCancelled(signal, summary.filePath)
       if (probe.from !== "none") {
         if (
           !pythonInterpreterResources(services.pythonPath).includes(
@@ -66,6 +89,7 @@ const run = (
             always: [probe.pythonPath],
             metadata: { filePath: summary.filePath, pythonPath: probe.pythonPath }
           })
+          yield* assertNotCancelled(signal, summary.filePath)
         }
         missingPackageWarnings = yield* analyzeMissingPackagesForPython(
           summary.notebook,
@@ -75,6 +99,7 @@ const run = (
           signal,
           warningSink
         )
+        yield* assertNotCancelled(signal, summary.filePath)
       }
     }
     return {

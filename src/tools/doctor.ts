@@ -53,6 +53,7 @@ export const ipynbDoctorTool = tool({
           cause: err
         })
       }
+      context.abort.throwIfAborted()
       const resources = pythonInterpreterResources(services.pythonPath)
       const doctor = await runToolEffect(
         services.python.doctor(
@@ -66,7 +67,7 @@ export const ipynbDoctorTool = tool({
                   always: [selected.pythonPath],
                   metadata: { pythonPath: selected.pythonPath }
                 }),
-          { warningSink: context.warningSink }
+          { warningSink: context.warningSink, signal: context.abort }
         )
       )
       const containment = await resolveContainmentMode()

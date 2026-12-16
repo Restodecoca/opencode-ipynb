@@ -15,8 +15,24 @@ import {
 } from "../python/PythonService.js"
 import type { WarningSink } from "../../utils/warnings.js"
 import { warningFrom } from "../../utils/warnings.js"
+import { isCancelled } from "../../utils/abort.js"
 import { runPython } from "./execution-one-shot.js"
 import type { NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
+
+const cancelledError = (filePath: string): NotebookValidationError =>
+  new NotebookValidationError({
+    message: "the request was cancelled; nothing was changed",
+    filePath,
+    issues: ["the tool call was cancelled by the host"]
+  })
+
+const assertNotCancelled = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  Effect.suspend(() =>
+    isCancelled(signal) ? Effect.fail(cancelledError(filePath)) : Effect.void
+  )
 
 export const makeReportEnv = (params: {
   readonly pathSvc: PathServiceShape
@@ -29,10 +45,13 @@ export const makeReportEnv = (params: {
 }): NotebookExecutionServiceShape["reportEnv"] =>
   (filePath, options) =>
     Effect.gen(function* () {
+      const signal = options?.signal
+      yield* assertNotCancelled(signal, filePath)
       const abs = yield* params.pathSvc.resolve(filePath)
       yield* params.pathSvc.ensureInsideWorktree(abs)
       yield* params.pathSvc.ensureExists(abs)
       yield* params.fileSvc.read(abs)
+      yield* assertNotCancelled(signal, abs)
 
       const helperPath = yield* params.pythonSvc.findHelper()
       if (!helperPath) {
@@ -62,12 +81,15 @@ export const makeReportEnv = (params: {
             pythonPath: configuredPython
           }
         })
+        yield* assertNotCancelled(signal, abs)
       }
 
       const reportEnvSink = options?.warningSink ?? params.defaultSink
       const probe = yield* params.pythonSvc.probe({
-        warningSink: reportEnvSink
+        warningSink: reportEnvSink,
+        ...(signal === undefined ? {} : { signal })
       })
+      yield* assertNotCancelled(signal, abs)
       if (probe.from === "none") {
         return yield* new NotebookNotImplementedError({
           message:
@@ -88,6 +110,7 @@ export const makeReportEnv = (params: {
           always: absAliases,
           metadata: { filePath: abs, pythonPath: probe.pythonPath }
         })
+        yield* assertNotCancelled(signal, abs)
       }
       const envTimeout = options?.timeoutMs ?? Math.max(30_000, params.defaultTimeoutMs)
       const envParsed = RunRequestSchema.safeParse({
@@ -115,6 +138,7 @@ export const makeReportEnv = (params: {
         }
       })
       yield* params.pathSvc.ensureInsideWorktree(envRealPath)
+      yield* assertNotCancelled(signal, abs)
       const payload: RunRequest = {
         ...envParsed.data,
         filePath: envRealPath
@@ -125,7 +149,7 @@ export const makeReportEnv = (params: {
         payload,
         undefined,
         envTimeout,
-        options?.signal,
+        signal,
         reportEnvSink
       )
       if (!response.env) {

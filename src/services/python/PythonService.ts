@@ -4,6 +4,7 @@ import type { PermissionDeniedError } from "../../domain/errors.js"
 import { type WarningSink, warningFrom } from "../../utils/warnings.js"
 import { checkImport, checkImportsBatch, probeWithFrom, REQUIRED_DEPS } from "./python-probe.js"
 import { buildSuggestions, findHelper, pythonInterpreterResources } from "./python-runtime.js"
+import { isCancelled } from "../../utils/abort.js"
 export { findHelper, pythonInterpreterResources }
 export { helperSpawnEnv, kernelEnvOverrides, pathPythonCandidates } from "./python-runtime.js"
 export { REQUIRED_DEPS } from "./python-probe.js"
@@ -38,6 +39,7 @@ export interface PythonServiceOptions {
 
 export interface ProbeOptions {
   readonly warningSink?: WarningSink | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface PythonServiceShape {
@@ -105,14 +107,23 @@ const makePythonImpl = (
     ]
   }
 
+  const abortedProbe = (): PythonProbeResult => ({
+    pythonPath: opts.pythonPath ?? "python",
+    version: "unknown",
+    executable: opts.pythonPath ?? "python",
+    from: "none"
+  })
+
   const probeAll = async (
-    warningSink?: WarningSink
+    warningSink?: WarningSink,
+    signal?: AbortSignal
   ): Promise<PythonProbeResult[]> => {
+    if (isCancelled(signal)) return []
     const specs = selectedSpecs()
     const list = (
       await Promise.all(
         specs.map((spec) =>
-          probeWithFrom(spec.executable, spec.from, undefined, warningSink)
+          probeWithFrom(spec.executable, spec.from, undefined, warningSink, signal)
         )
       )
     ).filter((item): item is PythonProbeResult => item !== null)
@@ -151,6 +162,8 @@ const makePythonImpl = (
   const probe = (options?: ProbeOptions): Effect.Effect<PythonProbeResult, never> =>
     Effect.gen(function* () {
       const sink = options?.warningSink
+      const signal = options?.signal
+      if (isCancelled(signal)) return abortedProbe()
       const now = Date.now()
       if (
         probed &&
@@ -168,6 +181,7 @@ const makePythonImpl = (
       }
       const specs = selectedSpecs()
       for (const attempt of specs) {
+        if (isCancelled(signal)) return abortedProbe()
         const found = yield* Effect.promise(() =>
           probeWithFrom(
             attempt.executable,
@@ -175,9 +189,11 @@ const makePythonImpl = (
             (reason) => {
               configuredProbeFailure = reason
             },
-            sink
+            sink,
+            signal
           )
         )
+        if (isCancelled(signal)) return abortedProbe()
         if (found) {
           configuredProbeFailure = undefined
           selectedProbe = found
@@ -186,6 +202,7 @@ const makePythonImpl = (
           return found
         }
       }
+      if (isCancelled(signal)) return abortedProbe()
       if (specs.length === 0) {
         configuredProbeFailure =
           "the configured path is not an absolute interpreter or PATH name"
@@ -205,11 +222,14 @@ const makePythonImpl = (
     options?: ProbeOptions
   ): Effect.Effect<ReadonlyArray<PythonProbeResult>, never> =>
     Effect.gen(function* () {
+      const signal = options?.signal
+      if (isCancelled(signal)) return candidates
       if (!probed || Date.now() - candidatesCheckedAt >= PROBE_TTL_MS) {
-        candidates.length = 0
         const fresh = yield* Effect.promise(() =>
-          probeAll(options?.warningSink)
+          probeAll(options?.warningSink, signal)
         )
+        if (isCancelled(signal)) return candidates
+        candidates.length = 0
         candidates.push(...fresh)
         candidatesCheckedAt = Date.now()
         probed = true
@@ -226,16 +246,25 @@ const makePythonImpl = (
 
   const checkDeps = (
     pythonPath: string,
-    warningSink?: WarningSink
+    warningSink?: WarningSink,
+    signal?: AbortSignal
   ): Effect.Effect<ReadonlyArray<DependencyCheck>, never> =>
     Effect.promise(async () => {
+      if (isCancelled(signal)) {
+        return REQUIRED_DEPS.map((name) => ({
+          name,
+          available: false,
+          detail: "aborted"
+        }))
+      }
       const cached = depsCache.get(pythonPath)
       if (cached && Date.now() - cached.checkedAt < DEPS_TTL_MS) {
         return cached.results
       }
       const results = await Promise.all(
-        REQUIRED_DEPS.map((m) => checkImport(pythonPath, m, warningSink))
+        REQUIRED_DEPS.map((m) => checkImport(pythonPath, m, warningSink, signal))
       )
+      if (isCancelled(signal)) return results
       depsCache.set(pythonPath, { checkedAt: Date.now(), results })
       if (depsCache.size > 32) {
         let oldest: string | undefined
@@ -267,7 +296,11 @@ const makePythonImpl = (
         yield* beforeDependencies(selected)
       }
       const deps = selected
-        ? yield* checkDeps(selected.pythonPath, options?.warningSink)
+        ? yield* checkDeps(
+            selected.pythonPath,
+            options?.warningSink,
+            options?.signal
+          )
         : (REQUIRED_DEPS.map((name) => ({ name, available: false, detail: "no python selected" })) as ReadonlyArray<DependencyCheck>)
       const helper = yield* findHelperEff()
       const draft: Omit<PythonDoctor, "suggestions"> = {
@@ -284,9 +317,11 @@ const makePythonImpl = (
     probe,
     candidates: allCandidates,
     checkDependencies: (pythonPath, options) =>
-      checkDeps(pythonPath, options?.warningSink),
+      checkDeps(pythonPath, options?.warningSink, options?.signal),
     checkImport: (pythonPath, module, options) =>
-      Effect.promise(() => checkImport(pythonPath, module, options?.warningSink)),
+      Effect.promise(() =>
+        checkImport(pythonPath, module, options?.warningSink, options?.signal)
+      ),
     checkImports: (pythonPath, modules, signal, options) =>
       Effect.promise(() =>
         checkImportsBatch(pythonPath, modules, signal, options?.warningSink)

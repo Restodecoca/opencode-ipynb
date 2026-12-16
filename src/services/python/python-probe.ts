@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import * as os from "node:os"
 import { killProcessTree } from "../../utils/process/process-tree.js"
 import { type WarningSink, warningFrom } from "../../utils/warnings.js"
+import { isCancelled } from "../../utils/abort.js"
 import type { DependencyCheck, PythonProbeResult } from "./PythonService.js"
 
 const MAX_PROBE_STDOUT_BYTES = 8 * 1024 * 1024
@@ -28,9 +29,14 @@ const killProbeTree = (
 const probeOnce = (
   executable: string,
   onFailure?: (reason: string) => void,
-  warningSink?: WarningSink
+  warningSink?: WarningSink,
+  signal?: AbortSignal
 ): Promise<PythonProbeResult | null> =>
   new Promise((resolve) => {
+    if (isCancelled(signal)) {
+      resolve(null)
+      return
+    }
     const child = spawn(
       executable,
       ["-E", "-c", "import sys; print(sys.executable); print(sys.version.split()[0])"],
@@ -45,12 +51,27 @@ const probeOnce = (
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
+    let timer: NodeJS.Timeout | undefined
+    let settled = false
+    const settle = (value: PythonProbeResult | null): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      resolve(value)
+    }
     const kill = (): void => killProbeTree(child, warningSink)
-    const timer = setTimeout(() => {
+    const onAbort = (): void => {
+      kill()
+      settle(null)
+    }
+    timer = setTimeout(() => {
       kill()
       onFailure?.(`timed out after ${PROBE_TIMEOUT_MS}ms`)
-      resolve(null)
+      settle(null)
     }, PROBE_TIMEOUT_MS)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (isCancelled(signal)) onAbort()
     child.stdout.on("data", (chunk: Buffer) => {
       if (stdoutBytes >= MAX_PROBE_STDOUT_BYTES) return
       const take = chunk.subarray(0, MAX_PROBE_STDOUT_BYTES - stdoutBytes)
@@ -64,26 +85,24 @@ const probeOnce = (
       stderrChunks.push(take)
     })
     child.on("error", (error) => {
-      clearTimeout(timer)
       const code = (error as NodeJS.ErrnoException).code
       onFailure?.(code ?? error.message)
-      resolve(null)
+      settle(null)
     })
     child.on("close", (code) => {
-      clearTimeout(timer)
       if (code !== 0) {
         const stderr = Buffer.concat(stderrChunks).toString("utf8").trim()
         onFailure?.(
           stderr.split(/\r?\n/).filter(Boolean).at(-1) ?? `exited with code ${code}`
         )
-        resolve(null)
+        settle(null)
         return
       }
       const out = Buffer.concat(stdoutChunks).toString("utf8").trim()
       const lines = out.split(/\r?\n/)
       const exe = lines[0] ?? executable
       const version = lines[1] ?? "?"
-      resolve({ pythonPath: exe, version, executable, from: "path-python" })
+      settle({ pythonPath: exe, version, executable, from: "path-python" })
     })
   })
 
@@ -91,9 +110,11 @@ export const probeWithFrom = async (
   executable: string,
   from: PythonProbeResult["from"],
   onFailure?: (reason: string) => void,
-  warningSink?: WarningSink
+  warningSink?: WarningSink,
+  signal?: AbortSignal
 ): Promise<PythonProbeResult | null> => {
-  const result = await probeOnce(executable, onFailure, warningSink)
+  if (isCancelled(signal)) return null
+  const result = await probeOnce(executable, onFailure, warningSink, signal)
   if (!result) return null
   return { ...result, from }
 }
@@ -101,9 +122,14 @@ export const probeWithFrom = async (
 export const checkImport = (
   pythonPath: string,
   module: string,
-  warningSink?: WarningSink
+  warningSink?: WarningSink,
+  signal?: AbortSignal
 ): Promise<DependencyCheck> =>
   new Promise((resolve) => {
+    if (isCancelled(signal)) {
+      resolve({ name: module, available: false, detail: "aborted" })
+      return
+    }
     const child = spawn(
       pythonPath,
       [
@@ -135,12 +161,27 @@ except Exception:
     const stderrChunks: Buffer[] = []
     let stdoutBytes = 0
     let stderrBytes = 0
+    let timer: NodeJS.Timeout | undefined
+    let settled = false
+    const settle = (value: DependencyCheck): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      resolve(value)
+    }
     const kill = (): void =>
       killProbeTree(child, warningSink, "killing the Python import probe")
-    const timer = setTimeout(() => {
+    const onAbort = (): void => {
       kill()
-      resolve({ name: module, available: false, detail: "timeout" })
+      settle({ name: module, available: false, detail: "aborted" })
+    }
+    timer = setTimeout(() => {
+      kill()
+      settle({ name: module, available: false, detail: "timeout" })
     }, PROBE_TIMEOUT_MS)
+    signal?.addEventListener("abort", onAbort, { once: true })
+    if (isCancelled(signal)) onAbort()
     child.stdout.on("data", (chunk: Buffer) => {
       if (stdoutBytes >= MAX_PROBE_STDOUT_BYTES) return
       const take = chunk.subarray(0, MAX_PROBE_STDOUT_BYTES - stdoutBytes)
@@ -154,17 +195,15 @@ except Exception:
       stderrChunks.push(take)
     })
     child.on("error", (err) => {
-      clearTimeout(timer)
-      resolve({ name: module, available: false, detail: err.message })
+      settle({ name: module, available: false, detail: err.message })
     })
     child.on("close", (code) => {
-      clearTimeout(timer)
       if (code === 0) {
         const version = Buffer.concat(stdoutChunks).toString("utf8").trim() || "ok"
-        resolve({ name: module, available: true, detail: version })
+        settle({ name: module, available: true, detail: version })
       } else {
         const err = Buffer.concat(stderrChunks).toString("utf8").trim().split("\n").slice(-1)[0] ?? "missing"
-        resolve({ name: module, available: false, detail: err })
+        settle({ name: module, available: false, detail: err })
       }
     })
   })
@@ -351,7 +390,7 @@ export const checkImportsBatch = async (
       byName.get(name) ?? {
         name,
         available: false,
-        detail: signal?.aborted === true ? "aborted" : "not checked"
+        detail: isCancelled(signal) ? "aborted" : "not checked"
       }
   )
 }
