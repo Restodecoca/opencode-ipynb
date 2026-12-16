@@ -1787,7 +1787,6 @@ EOF
     const pyrightPath = path.join(locked, "fake-pyright")
     fs.writeFileSync(pyrightPath, "#!/bin/sh\necho '{}'\n", "utf8")
     fs.chmodSync(pyrightPath, 0o755)
-    fs.chmodSync(locked, 0o000)
     const captured: CapturedTool[] = []
     const permissionCalls: PermissionCall[] = []
     const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
@@ -1803,6 +1802,7 @@ EOF
     }
     const cleanup = await plugin.setup(context as never)
     try {
+      fs.chmodSync(locked, 0o000)
       const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
       const result: { content: string; metadata: Record<string, unknown> } = {
         content: "Edited",
