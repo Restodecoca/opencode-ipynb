@@ -1,17 +1,17 @@
 import type { ToolAttachment } from "../tool.js"
 
-const EXTENSION_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/gif": "gif",
-  "image/svg+xml": "svg",
-  "image/webp": "webp",
-  "image/bmp": "bmp"
-}
+const EXTENSION_BY_MIME = new Map<string, string>([
+  ["image/png", "png"],
+  ["image/jpeg", "jpg"],
+  ["image/jpg", "jpg"],
+  ["image/gif", "gif"],
+  ["image/svg+xml", "svg"],
+  ["image/webp", "webp"],
+  ["image/bmp", "bmp"]
+])
 
 export const pickExtensionForMime = (mime: string): string | undefined => {
-  return EXTENSION_BY_MIME[mime.toLowerCase()]
+  return EXTENSION_BY_MIME.get(mime.toLowerCase())
 }
 
 export const formatAttachment = (

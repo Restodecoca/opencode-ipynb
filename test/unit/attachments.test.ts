@@ -41,6 +41,20 @@ describe("pickExtensionForMime", () => {
     expect(pickExtensionForMime("IMAGE/PNG")).toBe("png")
     expect(pickExtensionForMime("text/plain")).toBeUndefined()
   })
+
+  it("does not resolve inherited object properties as extensions", () => {
+    for (const mime of [
+      "constructor",
+      "toString",
+      "__proto__",
+      "hasOwnProperty",
+      "valueOf",
+      "prototype"
+    ]) {
+      expect(pickExtensionForMime(mime)).toBeUndefined()
+      expect(formatAttachment(mime, "payload").filename).toBe("image")
+    }
+  })
 })
 
 describe("formatAttachment", () => {
