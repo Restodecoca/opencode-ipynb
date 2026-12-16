@@ -375,7 +375,17 @@ describe("segmented Markdown attachment expansion", () => {
       "- <div>\npara\n  ```\n\n![x](attachment:x.png)\n",
       "- <span>\npara\n  ```\n\n![x](attachment:x.png)\n",
       "- <!DOCTYPE\npara\n  ```\n\n![x](attachment:x.png)\n",
-      "- <!--\npara\n  ```\n\n![x](attachment:x.png)\n"
+      "- <!--\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "+\n\n   ```\n\n![x](attachment:x.png)\n",
+      "* \n\n  ```\n\n![x](attachment:x.png)\n",
+      "- \n\n  ```\n\n![x](attachment:x.png)\n",
+      "2.\n\n   ~~~\n\n![x](attachment:x.png)\n",
+      "- item\n<x a=\"b\">\n```\n\n![z](attachment:z.png)\n",
+      "> quote\n</script>\n  ```\n\n![x](attachment:x.png)\n",
+      "-\t  item\npara\n  ```\n\n![z](attachment:z.png)\n",
+      "-\t   item\npara\n  ```\n\n![z](attachment:z.png)\n",
+      "-\t\titem\npara\n  ```\n\n![z](attachment:z.png)\n",
+      "-\t    item\npara\n  ```\n\n![z](attachment:z.png)\n"
     ]
     for (const snippet of snippets) {
       const smallCalls: string[] = []
@@ -400,6 +410,9 @@ describe("segmented Markdown attachment expansion", () => {
       '<x a b>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n',
       '<x a="v" c d>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n',
       '<x a=b/ >\n~~~\n\n![x](attachment:x.png)\n',
+      '<x a=/>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n',
+      '<div/ >\n   ```\n\n![x](attachment:x.png)\n',
+      '<div/x>\n   ```\n\n![x](attachment:x.png)\n',
       '<div>\n~~~\n\n![real](attachment:real.png)\n',
       '<span>\n~~~\n\n![real](attachment:real.png)\n'
     ]
@@ -414,5 +427,12 @@ describe("segmented Markdown attachment expansion", () => {
       })
       expect(large, JSON.stringify(snippet)).toBe(`${largeText("a", 299_970)}\n\n${small}`)
     }
+  })
+  it("bounds nested list-marker scanning on one line", () => {
+    const source = "- ".repeat(32_000) + "![x](attachment:x.png)"
+    const started = process.cpuUsage()
+    const rendered = expandMarkdownAttachments(source, (name) => resolve(name))
+    expect(rendered).toBe(source)
+    expect(cpuMsSince(started)).toBeLessThan(2_000)
   })
 })

@@ -110,9 +110,11 @@ and 64 segments are split only at safe top-level block boundaries (a blank line
 followed by a column-0 non-whitespace line) while tracking top-level fenced code
 blocks, HTML block types 1-7, and list/continuation indentation so indented
 list-item fences/HTML openers are not treated as top-level; empty list markers
-and non-paragraph list content are classified, type-6/7 HTML interiors are
-ignored until their terminating blank line, type-7 blocks do not start inside
-paragraphs, and raw-text inline state is threaded across segments. Every segment is revalidated against the same per-segment
+and non-paragraph list content are classified (empty items end at blank lines),
+nested list-marker chains are capped at 512 frames and fail closed, type-6/7
+HTML interiors are ignored until their terminating blank line, type-7 blocks do
+not start inside paragraphs or container lazy continuations, and raw-text
+inline state is threaded across segments. Every segment is revalidated against the same per-segment
 budgets; a maximal greedy segment that exceeds a structural budget falls back
 to earlier valid boundaries; link reference definitions are collected globally
 in source order, each segment is parsed with the existing `mdast`/`micromark`

@@ -48,10 +48,11 @@
   characters, 50,000 lines, and 64 segments split only at top-level blank-line
   block boundaries outside top-level fenced code and HTML block types 1-7
   (never inside indented/list/blockquote continuations or list-item fences;
-  empty list markers and non-paragraph list content are classified, type-6/7
-  HTML interiors are ignored until their terminating blank line, and type-7
-  blocks are not started inside paragraphs), preserve raw-text inline state
-  across segments, revalidate each segment
+  empty list markers and non-paragraph/tab-padded list content are classified,
+  empty items end at blank lines, nested-marker chains are capped at 512 frames
+  (fail-closed), type-6/7 HTML interiors are ignored until their terminating
+  blank line, and type-7 blocks are not started inside paragraphs or container
+  lazy continuations), preserve raw-text inline state across segments, revalidate each segment
   against the per-segment 300,000-character/10,000-line/delimiter/container/
   indent/link/image-marker budgets, fall back to smaller greedy-packed segments
   when a maximal segment exceeds a structural budget, collect link reference

@@ -24,6 +24,7 @@ const CLOSE_BRACKET = 0x5d
 const BACKTICK = 0x60
 const TILDE = 0x7e
 const RAW_HTML_NAMES = ["pre", "script", "style", "textarea"] as const
+const MAX_SEGMENTED_LIST_DEPTH = 512
 const HTML_BLOCK_NAMES = new Set([
   "address",
   "article",
@@ -117,6 +118,7 @@ type BlockState = FenceState | HtmlState | undefined
 interface ListFrame {
   readonly contentIndent: number
   paragraphOpen: boolean
+  hasContent: boolean
   fence: FenceState | undefined
 }
 
@@ -128,6 +130,7 @@ interface LeadingWhitespace {
 interface ListMarker {
   readonly contentIndent: number
   readonly contentIndex: number
+  readonly contentOffsetColumns: number
   readonly hasContent: boolean
   readonly ordered: boolean
   readonly startNumber: number | undefined
@@ -374,7 +377,15 @@ const completeOpenTagLine = (
         }
         index += 1
       }
-      if (index === valueStart) return false
+      if (index === valueStart) {
+        if (
+          source.charCodeAt(index) === SLASH &&
+          source.charCodeAt(index + 1) === GREATER_THAN
+        ) {
+          continue
+        }
+        return false
+      }
     }
   }
 }
@@ -401,11 +412,14 @@ const htmlBlankOpenAt = (
     index += 1
   }
   const boundaryCode = index < end ? source.charCodeAt(index) : undefined
+  const selfClosing =
+    boundaryCode === SLASH &&
+    source.charCodeAt(index + 1) === GREATER_THAN
   const boundaryValid =
     boundaryCode === undefined ||
     isSpaceCode(boundaryCode) ||
     boundaryCode === GREATER_THAN ||
-    boundaryCode === SLASH
+    selfClosing
   if (HTML_BLOCK_NAMES.has(name) && boundaryValid) return 6
   if (closing) {
     return completeClosingTagFrom(source, index, end) ? 7 : undefined
@@ -652,9 +666,20 @@ const parseListMarker = (
             indentColumns + markerWidth,
             indentColumns + markerWidth + 1
           )
+  const consumedPadding =
+    padColumns > 4 && hasContent
+      ? trailingWhitespaceColumns(
+          source,
+          afterMarker,
+          contentIndex,
+          indentColumns + markerWidth
+        ).columns
+      : effectivePadding
+  const contentOffsetColumns = Math.max(0, consumedPadding - effectivePadding)
   return {
     contentIndent: indentColumns + markerWidth + effectivePadding,
     contentIndex,
+    contentOffsetColumns,
     hasContent,
     ordered,
     startNumber
@@ -666,23 +691,34 @@ const pushListFrames = (
   first: ListMarker,
   end: number,
   listStack: ListFrame[]
-): void => {
+): boolean => {
   let marker: ListMarker | undefined = first
+  let added = 0
   while (marker !== undefined) {
+    added += 1
+    if (added > MAX_SEGMENTED_LIST_DEPTH || listStack.length >= MAX_SEGMENTED_LIST_DEPTH) {
+      return false
+    }
     const frame: ListFrame = {
       contentIndent: marker.contentIndent,
       paragraphOpen: false,
+      hasContent: true,
       fence: undefined
     }
     listStack.push(frame)
     const leading = leadingWhitespace(source, marker.contentIndex, end)
-    if (leading.index >= end || leading.columns >= 4) return
+    const relativeColumns = marker.contentOffsetColumns + leading.columns
+    if (leading.index >= end) {
+      frame.hasContent = false
+      return true
+    }
+    if (relativeColumns >= 4) return true
     const contentStart = leading.index
-    const absoluteIndent = marker.contentIndent + leading.columns
+    const absoluteIndent = marker.contentIndent + relativeColumns
     const fence = fencedOpenAt(source, contentStart, end)
     if (fence !== undefined) {
       frame.fence = fence
-      return
+      return true
     }
     if (
       htmlOpenAt(source, contentStart, end) !== undefined ||
@@ -691,14 +727,15 @@ const pushListFrames = (
       isThematicBreak(source, contentStart, end) ||
       isAtxHeading(source, contentStart, end)
     ) {
-      return
+      return true
     }
     marker = parseListMarker(source, contentStart, end, absoluteIndent)
     if (marker === undefined) {
       frame.paragraphOpen = true
-      return
+      return true
     }
   }
+  return true
 }
 
 const isBlockStarter = (
@@ -713,7 +750,7 @@ const isBlockStarter = (
   if (code === GREATER_THAN) return true
   if (fencedOpenAt(source, contentStart, end) !== undefined) return true
   if (htmlOpenAt(source, contentStart, end) !== undefined) return true
-  if (htmlBlankOpenAt(source, contentStart, end) !== undefined) return true
+  if (htmlBlankOpenAt(source, contentStart, end) === 6) return true
   if (isThematicBreak(source, contentStart, end)) return true
   if (isAtxHeading(source, contentStart, end)) return true
   return parseListMarker(source, contentStart, end, leading.columns) !== undefined
@@ -758,6 +795,9 @@ const segmentBoundaries = (
     if (blank) {
       if (block === undefined) {
         htmlBlankBlock = false
+        while (listStack.length > 0 && !listStack[listStack.length - 1]!.hasContent) {
+          listStack.pop()
+        }
       }
       previousLineBlank = true
       paragraphOpen = false
@@ -859,6 +899,20 @@ const segmentBoundaries = (
           lineEnd,
           leading.columns
         )
+        const frameFence =
+          relativeIndent <= 3
+            ? fencedOpenAt(source, leading.index, lineEnd)
+            : undefined
+        const frameHtml =
+          relativeIndent <= 3 &&
+          htmlOpenAt(source, leading.index, lineEnd) !== undefined
+        const frameBlankKind =
+          relativeIndent <= 3
+            ? htmlBlankOpenAt(source, leading.index, lineEnd)
+            : undefined
+        const frameBlankOpens =
+          frameBlankKind !== undefined &&
+          (frameBlankKind === 6 || !frame.paragraphOpen)
         if (
           marker !== undefined &&
           (!frame.paragraphOpen ||
@@ -866,24 +920,24 @@ const segmentBoundaries = (
               (!marker.ordered || marker.startNumber === 1)))
         ) {
           frame.paragraphOpen = false
-          pushListFrames(source, marker, lineEnd, listStack)
-        } else if (
-          relativeIndent <= 3 &&
-          fencedOpenAt(source, leading.index, lineEnd) !== undefined
-        ) {
-          frame.fence = fencedOpenAt(source, leading.index, lineEnd)
+          frame.hasContent = true
+          if (!pushListFrames(source, marker, lineEnd, listStack)) return undefined
+        } else if (frameFence !== undefined) {
+          frame.fence = frameFence
           frame.paragraphOpen = false
+          frame.hasContent = true
         } else if (
-          relativeIndent <= 3 &&
-          (htmlOpenAt(source, leading.index, lineEnd) !== undefined ||
-            htmlBlankOpenAt(source, leading.index, lineEnd) !== undefined ||
-            source.charCodeAt(leading.index) === GREATER_THAN ||
-            isThematicBreak(source, leading.index, lineEnd) ||
-            isAtxHeading(source, leading.index, lineEnd))
+          frameHtml ||
+          frameBlankOpens ||
+          source.charCodeAt(leading.index) === GREATER_THAN ||
+          isThematicBreak(source, leading.index, lineEnd) ||
+          isAtxHeading(source, leading.index, lineEnd)
         ) {
           frame.paragraphOpen = false
+          frame.hasContent = true
         } else {
           frame.paragraphOpen = true
+          frame.hasContent = true
         }
         paragraphOpen = false
       }
@@ -921,7 +975,7 @@ const segmentBoundaries = (
         canInterrupt &&
         marker !== undefined
       ) {
-        pushListFrames(source, marker, lineEnd, listStack)
+        if (!pushListFrames(source, marker, lineEnd, listStack)) return undefined
         paragraphOpen = false
       } else if (
         topStart >= 0 &&
@@ -930,7 +984,7 @@ const segmentBoundaries = (
           isAtxHeading(source, topStart, lineEnd) ||
           leading.columns >= 4)
       ) {
-        paragraphOpen = false
+        paragraphOpen = source.charCodeAt(topStart) === GREATER_THAN
       } else if (topStart >= 0) {
         paragraphOpen = true
       }
