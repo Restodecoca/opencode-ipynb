@@ -128,7 +128,7 @@
   focused tests (1,036 mutants, 91.51% score, 75% break threshold), and mutmut
   now mutates six Python helper modules (`env`, `one_shot`, `outputs`,
   `protocol`, `serve_request`, and `validation`) with focused pytest tests
-  including error and boundary paths (1,729 mutants, 1,436 killed / 83.05%,
+  including error and boundary paths (1,779 mutants, 1,457 killed / 81.90%,
   no uncovered mutants, 75% gate); mutmut still reruns on dependency and
   helper-source changes, `test:mutation:python` clears the `mutants/` cache
   before runs, and `scripts/check-mutation.py` verifies every configured
