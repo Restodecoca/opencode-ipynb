@@ -106,7 +106,7 @@ describe("ipynb_doctor interpreter source", () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-blank-"))
       const previousPython = process.env.OPENCODE_IPYNB_PYTHON
       const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
-      process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ pythonPath: "python3" })
+      process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ pythonPath: python3 })
       process.env.OPENCODE_IPYNB_PYTHON = "   "
       try {
         const result = await ipynbDoctorTool.execute(

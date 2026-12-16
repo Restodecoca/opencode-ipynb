@@ -1002,14 +1002,23 @@ describe("LSP integration", () => {
         ]
       })
     fs.writeFileSync(file, notebookText("x = 1"))
-    const fake = path.join(dir, "fake-pyright")
+    const windows = process.platform === "win32"
+    const fake = path.join(dir, windows ? "fake-pyright.cmd" : "fake-pyright")
     const log = path.join(dir, "pyright.log")
-    fs.writeFileSync(
-      fake,
-      `#!/bin/sh\nprintf 'called\\n' >> ${JSON.stringify(log)}\necho '{"generalDiagnostics":[]}'\n`,
-      "utf8"
-    )
-    fs.chmodSync(fake, 0o755)
+    if (windows) {
+      fs.writeFileSync(
+        fake,
+        `@echo off\r\necho called>>"${log.replace(/\\/g, "/")}"\r\necho {"generalDiagnostics":[]}\r\n`,
+        "utf8"
+      )
+    } else {
+      fs.writeFileSync(
+        fake,
+        `#!/bin/sh\nprintf 'called\\n' >> ${JSON.stringify(log)}\necho '{"generalDiagnostics":[]}'\n`,
+        "utf8"
+      )
+      fs.chmodSync(fake, 0o755)
+    }
     const captured: CapturedTool[] = []
     const permissionCalls: PermissionCall[] = []
     const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: dir }
