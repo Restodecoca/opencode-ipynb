@@ -189,6 +189,36 @@ describe("analyzeReproducibility > non-deterministic patterns", () => {
     expect(analyzeReproducibility(npRandom)).not.toContain("cell 0: uses numpy.random without an explicit seed")
   })
 
+  it("does not flag random.seed-like substrings on other identifiers", () => {
+    for (const source of [
+      "import myrandom\nmyrandom.seed(0)",
+      "import foo_random\nfoo_random.seed(0)"
+    ]) {
+      const notebook = buildNotebook([codeCell(source)])
+      const warnings = analyzeReproducibility(notebook)
+      expect(warnings).toEqual([])
+    }
+  })
+
+  it("does not let a my_np.random.seed substring suppress a real np.random warning", () => {
+    const notebook = buildNotebook([
+      codeCell("import my_np\nimport numpy as np\nmy_np.random.seed(0)\nx = np.random.rand(3)")
+    ])
+    const warnings = analyzeReproducibility(notebook)
+    expect(warnings).toContain("cell 0: uses np.random without an explicit seed")
+  })
+
+  it("does not flag seeded numpy.random when seeded with numpy.random.seed", () => {
+    const notebook = buildNotebook([
+      codeCell("import numpy\nnumpy.random.seed(0)\nx = numpy.random.rand(3)")
+    ])
+    const warnings = analyzeReproducibility(notebook)
+    expect(warnings).not.toContain("cell 0: uses numpy.random without an explicit seed")
+    expect(warnings).not.toContain(
+      "cell 0: random.seed is called inside the notebook (deterministic only when re-executed in order)"
+    )
+  })
+
   it("flags time.time, time.sleep, datetime.now, and datetime.today as wall-clock warnings", () => {
     const notebook = buildNotebook([
       codeCell("import time\nt = time.time()"),
