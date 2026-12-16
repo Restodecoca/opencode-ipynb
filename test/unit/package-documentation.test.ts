@@ -77,6 +77,19 @@ describe("package and runtime documentation contract", () => {
     expect(contributing).toContain("test/unit/third-party-notices.test.ts")
   })
 
+  it("keeps install history, example dependency notes, and contributor test notes accurate", () => {
+    const readme = read("README.md")
+    expect(readme).toContain("The V2 line is published from `2.0.0` onward")
+    expect(readme).not.toContain("The V2 line is published from `3.0.0` onward")
+    expect(readme).not.toContain("stdlib-friendly")
+    expect(readme).toContain(
+      "requirements-test.txt   # CI/test deps (-r requirements.txt, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)"
+    )
+    const contributing = read("docs/contributing.md")
+    expect(contributing).not.toContain("`ipynb_create` rejection")
+    expect(contributing).not.toContain("explicit 20 s timeout")
+  })
+
   it("documents ipynb_outputs maxOutputChars and includeImages scope accurately", () => {
     const schema = z.toJSONSchema(z.object(ipynbOutputsTool.args), {
       io: "input"

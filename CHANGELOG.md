@@ -479,9 +479,12 @@ first so it is easy to find.
 - Deeply nested values are refused with the depth limit named (512) instead of
   surfacing a `Maximum call stack size exceeded`.
 - A custom JSON Schema is generated with `additionalProperties: false` and the
-  `ipynb_read` / `ipynb_outputs` argument rules, so a misspelled argument or a
-  call the tool would reject is refused before it runs. A misspelled
-  `clear_outputs` used to be dropped and wiped outputs.
+  tool-specific required-argument alternatives for `ipynb_read`,
+  `ipynb_outputs`, `ipynb_run`, `ipynb_kernel`, and `ipynb_export`, so a
+  misspelled argument or a call missing required mode arguments is refused
+  before it runs. Runtime argument validation remains the final authority for
+  cross-field mode and order rules. A misspelled `clear_outputs` used to be
+  dropped and wiped outputs.
 - `truncateMarkdown` no longer emits a lone surrogate when a budget splits an
   astral character.
 - A value JSON cannot represent (`undefined`, `BigInt`, a cycle) is refused with

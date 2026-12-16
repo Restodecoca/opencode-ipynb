@@ -29,7 +29,7 @@ OpenCode 2.x loads plugins from the `plugins` key. Point OpenCode at a checkout 
 }
 ```
 
-The V2 line is published from `3.0.0` onward, so the versioned form is:
+The V2 line is published from `2.0.0` onward, so the versioned form is:
 
 ```json
 {
@@ -386,7 +386,7 @@ as both documentation and a smoke test for the plugin's read / run /
 export loop:
 
 - [`test/integration/classification/`](./test/integration/classification/) — `LogisticRegression` on `sklearn.datasets.load_iris` (7 cells, no CSV needed).
-- [`test/integration/timeseries/`](./test/integration/timeseries/) — `numpy` moving average over a noisy sine wave (5 cells, stdlib-friendly).
+- [`test/integration/timeseries/`](./test/integration/timeseries/) — `numpy` moving average over a noisy sine wave (5 cells, `numpy` only).
 - [`test/integration/scraping/`](./test/integration/scraping/) — `urllib.request` + `html.parser` fetch of `https://example.com/` (4 cells, stdlib only, graceful `try/except` on network failure).
 
 Each one ships with `outputs: []` and a matching `README.md` that lists
@@ -509,7 +509,7 @@ python/
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
   tests/                  # pytest oracle for the Python mutation suite
   requirements.txt        # runtime execution deps
-  requirements-test.txt   # CI/test deps (pytest, numpy, matplotlib, scikit-learn)
+  requirements-test.txt   # CI/test deps (-r requirements.txt, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)
   requirements-mutation.txt # mutmut + pytest for mutation testing
 test/
   fixtures/               # simple.ipynb, outputs.ipynb, error.ipynb, error-propagation.ipynb, images.ipynb, sales.ipynb, commonmark-spec.json, README.md
