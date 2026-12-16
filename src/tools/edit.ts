@@ -21,7 +21,7 @@ const args = {
 
 export const ipynbEditTool = tool({
   description:
-    "Edit a single cell of a Jupyter Notebook safely (cellIndex is 0-based). Validates before and after, preserves metadata, asks permission before writing, and returns a concise confirmation. For code cells, the default 'auto' mode clears outputs and execution_count when the source changes.",
+    "Edit a single cell of a Jupyter Notebook safely (cellIndex is 0-based). Validates the input notebook, serializes and verifies the atomic write, preserves metadata, asks permission before writing, and returns a concise confirmation. For code cells, the default 'auto' mode clears outputs and execution_count when the source changes.",
   args,
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })

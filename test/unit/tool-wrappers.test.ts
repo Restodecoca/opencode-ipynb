@@ -74,6 +74,14 @@ describe("tool wrappers > happy paths", () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  it("describes write validation without overstating post-write schema validation", () => {
+    for (const description of [ipynbCleanTool.description, ipynbEditTool.description]) {
+      expect(description).toContain("Validates the input notebook")
+      expect(description).toContain("serializes and verifies")
+      expect(description).not.toContain("before and after")
+    }
+  })
+
   it("inspect returns a table and honours includeMetadata", async () => {
     const result = await execute(
       ipynbInspectTool,

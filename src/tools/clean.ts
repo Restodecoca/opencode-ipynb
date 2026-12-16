@@ -33,7 +33,7 @@ const args = {
 
 export const ipynbCleanTool = tool({
   description:
-    "Clean a Jupyter Notebook for Git/review by clearing outputs, execution counts, and widget state. Validates the notebook before and after, asks permission before writing, and returns a summary of what was changed.",
+    "Clean a Jupyter Notebook for Git/review by clearing outputs, execution counts, and widget state. Validates the input notebook, serializes and verifies the atomic write, asks permission before writing, and returns a summary of what was changed.",
   args,
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
