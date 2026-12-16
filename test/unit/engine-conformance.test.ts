@@ -113,7 +113,7 @@ describe("engine conformance for key order, UTF-16, and Temporal", () => {
     expect(fromBun).toEqual(expected)
   })
 
-  it.skipIf(!bunMeetsEngine)("detects Temporal in both engines", () => {
+  it.skipIf(!bunMeetsEngine || node === null)("detects Temporal in both engines", () => {
     expect(nodeTemporal).toBe(true)
     expect(bunTemporal).toBe(true)
   })
