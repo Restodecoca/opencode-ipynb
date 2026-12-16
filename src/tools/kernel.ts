@@ -6,10 +6,12 @@ import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import {
   errorToMessage,
+  NotebookValidationError,
   type PathOutsideWorktreeError,
   type PermissionDeniedError
 } from "../domain/errors.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
+import { isCancelled } from "../utils/abort.js"
 import { realpathOrUndefined } from "../utils/fs/realpath.js"
 
 const args = {
@@ -25,6 +27,22 @@ const args = {
       "Absolute or relative path to the .ipynb file. Required for 'restart' and 'shutdown'. Ignored for 'list' and 'status'."
     )
 }
+
+const assertNotCancelled = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  Effect.suspend(() =>
+    isCancelled(signal)
+      ? Effect.fail(
+          new NotebookValidationError({
+            message: "the request was cancelled; nothing was changed",
+            filePath,
+            issues: ["the tool call was cancelled by the host"]
+          })
+        )
+      : Effect.void
+  )
 
 const formatList = (
   items: ReadonlyArray<{
@@ -63,7 +81,7 @@ const run = (
   context?: ToolContext
 ): Effect.Effect<
   { readonly output: string; readonly metadata: Record<string, unknown> },
-  PathOutsideWorktreeError | PermissionDeniedError
+  PathOutsideWorktreeError | PermissionDeniedError | NotebookValidationError
 > =>
   Effect.gen(function* () {
     const pluginOpts = resolveToolOptions(context)
@@ -103,6 +121,7 @@ const run = (
           always: paths,
           metadata: { filePath: item.filePath, action: "list" }
         })
+        yield* assertNotCancelled(context?.abort, item.filePath)
       }
       return {
         output: formatList(items),
@@ -136,6 +155,7 @@ const run = (
       always: permissionPaths,
       metadata: { filePath: kernelPath, action: input.action }
     })
+    yield* assertNotCancelled(context?.abort, abs)
     if (input.action === "restart") {
       yield* services.kernel.restart(abs)
       return {

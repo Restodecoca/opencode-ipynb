@@ -116,6 +116,44 @@ describe("ipynb_kernel tool", () => {
     }
   })
 
+  it("does not restart or shut down a kernel when the shell permission prompt is aborted", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-cancel-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, notebook)
+    try {
+      for (const action of ["restart", "shutdown"] as const) {
+        const controller = new AbortController()
+        const asks: Array<{ permission: string; patterns: string[] }> = []
+        const base = context(dir, asks)
+        const ctx = {
+          ...base,
+          abort: controller.signal,
+          ask: async (request: { permission: string; patterns: string[] }) => {
+            asks.push(request)
+            controller.abort()
+          }
+        } as unknown as ToolContext
+        const services = buildServices(ctx, { warningSink: ctx.warningSink })
+        let calls = 0
+        ;(services.kernel as unknown as { restart: typeof services.kernel.restart }).restart =
+          () => Effect.sync(() => { calls += 1 })
+        ;(services.kernel as unknown as { shutdown: typeof services.kernel.shutdown }).shutdown =
+          () => Effect.sync(() => { calls += 1 })
+        try {
+          await expect(
+            Effect.runPromise(runKernelEffect(services, { action, filePath: file }, ctx))
+          ).rejects.toThrow("cancelled")
+          expect(calls).toBe(0)
+          expect(asks).toHaveLength(1)
+        } finally {
+          await Effect.runPromise(services.kernel.disposeAll())
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("requires a filePath for restart and shutdown and respects disabled warm kernels", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-tool-disabled-"))
     const asks: Array<{ permission: string; patterns: string[] }> = []
