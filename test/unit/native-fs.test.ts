@@ -36,6 +36,25 @@ describe("native filesystem writes", () => {
     })
   })
 
+  it("exposes full-precision bigint stat identities", async () => {
+    await withTemp(async (dir) => {
+      const file = path.join(dir, "identity.txt")
+      fs.writeFileSync(file, "identity")
+      const addon = nativeFileSystem()
+      const root = addon.openDir(dir)
+      try {
+        const stat = addon.statAt(root, "identity.txt")
+        expect(typeof stat.inoBig).toBe("bigint")
+        expect(typeof stat.devBig).toBe("bigint")
+        const nodeStat = fs.statSync(file, { bigint: true })
+        expect(stat.inoBig).toBe(nodeStat.ino)
+        expect(stat.devBig).toBe(nodeStat.dev)
+      } finally {
+        addon.closeHandle(root)
+      }
+    })
+  })
+
   it("verifies writes larger than the notebook read cap without failing after rename", async () => {
     await withTemp(async (dir) => {
       const target = path.join(dir, "large-export.md")

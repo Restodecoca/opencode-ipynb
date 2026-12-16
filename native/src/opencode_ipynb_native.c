@@ -229,6 +229,13 @@ static void set_stat_property(napi_env env, napi_value object, const char *name,
   napi_set_named_property(env, object, name, number);
 }
 
+static void set_bigint_property(napi_env env, napi_value object, const char *name, uint64_t value) {
+  napi_value bigint;
+  if (napi_create_bigint_uint64(env, value, &bigint) == napi_ok) {
+    napi_set_named_property(env, object, name, bigint);
+  }
+}
+
 static void set_bool_property(napi_env env, napi_value object, const char *name, bool value) {
   napi_value boolean;
   napi_get_boolean(env, value, &boolean);
@@ -588,6 +595,8 @@ static napi_value make_stat_object(napi_env env, const struct stat *info) {
   napi_create_object(env, &object);
   set_stat_property(env, object, "dev", (double)info->st_dev);
   set_stat_property(env, object, "ino", (double)info->st_ino);
+  set_bigint_property(env, object, "devBig", (uint64_t)info->st_dev);
+  set_bigint_property(env, object, "inoBig", (uint64_t)info->st_ino);
   set_stat_property(env, object, "size", (double)info->st_size);
   set_stat_property(env, object, "nlink", (double)info->st_nlink);
   set_stat_property(env, object, "mode", (double)info->st_mode);
@@ -1596,8 +1605,12 @@ static napi_value make_stat_object_win(napi_env env, BY_HANDLE_FILE_INFORMATION 
   DWORD attrs = info->dwFileAttributes;
   bool is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
   bool is_link = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-  set_stat_property(env, object, "dev", (double)info->dwVolumeSerialNumber);
-  set_stat_property(env, object, "ino", (double)(((uint64_t)info->nFileIndexHigh << 32) | info->nFileIndexLow));
+  uint64_t volume = (uint64_t)info->dwVolumeSerialNumber;
+  uint64_t file_index = ((uint64_t)info->nFileIndexHigh << 32) | (uint64_t)info->nFileIndexLow;
+  set_stat_property(env, object, "dev", (double)volume);
+  set_stat_property(env, object, "ino", (double)file_index);
+  set_bigint_property(env, object, "devBig", volume);
+  set_bigint_property(env, object, "inoBig", file_index);
   set_stat_property(env, object, "size", (double)(((uint64_t)info->nFileSizeHigh << 32) | info->nFileSizeLow));
   set_stat_property(env, object, "nlink", (double)info->nNumberOfLinks);
   set_stat_property(env, object, "mode", is_dir || is_link ? 0 : 0600);

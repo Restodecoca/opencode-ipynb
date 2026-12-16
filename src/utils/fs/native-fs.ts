@@ -275,11 +275,18 @@ export const writeFileAtRootNative = async (
     }
     try {
       const finalStat = nativeApi.fstatFd(finalHandle)
-      if (
-        finalStat.ino !== 0 &&
-        tempStat.ino !== 0 &&
-        (finalStat.ino !== tempStat.ino || finalStat.dev !== tempStat.dev)
-      ) {
+      const tempIno = tempStat.inoBig ?? tempStat.ino
+      const finalIno = finalStat.inoBig ?? finalStat.ino
+      const isZeroIno = (value: number | bigint): boolean =>
+        typeof value === "number" ? value === 0 : value === 0n
+      const zeroIdentity = isZeroIno(tempIno) || isZeroIno(finalIno)
+      const sameIdentity =
+        tempStat.inoBig !== undefined && finalStat.inoBig !== undefined
+          ? tempStat.inoBig === finalStat.inoBig &&
+            (tempStat.devBig ?? tempStat.dev) ===
+              (finalStat.devBig ?? finalStat.dev)
+          : finalStat.ino === tempStat.ino && finalStat.dev === tempStat.dev
+      if (!zeroIdentity && !sameIdentity) {
         throw Object.assign(new Error("the write landed on a different inode"), {
           code: "EIO"
         })

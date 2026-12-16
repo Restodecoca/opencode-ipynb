@@ -10,7 +10,12 @@ import { isMissingPathError } from "../../utils/fs/fs-errors.js"
 import { MAX_NOTEBOOK_BYTES } from "../../utils/limits.js"
 import { pathInside } from "../../utils/paths.js"
 import { realpathOrUndefined, realpathWithRetry } from "../../utils/fs/realpath.js"
-import { consumeReadIdentity } from "../../utils/fs/read-identity.js"
+import {
+  consumeReadIdentity,
+  identitiesMatch,
+  identityIsUsable,
+  type ReadIdentity
+} from "../../utils/fs/read-identity.js"
 import { type WarningSink, warningFrom } from "../../utils/warnings.js"
 
 export const reportLockFailure = (
@@ -243,6 +248,11 @@ export const makeNotebookReadText = (options: {
           )
           try {
             const opened = await handle.stat()
+            const openedBig = await handle.stat({ bigint: true })
+            const openedIdentity: ReadIdentity = {
+              dev: openedBig.dev,
+              ino: openedBig.ino
+            }
             if (!opened.isFile()) {
               throw new NotebookValidationError({
                 message: "notebook path is not a regular file",
@@ -276,13 +286,11 @@ export const makeNotebookReadText = (options: {
             }
             const expectedIdentity =
               consumeReadIdentity(target, scope) ??
-              consumeReadIdentity(openedReal, scope)
+              consumeReadIdentity(openedReal, scope) ??
+              consumeReadIdentity(filePath, scope)
             if (
               expectedIdentity !== undefined &&
-              opened.dev !== 0 &&
-              opened.ino !== 0 &&
-              (opened.dev !== expectedIdentity.dev ||
-                opened.ino !== expectedIdentity.ino)
+              !identitiesMatch(expectedIdentity, openedIdentity)
             ) {
               throw new NotebookValidationError({
                 message: "notebook changed after the read was approved",
@@ -292,15 +300,17 @@ export const makeNotebookReadText = (options: {
                 ]
               })
             }
-            const current = await fsp.stat(openedReal)
+            const currentBig = await fsp.stat(openedReal, { bigint: true })
+            const currentIdentity: ReadIdentity = {
+              dev: currentBig.dev,
+              ino: currentBig.ino
+            }
             const identityAvailable =
-              opened.dev !== 0 &&
-              opened.ino !== 0 &&
-              current.dev !== 0 &&
-              current.ino !== 0
+              identityIsUsable(openedIdentity) &&
+              identityIsUsable(currentIdentity)
             if (
               identityAvailable &&
-              (current.dev !== opened.dev || current.ino !== opened.ino)
+              !identitiesMatch(openedIdentity, currentIdentity)
             ) {
               throw new NotebookValidationError({
                 message: "notebook changed while it was being opened",

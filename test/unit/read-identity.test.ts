@@ -2,18 +2,35 @@ import { describe, expect, it } from "bun:test"
 import {
   clearReadIdentities,
   consumeReadIdentity,
+  identitiesMatch,
+  identityIsUsable,
   recordReadIdentity
 } from "../../src/utils/fs/read-identity.js"
 
 describe("read identities", () => {
-  it("ignores identities with zero dev or inode", () => {
+  it("keeps zero components and compares usable identities", () => {
     const scope = {}
     recordReadIdentity("/tmp/zero-dev.ipynb", 0, 5, scope)
     recordReadIdentity("/tmp/zero-ino.ipynb", 5, 0, scope)
     recordReadIdentity("/tmp/zero-both.ipynb", 0, 0, scope)
-    expect(consumeReadIdentity("/tmp/zero-dev.ipynb", scope)).toBeUndefined()
-    expect(consumeReadIdentity("/tmp/zero-ino.ipynb", scope)).toBeUndefined()
-    expect(consumeReadIdentity("/tmp/zero-both.ipynb", scope)).toBeUndefined()
+    expect(consumeReadIdentity("/tmp/zero-dev.ipynb", scope)).toEqual({ dev: 0, ino: 5 })
+    expect(consumeReadIdentity("/tmp/zero-ino.ipynb", scope)).toEqual({ dev: 5, ino: 0 })
+    expect(consumeReadIdentity("/tmp/zero-both.ipynb", scope)).toEqual({ dev: 0, ino: 0 })
+    expect(identityIsUsable({ dev: 0, ino: 5n })).toBe(true)
+    expect(identityIsUsable({ dev: 5n, ino: 0n })).toBe(false)
+    expect(identitiesMatch({ dev: 0, ino: 5n }, { dev: 0, ino: 5n })).toBe(true)
+    expect(identitiesMatch({ dev: 0, ino: 5n }, { dev: 0, ino: 6n })).toBe(false)
+    expect(identitiesMatch({ dev: 1, ino: 5n }, { dev: 2, ino: 5n })).toBe(false)
+  })
+
+  it("preserves full bigint file identities beyond 2^53", () => {
+    const scope = {}
+    const first = { dev: 1n, ino: 53_761_720_551_903_709n }
+    const second = { dev: 1n, ino: 53_761_720_551_903_712n }
+    expect(identitiesMatch(first, first)).toBe(true)
+    expect(identitiesMatch(first, second)).toBe(false)
+    recordReadIdentity("/tmp/large-a.ipynb", first.dev, first.ino, scope)
+    expect(consumeReadIdentity("/tmp/large-a.ipynb", scope)).toEqual(first)
   })
 
   it("evicts the oldest identity when the cache reaches capacity", () => {

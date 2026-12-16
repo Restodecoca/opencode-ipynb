@@ -5,6 +5,8 @@ import * as path from "node:path"
 export interface NativeStat {
   readonly dev: number
   readonly ino: number
+  readonly devBig?: bigint | undefined
+  readonly inoBig?: bigint | undefined
   readonly size: number
   readonly nlink: number
   readonly mode: number

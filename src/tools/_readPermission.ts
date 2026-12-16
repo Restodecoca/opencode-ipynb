@@ -21,7 +21,7 @@ export const assertReadPermission = async (
   const canonical = await resolveDeepReal(absolute, {
     warningSink: context.warningSink
   })
-  const identity = await fsp.stat(canonical).catch((error: unknown) => {
+  const identity = await fsp.stat(canonical, { bigint: true }).catch((error: unknown) => {
     if (!isMissingPathError(error)) {
       context.warningSink?.add(
         warningFrom("permission-alias", error, `inspecting ${canonical}`)

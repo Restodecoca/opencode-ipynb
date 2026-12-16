@@ -1,8 +1,10 @@
 import * as path from "node:path"
 
-interface ReadIdentity {
-  readonly dev: number
-  readonly ino: number
+export type IdentityValue = number | bigint
+
+export interface ReadIdentity {
+  readonly dev: IdentityValue
+  readonly ino: IdentityValue
 }
 
 const defaultIdentities = new Map<string, ReadIdentity>()
@@ -10,6 +12,29 @@ const scopedIdentities = new WeakMap<object, Map<string, ReadIdentity>>()
 const MAX_IDENTITIES = 2_048
 
 const keyOf = (filePath: string): string => path.resolve(filePath)
+
+const componentKey = (value: IdentityValue): string => {
+  if (typeof value === "bigint") return value.toString()
+  if (Number.isInteger(value)) return BigInt(value).toString()
+  return String(value)
+}
+
+const isZero = (value: IdentityValue): boolean => componentKey(value) === "0"
+
+export const identityIsUsable = (identity: ReadIdentity): boolean =>
+  !isZero(identity.ino)
+
+export const identitiesMatch = (
+  expected: ReadIdentity,
+  actual: ReadIdentity
+): boolean => {
+  if (!identityIsUsable(expected) || !identityIsUsable(actual)) return false
+  if (componentKey(expected.ino) !== componentKey(actual.ino)) return false
+  if (!isZero(expected.dev) && !isZero(actual.dev)) {
+    return componentKey(expected.dev) === componentKey(actual.dev)
+  }
+  return true
+}
 
 const identitiesFor = (scope?: object): Map<string, ReadIdentity> => {
   if (scope === undefined) return defaultIdentities
@@ -23,11 +48,10 @@ const identitiesFor = (scope?: object): Map<string, ReadIdentity> => {
 
 export const recordReadIdentity = (
   filePath: string,
-  dev: number,
-  ino: number,
+  dev: IdentityValue,
+  ino: IdentityValue,
   scope?: object
 ): void => {
-  if (dev === 0 || ino === 0) return
   const identities = identitiesFor(scope)
   const key = keyOf(filePath)
   if (!identities.has(key) && identities.size >= MAX_IDENTITIES) {

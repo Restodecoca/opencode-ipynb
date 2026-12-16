@@ -115,6 +115,42 @@ describe("read permission is bound to the approved canonical file", () => {
   })
 
   it.skipIf(process.platform === "win32" || !symlinkAvailable)(
+    "rejects replacing the approved canonical path with a symlink during the prompt",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-canon-symlink-"))
+      const approved = path.join(dir, "approved.ipynb")
+      const secret = path.join(dir, "secret.ipynb")
+      fs.writeFileSync(approved, makeNotebook("approved = 1"))
+      fs.writeFileSync(secret, makeNotebook(SECRET))
+      const asks: Array<{ permission: string; patterns: string[] }> = []
+      try {
+        const result = await ipynbReadTool.execute(
+          {
+            filePath: approved,
+            cellIndex: 0,
+            includeOutputs: false,
+            includeErrors: true,
+            includeMetadata: false,
+            includeImages: false,
+            maxSourceChars: 12_000
+          },
+          context(dir, asks, (permission) => {
+            if (permission !== "read") return
+            fs.rmSync(approved)
+            fs.symlinkSync(secret, approved)
+          })
+        )
+        const rendered = outputOf(result)
+        expect(rendered).toContain("changed after the read was approved")
+        expect(rendered).not.toContain(SECRET)
+        expect(rendered).not.toContain("SECRET")
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
     "edits the approved target even if the alias is swapped during the prompt",
     async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-"))
