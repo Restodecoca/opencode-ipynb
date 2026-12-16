@@ -360,4 +360,59 @@ describe("segmented Markdown attachment expansion", () => {
     expect(segmentAttachmentSource("a".repeat(300_000))?.length).toBe(1)
     expect(segmentAttachmentSource("a".repeat(300_001))).toBeUndefined()
   })
+  it("matches full parsing for empty list markers and non-paragraph list content", () => {
+    const snippets = [
+      "-\n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "*\n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "+\n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "-   \n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "-\t\n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "1.\n  ```\n  x\n\n````\n\n![x](attachment:x.png)\n",
+      "- # heading\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "- -\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "-     item\ntext\n   ~~~\n\n![a](attachment:a.png)\n",
+      "- ```\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "- <div>\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "- <span>\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "- <!DOCTYPE\npara\n  ```\n\n![x](attachment:x.png)\n",
+      "- <!--\npara\n  ```\n\n![x](attachment:x.png)\n"
+    ]
+    for (const snippet of snippets) {
+      const smallCalls: string[] = []
+      const small = expandMarkdownAttachments(snippet, (name) => {
+        smallCalls.push(name)
+        return resolve(name)
+      })
+      const largeCalls: string[] = []
+      const source = `${largeText("a", 299_970)}\n\n${snippet}`
+      expect(source.length).toBeGreaterThan(300_000)
+      const large = expandMarkdownAttachments(source, (name) => {
+        largeCalls.push(name)
+        return resolve(name)
+      })
+      expect(largeCalls, JSON.stringify(snippet)).toEqual(smallCalls)
+      expect(large, JSON.stringify(snippet)).toBe(`${largeText("a", 299_970)}\n\n${small}`)
+    }
+  })
+
+  it("recognizes type-7 tags with multiple/boolean attributes and ignores type 6/7 interiors", () => {
+    const snippets = [
+      '<x a b>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n',
+      '<x a="v" c d>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n',
+      '<x a=b/ >\n~~~\n\n![x](attachment:x.png)\n',
+      '<div>\n~~~\n\n![real](attachment:real.png)\n',
+      '<span>\n~~~\n\n![real](attachment:real.png)\n'
+    ]
+    for (const snippet of snippets) {
+      const small = expandMarkdownAttachments(snippet, resolve)
+      const source = `${largeText("a", 299_970)}\n\n${snippet}`
+      expect(source.length).toBeGreaterThan(300_000)
+      const calls: string[] = []
+      const large = expandMarkdownAttachments(source, (name) => {
+        calls.push(name)
+        return resolve(name)
+      })
+      expect(large, JSON.stringify(snippet)).toBe(`${largeText("a", 299_970)}\n\n${small}`)
+    }
+  })
 })
