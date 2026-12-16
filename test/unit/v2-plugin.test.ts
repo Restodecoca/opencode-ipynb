@@ -1587,6 +1587,250 @@ EOF
     }
   })
 
+  it.skipIf(process.platform === "win32")("sends alias paths for the automatic pyright binary permission request", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-pyright-alias-"))
+    const sessionDir = path.join(worktree, "session")
+    const realDir = path.join(sessionDir, "real")
+    const linkDir = path.join(sessionDir, "bin")
+    fs.mkdirSync(realDir, { recursive: true })
+    fs.mkdirSync(linkDir, { recursive: true })
+    const file = path.join(sessionDir, "notebook.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "x = 1"
+          }
+        ]
+      })
+    )
+    const realPyright = path.join(realDir, "fake-pyright")
+    fs.writeFileSync(realPyright, "#!/bin/sh\necho '{\"generalDiagnostics\":[]}'\n", "utf8")
+    fs.chmodSync(realPyright, 0o755)
+    const aliasPyright = path.join(linkDir, "fake-pyright")
+    fs.symlinkSync(realPyright, aliasPyright)
+    const captured: CapturedTool[] = []
+    const permissionCalls: PermissionCall[] = []
+    const setup: CapturedSetup = {
+      rpc: [],
+      hooks: [],
+      emitted: [],
+      sessionDirectory: sessionDir
+    }
+    const context = {
+      ...makeContext(
+        captured,
+        permissionCalls,
+        { value: false },
+        { lspDiagnostics: true, pyrightPath: aliasPyright },
+        setup
+      ),
+      location: { directory: worktree, project: { directory: worktree, canonical: worktree } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const result: { content: string; metadata: Record<string, unknown> } = {
+        content: "Edited",
+        metadata: { changed: true, cellType: "code" }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result
+      })
+      const binaryCall = permissionCalls.find(
+        (call) => call.metadata?.operation === "pyright-binary"
+      )
+      expect(binaryCall).toEqual(
+        expect.objectContaining({
+          action: "lsp",
+          resources: expect.arrayContaining([
+            aliasPyright,
+            realPyright,
+            path.join("bin", "fake-pyright"),
+            path.join("real", "fake-pyright")
+          ]),
+          save: expect.arrayContaining([
+            aliasPyright,
+            realPyright,
+            path.join("bin", "fake-pyright"),
+            path.join("real", "fake-pyright")
+          ])
+        })
+      )
+      expect(binaryCall?.resources).toEqual(binaryCall?.save)
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("does not ask pyright binary permission when the configured absolute path is missing or not a regular file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-pyright-missing-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "x = 1"
+          }
+        ]
+      })
+    )
+    const directoryPath = path.join(dir, "pyright-directory")
+    fs.mkdirSync(directoryPath)
+    const configuredPaths = [path.join(dir, "missing-pyright"), directoryPath]
+    try {
+      for (const pyrightPath of configuredPaths) {
+        const captured: CapturedTool[] = []
+        const permissionCalls: PermissionCall[] = []
+        const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+        const context = {
+          ...makeContext(
+            captured,
+            permissionCalls,
+            { value: false },
+            { lspDiagnostics: true, pyrightPath },
+            setup
+          ),
+          location: { directory: dir, project: { directory: dir, canonical: dir } }
+        }
+        const cleanup = await plugin.setup(context as never)
+        try {
+          const hook = setup.hooks.find(
+            (candidate) => candidate.name === "execute.after"
+          )
+          const result: { content: string; metadata: Record<string, unknown> } = {
+            content: "Edited",
+            metadata: { changed: true, cellType: "code" }
+          }
+          await hook?.callback({
+            tool: "ipynb_edit",
+            sessionID: "ses_1",
+            status: "completed",
+            input: { filePath: file },
+            result
+          })
+          expect(
+            permissionCalls.some(
+              (call) => call.metadata?.operation === "pyright-binary"
+            )
+          ).toBe(false)
+          expect(
+            permissionCalls.some((call) => call.metadata?.operation === "diagnostics")
+          ).toBe(true)
+          const warnings = result.metadata.notebookWarnings as
+            | Array<{ detail?: string }>
+            | undefined
+          expect(
+            warnings?.some((warning) => (warning.detail ?? "").includes(pyrightPath))
+          ).toBe(true)
+        } finally {
+          if (cleanup) await cleanup()
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("does not ask for or crash on an unreadable configured pyright path", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-pyright-eacces-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "x = 1"
+          }
+        ]
+      })
+    )
+    const locked = path.join(dir, "locked")
+    fs.mkdirSync(locked)
+    const pyrightPath = path.join(locked, "fake-pyright")
+    fs.writeFileSync(pyrightPath, "#!/bin/sh\necho '{}'\n", "utf8")
+    fs.chmodSync(pyrightPath, 0o755)
+    fs.chmodSync(locked, 0o000)
+    const captured: CapturedTool[] = []
+    const permissionCalls: PermissionCall[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    const context = {
+      ...makeContext(
+        captured,
+        permissionCalls,
+        { value: false },
+        { lspDiagnostics: true, pyrightPath },
+        setup
+      ),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const result: { content: string; metadata: Record<string, unknown> } = {
+        content: "Edited",
+        metadata: { changed: true, cellType: "code" }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result
+      })
+      expect(
+        permissionCalls.some((call) => call.metadata?.operation === "pyright-binary")
+      ).toBe(false)
+      const warnings = result.metadata.notebookWarnings as
+        | Array<{ detail?: string }>
+        | undefined
+      expect(
+        warnings?.some((warning) => (warning.detail ?? "").includes(pyrightPath))
+      ).toBe(true)
+    } finally {
+      fs.chmodSync(locked, 0o700)
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("keeps a shared-root sidecar until the last plugin instance unloads", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-shared-root-"))
     const file = path.join(dir, "notebook.ipynb")

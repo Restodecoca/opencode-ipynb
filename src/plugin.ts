@@ -22,6 +22,7 @@ import {
 } from "./services/PermissionService.js"
 import { capDiagnosticMetadata } from "./utils/metadata.js"
 import { PermissionDeniedError } from "./domain/errors.js"
+import { isExecutableFile } from "./utils/fs/fs-probe.js"
 import { sanitizeErrorText } from "./utils/markdown-safe.js"
 import { clearReadIdentities } from "./utils/fs/read-identity.js"
 import {
@@ -343,8 +344,14 @@ const plugin: Plugin.Plugin = {
         const pyrightBinary = pyrightProbe.ok ? pyrightProbe.command : undefined
         if (
           pyrightBinary !== undefined &&
+          isExecutableFile(pyrightBinary) &&
           !lspPaths.includes(pyrightBinary)
         ) {
+          const binaryPaths = await permissionAliases(
+            pyrightBinary,
+            [location.directory, location.worktree],
+            { warningSink: sink, scope: context }
+          )
           try {
             await context.permission.assert({
               sessionID: event.sessionID,
@@ -355,8 +362,8 @@ const plugin: Plugin.Plugin = {
                 id: event.id
               },
               action: "lsp",
-              resources: [pyrightBinary],
-              save: [],
+              resources: [...binaryPaths],
+              save: [...binaryPaths],
               metadata: { filePath: document.filePath, operation: "pyright-binary" }
             })
           } catch (error) {
