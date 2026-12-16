@@ -15,7 +15,7 @@ import {
 } from "../../src/services/index.js"
 import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 import { CellIndexOutOfBoundsError, NotebookNotFoundError, NotebookParseError, NotebookValidationError } from "../../src/domain/errors.js"
-import { buildServices } from "../../src/services/index.js"
+import { normalizeSource } from "../../src/domain/notebook.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { inspectCell } from "../../src/format/diagnostics.js"
 import { formatOutputs } from "../../src/format/outputs.js"
@@ -41,16 +41,19 @@ const runOrThrow = async <A, E>(
 ): Promise<A> => Effect.runPromise(effect as Effect.Effect<A, E, never>)
 
 describe("NotebookSchema validation", () => {
-  it("parses a valid simple notebook", () => {
-    const services = buildServices(
-      makeFakeContext(FIXTURES, FIXTURES)
+  it("parses a valid simple notebook", async () => {
+    const fileSvc = makeNotebookFileService()
+    const notebook = await Effect.runPromise(
+      fileSvc.read(path.join(FIXTURES, "simple.ipynb"))
     )
-    void services
-    const text = fs.readFileSync(path.join(FIXTURES, "simple.ipynb"), "utf8")
-    const raw = JSON.parse(text) as unknown
-    expect(raw).toBeTruthy()
-    const cells = (raw as { cells: unknown[] }).cells
-    expect(cells.length).toBe(4)
+    expect(notebook.nbformat).toBe(4)
+    expect(notebook.cells).toHaveLength(4)
+    expect(notebook.cells.map((cell) => cell.cell_type)).toEqual([
+      "markdown",
+      "code",
+      "markdown",
+      "code"
+    ])
   })
 
   it("rejects a notebook with nbformat < 4", async () => {
@@ -323,13 +326,10 @@ describe("NotebookSchema validation", () => {
 
 describe("Source normalization", () => {
   it("joins string array source to a single string", () => {
-    const services = buildServices(makeFakeContext(FIXTURES, FIXTURES))
-    void services
-    const result = (() => {
-      const arr = ["line1\n", "line2\n", "line3"]
-      return arr.join("")
-    })()
-    expect(result).toBe("line1\nline2\nline3")
+    expect(normalizeSource(["line1\n", "line2\n", "line3"])).toBe(
+      "line1\nline2\nline3"
+    )
+    expect(normalizeSource("already a string")).toBe("already a string")
   })
 })
 
