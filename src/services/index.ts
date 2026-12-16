@@ -249,7 +249,7 @@ export const buildServices = (
     : pythonProbe.error.message
   const envPython = process.env.OPENCODE_IPYNB_PYTHON
   const pythonSource =
-    envPython !== undefined && envPython === pythonPath
+    envPython !== undefined && envPython.length > 0
       ? "env"
       : resolved.pythonPath !== undefined
         ? "options"

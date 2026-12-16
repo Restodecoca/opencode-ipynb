@@ -56,3 +56,42 @@ describe("ipynb_doctor plugin options warning", () => {
     expect(output).not.toContain("## Plugin options")
   })
 })
+
+const python3 = Bun.which("python3")
+
+describe("ipynb_doctor interpreter source", () => {
+  it.skipIf(python3 === null)(
+    "reports env when OPENCODE_IPYNB_PYTHON is a bare command resolved to another path",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-"))
+      const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+      const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
+      delete process.env.OPENCODE_IPYNB_OPTIONS
+      process.env.OPENCODE_IPYNB_PYTHON = "python3"
+      try {
+        const result = await ipynbDoctorTool.execute(
+          { includeSuggestions: true },
+          context(dir)
+        )
+        const output = typeof result === "string" ? result : result.output
+        expect(output).toContain("source: env")
+        expect(output).not.toContain("source: options")
+        if (typeof result !== "string") {
+          expect(result.metadata?.selected).toMatchObject({ from: "env" })
+          const selected = result.metadata?.selected as
+            | { pythonPath?: string; executable?: string; from?: string }
+            | undefined
+          expect(selected?.from).toBe("env")
+          expect(selected?.pythonPath).not.toBe("python3")
+        }
+      } finally {
+        if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+        else process.env.OPENCODE_IPYNB_PYTHON = previousPython
+        if (previousOptions === undefined) delete process.env.OPENCODE_IPYNB_OPTIONS
+        else process.env.OPENCODE_IPYNB_OPTIONS = previousOptions
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    20_000
+  )
+})
