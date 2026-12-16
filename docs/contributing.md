@@ -47,10 +47,12 @@ npm pack --dry-run
 - `python -m pytest python/tests -q` runs the Python helper tests. The setup
   above installs `pytest` and mutation dependencies (`requirements-test.txt`
   includes `pytest`; `requirements-mutation.txt` adds `mutmut`).
-- `bun run test:mutation:ts` runs Stryker on `src/utils/execution-order.ts`.
+- `bun run test:mutation:ts` runs Stryker on the selected deterministic modules
+  listed under Mutation testing below.
 - `bun run test:mutation:python` runs mutmut on the selected helper modules and
-  enforces the 75% mutation-score gate through `scripts/check-mutation.py`.
-  `bun run test:mutation` runs both gates.
+  enforces the 75% mutation-score gate through `scripts/check-mutation.py`
+  (which also rejects mutants with no covering tests). `bun run test:mutation`
+  runs both gates.
 - Use the repository's Bun, not the Windows npm shim, when working from WSL.
 
 ## Adding a tool
@@ -173,17 +175,34 @@ read `process.env` for options inside tools/services.
 ## Mutation testing
 
 - `stryker.config.json` mutates `src/utils/execution-order.ts`,
-  `src/utils/paths.ts`, `src/utils/fs-errors.ts`, and
-  `src/utils/json-patch-failure.ts` (159 mutants, 75% break threshold) with
-  targeted tests; the surviving execution-order mutants are behavior-preserving
-  guards (out-of-range cell filtering and a number/undefined comparison that is
-  false in JavaScript).
-- `pyproject.toml` configures `mutmut` for the Python helper's pure output,
-  protocol, and validation modules and reruns on dependency and Python helper
-  source changes (`on_dependency_change = "rerun"` plus
-  `cache_invalidation_files` for the runner/helper modules);
-  `python/tests/test_ipynb_helper.py` is the
-  pytest oracle. `python/requirements-mutation.txt` pins `mutmut`/`pytest`.
+  `src/utils/paths.ts`, `src/utils/fs-errors.ts`,
+  `src/utils/json-patch-failure.ts`, `src/utils/json-patch-model.ts`,
+  `src/utils/json-patch-parse.ts`, `src/utils/json-patch-equal.ts`,
+  `src/utils/json-patch-format.ts`, `src/utils/truncate.ts`, and
+  `src/utils/markdown-safe.ts` with focused tests in
+  `test/unit/execution-order.test.ts`, `paths.test.ts`, `fs-errors.test.ts`,
+  `json-patch-failure.test.ts`, `json-patch-internals.test.ts`,
+  `json-patch-fuzz.test.ts`, `truncate.test.ts`, `i18n-hints.test.ts`, and
+  `markdown-safe.test.ts`. Thresholds are `high: 90`, `low: 80`, `break: 75`;
+  the measured run is 1,036 mutants at 91.12%. Remaining survivors are
+  behavior-preserving guards, unreachable limits, or the oversized-string
+  cap. Modules whose focused tests contain CPU-budget regression assertions
+  (percent parsing/export and large JSON-patch performance cases) are not
+  included because Stryker instrumentation inflates hot-loop CPU time past
+  those budgets; `test/unit/json-patch-internals.test.ts` covers the
+  JSON-patch internals directly and the percent parser/formatter remains in
+  the normal suite.
+- `pyproject.toml` configures `mutmut` for the Python helper modules
+  `env.py`, `one_shot.py`, `outputs.py`, `protocol.py`, `serve_request.py`,
+  and `validation.py`, and reruns on dependency and Python helper source
+  changes (`on_dependency_change = "rerun"` plus `cache_invalidation_files`
+  for the runner/helper modules). `python/tests/test_ipynb_helper.py` is the
+  pytest oracle and covers the selected modules' error and boundary paths;
+  the measured run is 1,721 mutants with 1,428 killed (82.98%) and no
+  uncovered mutants. `python/requirements-mutation.txt` pins
+  `mutmut`/`pytest`. If you change `only_mutate` locally after an earlier run,
+  remove `mutants/` first so freshly selected files are not mistaken for
+  cached unmodified copies.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
   below the 75% threshold or when any mutant has no covering test.
 

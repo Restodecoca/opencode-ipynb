@@ -75,11 +75,9 @@
 - Missing-target lock resolution performs one `realpath` attempt instead of
   spinning `setImmediate` retries; remaining CPU-bound performance budgets use
   CPU time via `process.cpuUsage()` to avoid coverage/scheduling flakes.
-- Extended Stryker mutation testing to paths, fs-errors, and json-patch-failure
-  (95% score), configured mutmut to rerun on dependency and helper-source
-  changes, raised `src/`
-  coverage through targeted error/platform tests, and added conditional Windows
-  NTFS junction and macOS case-insensitive alias coverage.
+- Raised `src/` coverage through targeted error/platform tests, and added
+  conditional Windows NTFS junction and macOS case-insensitive alias
+  coverage.
 - Startup maintenance now scavenges stale active-write `.<base>.<pid>.<hex>.tmp`
   files through bounded pinned-directory traversal with age/uid/link/regular-file
   safety checks and warnings; sidecar cleanup durably pre-registers planned
@@ -128,6 +126,17 @@
   typecheck tests, ast-grep lint and rule tests, coverage-gated Bun tests,
   Python pytest, benchmarks, and both mutation suites; `VERIFY_SKIP_MUTATION=1`
   skips mutation for a faster pass.
+- Expanded mutation-testing coverage: Stryker now mutates ten deterministic
+  TypeScript modules (`execution-order`, `paths`, `fs-errors`, JSON-patch
+  failure/model/parse/equal/format, `truncate`, and `markdown-safe`) with
+  focused tests (1,036 mutants, 91.12% score, 75% break threshold), and mutmut
+  now mutates six Python helper modules (`env`, `one_shot`, `outputs`,
+  `protocol`, `serve_request`, and `validation`) with focused pytest tests
+  including error and boundary paths (1,721 mutants, 1,428 killed / 82.98%,
+  no uncovered mutants, 75% gate); mutmut still reruns on dependency and
+  helper-source changes. Added `test/unit/json-patch-internals.test.ts`,
+  extended truncation and markdown-safety tests, and expanded the Python
+  helper oracle so every selected helper module has covering tests.
 - Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from
   disk instead of a hardcoded list while keeping the required Python runner and
   requirements entries; the release workflow stages per-platform native binaries
