@@ -49,11 +49,24 @@ export class DepthExceededError extends RangeError {}
 
 export class JsonValueError extends TypeError {}
 
+export class EscapedStringLimitError extends RangeError {
+  readonly limit: number
+
+  constructor(limit: number) {
+    super(
+      `string escaping would exceed the supported size of ${limit} characters`
+    )
+    this.name = "EscapedStringLimitError"
+    this.limit = limit
+  }
+}
+
 export interface Layout {
   readonly text: string
   readonly style: JsonTextStyle
   readonly firstNewline: number
   readonly lastNewline: number
+  readonly maxEscapedStringLength?: number
 }
 
 export interface Edit {

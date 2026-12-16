@@ -1,5 +1,6 @@
 import {
   DepthExceededError,
+  EscapedStringLimitError,
   JsonValueError,
   MAX_JSON_DEPTH,
   isPlainObject,
@@ -35,13 +36,15 @@ const NON_ASCII = /[\u007f-\uffff]/
 
 const MAX_ESCAPED_STRING = 64 * 1024 * 1024
 
-export const encodeString = (value: string, ensureAscii: boolean): string => {
+export const encodeString = (
+  value: string,
+  ensureAscii: boolean,
+  maxEscapedLength = MAX_ESCAPED_STRING
+): string => {
   const json = JSON.stringify(value)
   if (!ensureAscii || !NON_ASCII.test(json)) return json
-  if (json.length > MAX_ESCAPED_STRING) {
-    throw new RangeError(
-      `string escaping would exceed the supported size of ${MAX_ESCAPED_STRING} characters`
-    )
+  if (json.length > maxEscapedLength) {
+    throw new EscapedStringLimitError(maxEscapedLength)
   }
   const parts: string[] = []
   for (let offset = 0; offset < json.length; offset += ESCAPE_WINDOW) {
@@ -105,7 +108,9 @@ export const formatValue = (
   if (value === null) return "null"
   if (typeof value === "number") return formatNumber(value)
   if (typeof value === "boolean") return String(value)
-  if (typeof value === "string") return encodeString(value, style.ensureAscii)
+  if (typeof value === "string") {
+    return encodeString(value, style.ensureAscii, layout.maxEscapedStringLength)
+  }
   if (typeof value !== "object") {
     throw new JsonValueError(
       `value of type ${typeof value} cannot be represented in JSON`
@@ -131,7 +136,11 @@ export const formatValue = (
   if (keys.length === 0) return "{}"
   const rendered = keys.map(
     (key) =>
-      `${encodeString(key, style.ensureAscii)}${style.keySeparator}${formatValue(
+      `${encodeString(
+        key,
+        style.ensureAscii,
+        layout.maxEscapedStringLength
+      )}${style.keySeparator}${formatValue(
         record[key],
         childIndent,
         multiline,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   DepthExceededError,
+  EscapedStringLimitError,
   JsonValueError,
   MAX_JSON_DEPTH,
   isPlainObject
@@ -248,6 +249,19 @@ describe("json-patch-format encodeString", () => {
     const dense = "é".repeat(3000)
     expect(encodeString(dense, true)).toBe(asciiEscaped(dense))
     expect(encodeString(dense, true)).not.toContain("é")
+  })
+
+  it("throws a dedicated limit error when ASCII escaping exceeds the configured size", () => {
+    const error = thrown(() => encodeString("é", true, 2))
+    expect(error).toBeInstanceOf(EscapedStringLimitError)
+    expect(error).toBeInstanceOf(RangeError)
+    expect(error).not.toBeInstanceOf(DepthExceededError)
+    expect((error as EscapedStringLimitError).limit).toBe(2)
+    expect((error as Error).message).toBe(
+      "string escaping would exceed the supported size of 2 characters"
+    )
+    expect(encodeString("é", false, 2)).toBe('"é"')
+    expect(encodeString("plain", true, 2)).toBe('"plain"')
   })
 })
 

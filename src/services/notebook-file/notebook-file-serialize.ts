@@ -9,6 +9,7 @@ import {
   type RewriteResult
 } from "../../utils/json.js"
 import { JsonPatchFailure, jsonEqual } from "../../utils/json-patch/index.js"
+import { EscapedStringLimitError } from "../../utils/json-patch/model.js"
 import { parseJsonDocument } from "../../utils/json-patch/parse.js"
 import { MAX_NOTEBOOK_BYTES } from "../../utils/limits.js"
 
@@ -61,7 +62,7 @@ const failureFor = (
       ]
     })
   }
-  if (error instanceof RangeError) {
+  if (error instanceof RangeError && !(error instanceof EscapedStringLimitError)) {
     return new NotebookValidationError({
       message: `notebook nesting exceeds the supported depth of ${MAX_JSON_DEPTH}`,
       filePath,

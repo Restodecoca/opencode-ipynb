@@ -191,6 +191,29 @@ describe("JSON patch preserves raw literals", () => {
     expect(undef.reason).toBe("not-representable")
   })
 
+  it("classifies ASCII escaping size-limit failures without reporting too-deep", () => {
+    const asciiStyle: JsonTextStyle = { ...style, ensureAscii: true }
+    const result = patchJsonTextDetailed(
+      '{"a": 1}',
+      { a: "é" },
+      { style: asciiStyle },
+      2
+    )
+    expect(result.text).toBeUndefined()
+    expect(result.reason).toBe("not-representable")
+    expect(result.detail).toContain(
+      "string escaping would exceed the supported size of 2 characters"
+    )
+    const keys = patchJsonTextDetailed(
+      '{"a": 1}',
+      { "é": 2 },
+      { style: asciiStyle },
+      2
+    )
+    expect(keys.reason).toBe("not-representable")
+    expect(keys.detail).toContain("string escaping would exceed")
+  })
+
   it("rejects invalid existing JSON explicitly instead of reserializing", () => {
     const notebook = JSON.parse(literal) as Record<string, unknown>
     expect(() =>

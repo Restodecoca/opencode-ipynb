@@ -1,5 +1,6 @@
 import {
   DepthExceededError,
+  EscapedStringLimitError,
   JsonValueError,
   isPlainObject,
   type ArrayNode,
@@ -291,7 +292,11 @@ const patchObject = (
   if (added.length > 0) {
     const fileMultiline = multiline || layout.firstNewline !== -1
     const render = (key: string): string =>
-      `${encodeString(key, layout.style.ensureAscii)}${
+      `${encodeString(
+        key,
+        layout.style.ensureAscii,
+        layout.maxEscapedStringLength
+      )}${
         layout.style.keySeparator
       }${formatValue(value[key], childIndent, multiline, layout)}`
     if (node.entries.length === 0) {
@@ -409,7 +414,8 @@ export const applyEdits = (text: string, edits: ReadonlyArray<Edit>): string | u
 export const patchJsonTextDetailed = (
   text: string,
   next: unknown,
-  options: PatchOptions
+  options: PatchOptions,
+  maxEscapedStringLength: number | undefined = undefined
 ): PatchResult => {
   let root: JsonNode
   let previous: unknown
@@ -427,7 +433,8 @@ export const patchJsonTextDetailed = (
     text,
     style: options.style,
     firstNewline,
-    lastNewline: firstNewline === -1 ? -1 : text.lastIndexOf("\n")
+    lastNewline: firstNewline === -1 ? -1 : text.lastIndexOf("\n"),
+    ...(maxEscapedStringLength === undefined ? {} : { maxEscapedStringLength })
   }
   const edits: Edit[] = []
   try {
@@ -435,6 +442,9 @@ export const patchJsonTextDetailed = (
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     if (error instanceof JsonValueError) {
+      return { reason: "not-representable", detail }
+    }
+    if (error instanceof EscapedStringLimitError) {
       return { reason: "not-representable", detail }
     }
     if (error instanceof RangeError) return { reason: "too-deep", detail }
