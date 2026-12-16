@@ -3,6 +3,7 @@ import { Cause, Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { assertReadPermission } from "../../src/tools/_readPermission.js"
 import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
 import { makePathService } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
@@ -445,6 +446,103 @@ JSON
       }
       expect(firstOnDisk.cells[0]?.execution_count).toBe(77)
       expect(fs.readFileSync(second, "utf8")).toBe(secondBefore)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("refuses to execute when the approved path becomes a symlink during the shell prompt", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-run-swap-"))
+    const approved = path.join(dir, "approved.ipynb")
+    const secret = path.join(dir, "secret.ipynb")
+    fs.writeFileSync(approved, JSON.stringify(notebook("approved = 1")))
+    fs.writeFileSync(secret, JSON.stringify(notebook("SECRET_EXECUTED = 1")))
+    const secretBefore = fs.readFileSync(secret, "utf8")
+    let swapped = false
+    const asks: Array<{ permission: string }> = []
+    const context = {
+      ...makeContext(dir),
+      pluginScope: {},
+      ask: async (request: { permission: string }) => {
+        asks.push({ permission: request.permission })
+        if (!swapped && request.permission === "shell") {
+          swapped = true
+          fs.rmSync(approved)
+          fs.symlinkSync(secret, approved)
+        }
+      }
+    } as unknown as ToolContext
+    const pathSvc = makePathService({
+      directory: dir,
+      worktree: dir,
+      platform: process.platform
+    })
+    const fileSvc = makeNotebookFileService({ worktree: dir })
+    const permSvc = makePermissionService(context)
+    const pythonSvc = {
+      probe: () =>
+        Effect.succeed({
+          pythonPath: "/usr/bin/python3",
+          version: "3",
+          executable: "/usr/bin/python3",
+          from: "options" as const
+        }),
+      findHelper: () => Effect.succeed("/tmp/ipynb_runner.py"),
+      checkDependencies: () => Effect.succeed([]),
+      candidates: () => Effect.succeed([]),
+      checkImport: () => Effect.succeed({ name: "x", available: true, detail: "ok" }),
+      doctor: () => Effect.succeed({} as never)
+    } as unknown as PythonServiceShape
+    let kernelCalled = false
+    const kernel = {
+      execute: () => {
+        kernelCalled = true
+        return Effect.succeed({
+          success: true,
+          executedCells: [0],
+          durationMs: 1,
+          outputs: []
+        })
+      }
+    } as unknown as KernelManagerShape
+    const exec = makeExecutionImpl(pathSvc, fileSvc, permSvc, pythonSvc, {
+      kernelManager: kernel,
+      warmKernel: true,
+      defaultTimeoutMs: 30_000
+    })
+    try {
+      const readPath = await assertReadPermission(context, approved)
+      const exit = await Effect.runPromiseExit(
+        exec.execute(
+          readPath,
+          {
+            mode: "cell",
+            cellIndex: 0,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 30_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          },
+          { signal: context.abort }
+        )
+      )
+      expect(swapped).toBe(true)
+      expect(asks.some((ask) => ask.permission === "shell")).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      expect(kernelCalled).toBe(false)
+      expect(fs.readFileSync(secret, "utf8")).toBe(secretBefore)
+      if (exit._tag === "Failure") {
+        const failure = Cause.findErrorOption(exit.cause)
+        expect(failure._tag).toBe("Some")
+        if (failure._tag === "Some") {
+          expect((failure.value as { message: string }).message).toContain(
+            "changed after the run was approved"
+          )
+        }
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

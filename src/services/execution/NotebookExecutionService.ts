@@ -1,5 +1,6 @@
 import { Cause, Effect, Exit } from "effect"
 import { promises as fsp } from "node:fs"
+import * as path from "node:path"
 import { createHash } from "node:crypto"
 import {
   NotebookNotImplementedError,
@@ -17,6 +18,10 @@ import {
   type PythonServiceShape
 } from "../python/PythonService.js"
 import { containmentPermissionResources } from "../../utils/process/process-containment.js"
+import {
+  identitiesMatchForRead,
+  type ReadIdentity
+} from "../../utils/fs/read-identity.js"
 import type { CellRaw } from "../../domain/cell.js"
 import type { EnvReport, RunRequest, RunResponse } from "../../domain/execution.js"
 import { RunRequestSchema } from "../../domain/execution.js"
@@ -115,6 +120,29 @@ const assertNotCancelled = (
     isCancelled(signal) ? Effect.fail(cancelledError(filePath)) : Effect.void
   )
 
+const samePath = (left: string, right: string): boolean => {
+  const a = path.resolve(left)
+  const b = path.resolve(right)
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b
+}
+
+const readIdentityAt = (target: string, filePath: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const stat = await fsp.stat(target, { bigint: true })
+      const identity: ReadIdentity = { dev: stat.dev, ino: stat.ino }
+      return { identity, isFile: stat.isFile(), nlink: stat.nlink }
+    },
+    catch: (err) =>
+      new NotebookValidationError({
+        message: "failed to stat notebook",
+        filePath,
+        issues: [err instanceof Error ? err.message : String(err)]
+      })
+  })
+
 const makeExecutionImpl = (
   pathSvc: PathServiceShape,
   fileSvc: NotebookFileServiceShape,
@@ -152,28 +180,23 @@ const makeExecutionImpl = (
         yield* pathSvc.ensureInsideWorktree(abs)
         yield* pathSvc.ensureExists(abs)
         yield* assertNotCancelled(signal, abs)
-        const stat = yield* Effect.tryPromise({
-          try: () => fsp.stat(abs),
-          catch: (err) =>
-            new NotebookValidationError({
-              message: "failed to stat notebook",
-              filePath: abs,
-              issues: [err instanceof Error ? err.message : String(err)]
-            })
-        })
-        if (!stat.isFile()) {
+        const initial = yield* readIdentityAt(abs, abs)
+        if (!initial.isFile) {
           return yield* new NotebookValidationError({
             message: "notebook path is not a regular file",
             filePath: abs,
             issues: ["refusing to read a FIFO, socket, or device"]
           })
         }
+        const approvedIdentity = initial.identity
         const notebook = yield* fileSvc.read(abs)
         const displayPath = pathSvc.toDisplay(abs)
+        let kernelPathResolved = true
         const kernelPath = yield* Effect.promise(async () => {
           try {
             return await fsp.realpath(abs)
           } catch (error) {
+            kernelPathResolved = false
             record(warningFrom("path-resolution", error, `kernel path for ${abs}`))
             return abs
           }
@@ -336,6 +359,33 @@ const makeExecutionImpl = (
             message: `Python at ${probe.pythonPath} is missing: ${missing.join(", ")}. Use ipynb_doctor for installation instructions. The plugin does NOT install Python dependencies automatically.`,
             feature: "notebook execution"
           })
+        }
+        if (kernelPathResolved) {
+          const currentReal = yield* Effect.tryPromise({
+            try: () => fsp.realpath(kernelPath),
+            catch: (err) =>
+              new NotebookValidationError({
+                message: "failed to resolve notebook path",
+                filePath: abs,
+                issues: [err instanceof Error ? err.message : String(err)]
+              })
+          })
+          yield* pathSvc.ensureInsideWorktree(currentReal)
+          const current = yield* readIdentityAt(kernelPath, abs)
+          if (
+            !current.isFile ||
+            current.nlink > 1n ||
+            !samePath(kernelPath, currentReal) ||
+            !identitiesMatchForRead(approvedIdentity, current.identity, true)
+          ) {
+            return yield* new NotebookValidationError({
+              message: "notebook changed after the run was approved",
+              filePath: abs,
+              issues: [
+                "the approved notebook path now resolves to a different file; re-run it and retry"
+              ]
+            })
+          }
         }
 
         let beforeHash: string | undefined
