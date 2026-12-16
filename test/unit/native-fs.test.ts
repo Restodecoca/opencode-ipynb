@@ -311,6 +311,22 @@ describe("native filesystem NUL rejection", () => {
     })
   })
 
+  it.skipIf(process.platform === "win32")("rejects a symlink root with trailing slash or dot components", async () => {
+    await withTemp(async (dir) => {
+      const addon = nativeFileSystem()
+      const realDir = path.join(dir, "real")
+      const link = path.join(dir, "link")
+      fs.mkdirSync(realDir)
+      fs.symlinkSync(realDir, link)
+      expect(() => addon.openDir(link)).toThrow()
+      for (const suffix of ["/", "/.", "/.."]) {
+        expect(() => addon.openDir(link + suffix)).toThrow()
+      }
+      const root = addon.openDir(realDir)
+      addon.closeHandle(root)
+    })
+  })
+
   it.skipIf(process.platform === "win32")("rejects embedded NUL in every POSIX addon path operation", async () => {
     await withTemp(async (dir) => {
       const addon = nativeFileSystem()

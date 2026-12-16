@@ -248,6 +248,25 @@ static int safe_component(const char *name) {
 #ifndef _WIN32
 
 static int open_root_dir_impl(const char *path) {
+  size_t len = strlen(path);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (len > 1) {
+    if (path[len - 1] == '/') {
+      errno = ELOOP;
+      return -1;
+    }
+    if (len >= 2 && strcmp(path + len - 2, "/.") == 0) {
+      errno = ELOOP;
+      return -1;
+    }
+    if (len >= 3 && strcmp(path + len - 3, "/..") == 0) {
+      errno = ELOOP;
+      return -1;
+    }
+  }
   return open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 }
 
