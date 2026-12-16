@@ -115,4 +115,27 @@ describeIf(realHelperEnabled() && process.platform !== "win32", "helper input va
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("rejects integer fields beyond the safe range with a structured error", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-helper-validate-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, notebook())
+    try {
+      const huge = `1${"0".repeat(400)}`
+      for (const field of ["timeoutMs", "maxOutputChars"]) {
+        const run = runHelperRaw(
+          `{"filePath":${JSON.stringify(file)},"mode":"cell","cellIndex":0,"${field}":${huge}}\n`
+        )
+        expect(run.code).toBe(0)
+        expect(run.stderr).not.toContain("Traceback (most recent call last)")
+        const response = parse(run.stdout)
+        expect(response.success).toBe(false)
+        const error = response.error as { evalue?: string }
+        expect(error.evalue).toContain(field)
+        expect(error.evalue).toContain("positive integer")
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

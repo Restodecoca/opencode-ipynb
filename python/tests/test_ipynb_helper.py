@@ -37,9 +37,18 @@ def test_is_int_rejects_bool():
 def test_require_positive_int():
     validation.require_positive_int({}, "timeoutMs")
     validation.require_positive_int({"timeoutMs": 1}, "timeoutMs")
+    validation.require_positive_int(
+        {"timeoutMs": protocol.MAX_REQUEST_INT}, "timeoutMs"
+    )
     for value in (0, -1, True, False, 1.5, "1", None):
         with pytest.raises(ValueError):
             validation.require_positive_int({"timeoutMs": value}, "timeoutMs")
+    with pytest.raises(ValueError, match="positive integer"):
+        validation.require_positive_int(
+            {"timeoutMs": protocol.MAX_REQUEST_INT + 1}, "timeoutMs"
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        validation.require_positive_int({"timeoutMs": 10**400}, "timeoutMs")
 
 
 def test_validate_request():
@@ -357,13 +366,18 @@ def test_cell_skip_reason():
     assert outputs.cell_skip_reason({"source": ["a", "b"]}) is None
 
 
-def test_timeout_seconds():
+def test_timeout_seconds(capsys):
     assert outputs.timeout_seconds(1) == 1
     assert outputs.timeout_seconds(1001) == 2
     assert outputs.timeout_seconds("1500") == 2
     assert outputs.timeout_seconds("bad") == 120
     assert outputs.timeout_seconds(None) == 120
     assert outputs.timeout_seconds(-5) == 1
+    capsys.readouterr()
+    assert outputs.timeout_seconds(10**400) == (
+        (protocol.MAX_REQUEST_INT + 999) // 1000
+    )
+    assert "timeoutMs" in capsys.readouterr().err
 
 
 def test_protocol_stdin_and_stdout(monkeypatch, capsys):
@@ -462,6 +476,63 @@ def test_cancel_ids_are_bounded():
     assert requests.get(timeout=2) is None
     assert closed.is_set()
     assert len(cancelled) <= 1024
+
+
+def test_reader_discards_queued_request_and_kills_kernel_on_shutdown():
+    stream = io.StringIO(
+        json.dumps({"id": 1, "mode": "cell", "cellIndex": 0})
+        + "\n"
+        + json.dumps({"mode": "shutdown"})
+        + "\n"
+    )
+    killed = []
+    killed_event = threading.Event()
+
+    def kill(client):
+        killed.append(client)
+        killed_event.set()
+
+    client = object()
+    requests = runtime.start_request_reader(
+        client,
+        threading.Event(),
+        set(),
+        stdin=stream,
+        stdin_closed=threading.Event(),
+        is_int_fn=protocol.is_int,
+        kill_kernel_process_group_fn=kill,
+        report_warning_fn=lambda *args: None,
+    )
+    assert killed_event.wait(2)
+    assert killed == [client]
+    assert requests.get(timeout=2) is None
+
+
+def test_reader_discards_queued_request_and_kills_kernel_on_eof():
+    stream = io.StringIO(json.dumps({"id": 1, "mode": "cell", "cellIndex": 0}) + "\n")
+    killed = []
+    killed_event = threading.Event()
+
+    def kill(client):
+        killed.append(client)
+        killed_event.set()
+
+    client = object()
+    closed = threading.Event()
+    requests = runtime.start_request_reader(
+        client,
+        threading.Event(),
+        set(),
+        stdin=stream,
+        stdin_closed=closed,
+        is_int_fn=protocol.is_int,
+        kill_kernel_process_group_fn=kill,
+        report_warning_fn=lambda *args: None,
+    )
+    assert killed_event.wait(2)
+    assert closed.is_set()
+    assert killed == [client]
+    assert requests.get(timeout=2) is None
 
 
 def test_pid_namespace_mapping_for_descendants_and_reported_kernel_pid(monkeypatch):
@@ -1954,7 +2025,9 @@ def test_libproc_parent_map_parses_proc_bsdinfo(monkeypatch):
     assert [call[0] for call in libproc.info_calls] == [1, 10, 11, 12]
 
 
-def test_libproc_parent_map_skips_missing_and_aggregates_permission_warnings(monkeypatch):
+def test_libproc_parent_map_skips_missing_and_aggregates_permission_warnings(
+    monkeypatch,
+):
     warnings = []
     monkeypatch.setattr(
         processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
@@ -1968,10 +2041,15 @@ def test_libproc_parent_map_skips_missing_and_aggregates_permission_warnings(mon
     )
     assert processes._darwin_libproc_parent_map(libproc) == {1: 0}
     assert len(warnings) == 3
-    assert sum(
-        scope == "reading process table entry via libproc" for scope, _ in warnings
-    ) == 2
-    aggregate = [exc for scope, exc in warnings if scope == "reading process table entries via libproc"]
+    assert (
+        sum(scope == "reading process table entry via libproc" for scope, _ in warnings)
+        == 2
+    )
+    aggregate = [
+        exc
+        for scope, exc in warnings
+        if scope == "reading process table entries via libproc"
+    ]
     assert len(aggregate) == 1
     assert "permission denied for 2 processes" in str(aggregate[0])
 
@@ -2337,6 +2415,7 @@ def test_watch_parent_darwin_kqueue_wait_error_falls_back(monkeypatch):
     assert sleeps == [0.25]
     assert len(warnings) == 1
     assert "kqueue" in warnings[0][0]
+
 
 def test_whitespace_only_cell_does_not_match_every_error_message(monkeypatch):
     cells = [

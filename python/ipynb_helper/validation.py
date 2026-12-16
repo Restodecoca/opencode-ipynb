@@ -1,6 +1,6 @@
 from typing import Any, Dict, List
 
-from .protocol import is_int
+from .protocol import MAX_REQUEST_INT, is_int
 
 
 def require_positive_int(req: Dict[str, Any], field: str) -> None:
@@ -9,6 +9,10 @@ def require_positive_int(req: Dict[str, Any], field: str) -> None:
     value = req[field]
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{field} must be a positive integer, got {value!r}")
+    if value > MAX_REQUEST_INT:
+        raise ValueError(
+            f"{field} must be a positive integer no greater than {MAX_REQUEST_INT}, got {value!r}"
+        )
 
 
 def validate_request(

@@ -4,6 +4,7 @@ import time
 from typing import Any, Dict, Iterable, Optional, TypeGuard
 
 MAX_ERROR_TEXT = 8_000
+MAX_REQUEST_INT = 9_007_199_254_740_991
 
 
 def report_warning(scope: str, error: BaseException) -> None:

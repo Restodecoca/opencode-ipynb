@@ -1,3 +1,4 @@
+import math
 import os
 import time
 import traceback
@@ -12,7 +13,7 @@ from .outputs import (
     timeout_seconds,
 )
 from .processes import get_kernel_pid, kill_kernel_process_group
-from .protocol import error_response
+from .protocol import MAX_REQUEST_INT, error_response, report_warning
 from .state import set_active_client
 from .validation import select_cell_indexes
 
@@ -74,7 +75,18 @@ def run_nbclient(
 
     timeout_ms = req.get("timeoutMs", 120_000)
     timeout_s = timeout_seconds_fn(timeout_ms)
-    total_budget_s = max(0.001, float(timeout_ms) / 1000) * 3 + 5
+    try:
+        timeout_ms_float = float(timeout_ms)
+    except (TypeError, ValueError, OverflowError) as exc:
+        report_warning("parsing timeoutMs", exc)
+        timeout_ms_float = 120_000.0
+    if not math.isfinite(timeout_ms_float) or timeout_ms_float > float(MAX_REQUEST_INT):
+        report_warning(
+            "parsing timeoutMs",
+            ValueError(f"timeoutMs exceeds the supported maximum {MAX_REQUEST_INT}"),
+        )
+        timeout_ms_float = float(MAX_REQUEST_INT)
+    total_budget_s = max(0.001, timeout_ms_float / 1000) * 3 + 5
     deadline = time.monotonic() + total_budget_s
     kernel_name = resolve_kernel_name_fn(req, nb) or "python3"
     durations_ms: Dict[int, int] = {}

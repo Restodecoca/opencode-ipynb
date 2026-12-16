@@ -27,12 +27,16 @@ def start_request_reader(
 ) -> "queue.Queue[Optional[dict[str, Any]]]":
     requests: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
 
-    def stop_if_busy() -> None:
-        if preempt.is_set():
+    def stop_kernel() -> None:
+        while True:
             try:
-                kill_kernel_process_group_fn(client)
-            except Exception as exc:
-                report_warning_fn("stopping kernel on shutdown request", exc)
+                requests.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            kill_kernel_process_group_fn(client)
+        except Exception as exc:
+            report_warning_fn("stopping kernel on shutdown request", exc)
 
     cancel_order: "deque[int]" = deque()
 
@@ -52,12 +56,12 @@ def start_request_reader(
             except Exception as exc:
                 report_warning_fn("reading request from stdin", exc)
                 stdin_closed.set()
-                stop_if_busy()
+                stop_kernel()
                 requests.put(None)
                 return
             if line == "":
                 stdin_closed.set()
-                stop_if_busy()
+                stop_kernel()
                 requests.put(None)
                 return
             try:
@@ -71,7 +75,7 @@ def start_request_reader(
                     record_cancel(req_id)
                 continue
             if isinstance(req, dict) and req.get("mode") == "shutdown":
-                stop_if_busy()
+                stop_kernel()
                 requests.put(None)
                 return
             if isinstance(req, dict):

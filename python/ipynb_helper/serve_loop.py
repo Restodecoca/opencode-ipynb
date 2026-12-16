@@ -15,6 +15,7 @@ from .processes import (
 from .protocol import error_response, is_int, report_warning, write_response
 from .serve_request import KernelBroken, run_serve_request
 from .state import set_active_client
+from .validation import validate_request
 
 
 def serve_mode(
@@ -32,6 +33,7 @@ def serve_mode(
     teardown_client_fn: Any = teardown_client,
     run_serve_request_fn: Any = run_serve_request,
     set_active_client_fn: Any = set_active_client,
+    validate_request_fn: Any = validate_request,
 ) -> int:
     file_path = init_req.get("filePath")
     if not isinstance(file_path, str) or not file_path:
@@ -42,6 +44,21 @@ def serve_mode(
                 "PythonRunnerError",
                 "InvalidRequest",
                 "mode='serve' requires filePath",
+                -1,
+            )
+        )
+        return 0
+
+    try:
+        validate_request_fn(init_req)
+    except Exception as exc:
+        write_response_fn(
+            error_response_fn(
+                init_req,
+                time.time(),
+                "PythonRunnerError",
+                type(exc).__name__,
+                str(exc),
                 -1,
             )
         )

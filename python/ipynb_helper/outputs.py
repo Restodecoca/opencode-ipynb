@@ -2,7 +2,7 @@ import json
 import math
 from typing import Any, Dict, List, Optional
 
-from .protocol import MAX_ERROR_TEXT, report_warning
+from .protocol import MAX_ERROR_TEXT, MAX_REQUEST_INT, report_warning
 
 MAX_RAW_OUTPUT_BYTES = 32 * 1024 * 1024
 MAX_RAW_OUTPUT_TOTAL_BYTES = 48 * 1024 * 1024
@@ -200,7 +200,13 @@ def cell_skip_reason(cell: Dict[str, Any]) -> Optional[str]:
 def timeout_seconds(timeout_ms: Any) -> int:
     try:
         milliseconds = int(timeout_ms)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         report_warning("parsing timeoutMs", exc)
         milliseconds = 120_000
+    if milliseconds > MAX_REQUEST_INT:
+        report_warning(
+            "parsing timeoutMs",
+            ValueError(f"timeoutMs exceeds the supported maximum {MAX_REQUEST_INT}"),
+        )
+        milliseconds = MAX_REQUEST_INT
     return max(1, math.ceil(max(1, milliseconds) / 1000))
