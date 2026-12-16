@@ -14,6 +14,30 @@
   down the kernel recorded for that spelling rather than the new target.
 - Notebook reads validate the opened file's canonical path and `dev`/`ino`
   identity after opening, closing the ancestor-swap race.
+- Read permissions bind full-precision `bigint` `dev`/`ino` identities to the
+  approved canonical path, including zero-inode filesystems where stable inode
+  identities are unavailable; pinned edit/write services read through the
+  approved path so a post-prompt symlink swap is rejected. `ipynb_run`
+  revalidates the approved path identity after all permission prompts and
+  dependency probes before executing or saving anything.
+- Diagnostics temp writes and stale-temp scavenging anchor at a stable confine
+  root above the worktree and traverse relative directory components without
+  following symlinks, so ancestor-directory swaps fail closed while missing or
+  unreadable notebook directories still fall back to the system temp directory.
+- Percent export/import tracks Python 3.12 f-string expression nesting, nested
+  quote reuse, multiline expressions/comments, and string prefixes so
+  marker-looking lines inside f-strings round-trip without splitting cells.
+- V2 conditional tool schemas retain required properties on each branch, and RPC
+  `document`/`notebookDocument` handlers honor aborted signals with an explicit
+  `aborted` error; retired shared kernel-manager failures are reported through
+  warnings. Tool argument schemas, native addon mode/boolean validation, and
+  Windows/Linux `dirPath` truncation checks fail closed with explicit errors.
+- Additional hardening covers YAML C1 control escaping and kernelspec language
+  fallback, image notices reporting image payload bytes, consistent
+  `saveImages` handling across outputs and markdown attachments, HTML raw-text
+  closing boundaries/slash attributes/abrupt comments, U+061C bidi stripping,
+  invalid-request markers in the Python serve loop, and Linux containment helper
+  paths documented as shell permission resources.
 - Kernel cleanup rechecks idle state under the kernel lock, cancellation settles
   in-flight accounting exactly once, request timers are cleared after success,
   and one-shot helpers start the parent watchdog.
