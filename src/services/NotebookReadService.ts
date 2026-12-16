@@ -10,6 +10,8 @@ import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileServi
 import type { PathServiceShape } from "./path/PathService.js"
 import { formatCellMarkdownDetailed, type MarkdownReadOptions } from "../format/markdown.js"
 import type { CellRaw } from "../domain/cell.js"
+import type { NotebookRaw } from "../domain/notebook.js"
+import { notebookFenceLanguage } from "../utils/notebook-language.js"
 import {
   DEFAULT_MAX_OUTPUT_CHARS,
   DEFAULT_MAX_SOURCE_CHARS,
@@ -70,12 +72,16 @@ export interface NotebookReadServiceShape {
   >
 }
 
-const buildOptions = (req: Partial<ReadRangeRequest>): MarkdownReadOptions => ({
+const buildOptions = (
+  req: Partial<ReadRangeRequest>,
+  notebook: NotebookRaw
+): MarkdownReadOptions => ({
   includeOutputs: req.includeOutputs ?? false,
   includeErrors: req.includeErrors ?? true,
   includeMetadata: req.includeMetadata ?? false,
   maxSourceChars: req.maxSourceChars ?? DEFAULT_MAX_SOURCE_CHARS,
   saveImages: req.saveImages,
+  language: notebookFenceLanguage(notebook.metadata),
   output: {
     includeImages: req.includeImages ?? false,
     saveImages: req.saveImages,
@@ -98,7 +104,7 @@ export const makeReadImpl = (
 
   const formatCells = (
     abs: string,
-    notebook: { readonly cells: ReadonlyArray<unknown> },
+    notebook: NotebookRaw,
     indexes: ReadonlyArray<number>,
     options?: Partial<ReadRangeRequest>
   ): Effect.Effect<
@@ -106,7 +112,7 @@ export const makeReadImpl = (
     CellIndexOutOfBoundsError | NotebookParseError
   > =>
     Effect.gen(function* () {
-      const opts = buildOptions(options ?? {})
+      const opts = buildOptions(options ?? {}, notebook)
       const blocks: string[] = []
       const allAttachments: ToolAttachment[] = []
       let attachmentBytes = 0

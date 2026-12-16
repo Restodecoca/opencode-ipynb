@@ -26,7 +26,8 @@ import {
 } from "../utils/limits.js"
 import { formatOutputs, normalizeMimeValue } from "../format/outputs.js"
 import { detectOutputKind } from "../domain/output.js"
-import type { CodeCellRaw } from "../domain/cell.js"
+import { type CodeCellRaw } from "../domain/cell.js"
+import { notebookFenceLanguage } from "../utils/notebook-language.js"
 
 export type ExportFormat = "markdown" | "python" | "summary"
 
@@ -349,7 +350,8 @@ const makeExportImpl = (
           cells,
           includeOutputs: options.includeOutputs,
           wrapOutputsInDetails: options.includeOutputs === true || options.includeErrors === true,
-          renderCellOutputs
+          renderCellOutputs,
+          language: notebookFenceLanguage(notebook.metadata)
         })
         if (!options.includeOutputs) {
           frontMatter = buildFrontMatter({ displayPath, notebook })

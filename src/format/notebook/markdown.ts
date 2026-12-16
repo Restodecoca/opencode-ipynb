@@ -1,4 +1,5 @@
 import { codeFence } from "../../utils/fence.js"
+import { fenceLanguage } from "../../utils/notebook-language.js"
 
 export const normalizeNewlines = (text: string): string =>
   text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
@@ -13,6 +14,7 @@ export interface FormatMarkdownOptions {
   readonly includeOutputs?: boolean | undefined
   readonly wrapOutputsInDetails?: boolean | undefined
   readonly renderCellOutputs?: ((cellIndex: number) => string | undefined) | undefined
+  readonly language?: string | undefined
 }
 
 const renderCell = (
@@ -26,7 +28,7 @@ const renderCell = (
   } else if (cell.cell_type === "code") {
     const source = normalizeNewlines(cell.source).replace(/\n$/, "")
     const fence = codeFence(source)
-    out.push(`${fence}python`)
+    out.push(`${fence}${fenceLanguage(options.language)}`)
     out.push(source)
     out.push(fence)
   } else {
@@ -65,11 +67,13 @@ export const formatNotebookAsMarkdown = (params: {
   includeOutputs?: boolean | undefined
   wrapOutputsInDetails?: boolean | undefined
   renderCellOutputs?: ((cellIndex: number) => string | undefined) | undefined
+  language?: string | undefined
 }): string => {
   const options: FormatMarkdownOptions = {
     includeOutputs: params.includeOutputs ?? false,
     wrapOutputsInDetails: params.wrapOutputsInDetails ?? false,
-    renderCellOutputs: params.renderCellOutputs
+    renderCellOutputs: params.renderCellOutputs,
+    language: params.language
   }
   const out: string[] = []
   params.cells.forEach((cell, idx) => {

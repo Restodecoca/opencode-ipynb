@@ -9,6 +9,7 @@ import { codeFence } from "../utils/fence.js"
 import { sanitizeTerminal } from "../utils/ansi.js"
 import { truncateMarkdown } from "../utils/markdown-safe.js"
 import { sanitizeAttachmentFilename } from "../utils/markdown-safe.js"
+import { fenceLanguage } from "../utils/notebook-language.js"
 
 export interface MarkdownReadOptions {
   readonly includeOutputs: boolean
@@ -17,6 +18,7 @@ export interface MarkdownReadOptions {
   readonly maxSourceChars: number
   readonly includeFullTraceback?: boolean | undefined
   readonly saveImages?: boolean | undefined
+  readonly language?: string | undefined
   readonly output: Partial<OutputFormatOptions>
 }
 
@@ -101,7 +103,7 @@ const formatCodePreamble = (
   lines.push("")
   lines.push("Source:")
   const fence = codeFence(t.text)
-  lines.push(`${fence}python`)
+  lines.push(`${fence}${fenceLanguage(opts.language)}`)
   lines.push(t.text)
   lines.push(fence)
   return lines
