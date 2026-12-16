@@ -71,7 +71,7 @@ describe("truncateText", () => {
   it("truncates by code points without producing lone surrogates", () => {
     for (const budget of [1, 2, 3, 48, 55, 60]) {
       const result = truncateText("😀".repeat(100), budget) ?? ""
-      expect(result.isWellFormed()).toBe(true)
+      expect((result as unknown as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
       expect(result).not.toContain("\ud83d\n")
       expect(result.length % 2 === 0 || result.includes("\n")).toBe(true)
     }
