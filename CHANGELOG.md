@@ -165,6 +165,31 @@
   artifact, and `prepack-check` verifies the packed file set plus tarball smoke
   without grepping `dist/index.js` for source strings.
 
+- Hardened native filesystem wrappers and addon string handling: embedded NUL
+  bytes in paths and job names fail with `EINVAL` before any OS operation, and
+  active-write temp names truncate the base prefix to fit the 255-byte component
+  limit while preserving pid/hex uniqueness and recovery.
+- Helper serve-mode shutdown/EOF now discards queued unstarted requests and
+  preempts pending cells; protocol integer fields are capped at `2^53 - 1`, and
+  oversized timeout/index inputs return structured JSON errors instead of
+  tracebacks. Linux process containment maps the invoking UID/GID into the user
+  namespace via `unshare --map-current-user`.
+- Cancellation is rechecked after permission prompts and before Python probes
+  or spawns in export, LSP materialize, run, inspect, and repro; aborted export
+  output-path and sidecar writes perform no filesystem changes.
+- `ipynb_inspect checkMissingPackages=true` reports an explicit error when no
+  Python interpreter is available (and distinguishes checked versus unchecked
+  state in output/metadata); Markdown read/export fences follow the notebook
+  language; reproducibility detects standalone `random.seed()` alongside NumPy
+  seeding; `ipynb_doctor` reports env-sourced interpreters correctly, and edits
+  that only clear outputs no longer trigger sidecar refresh or pyright
+  diagnostics.
+- Strengthened tests: env wiring and save purity exercise real services, kernel
+  close failures assert `PythonRunnerError`, capability-dependent tests use
+  `skipIf`, interpreter resolution follows the documented precedence, lock
+  concurrency uses deterministic synchronization, and CI enables
+  `SKIP_LOCK_BENCH=1` on all platform `bun test` jobs.
+
 ### Documentation
 
 - Clarified that `ipynb_outputs` `maxOutputChars` applies to both `read` and

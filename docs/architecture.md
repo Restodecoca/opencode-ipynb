@@ -129,10 +129,14 @@ unsupported filesystems/platforms fail closed rather than falling back to a
 path-based race. Reads still resolve and verify real paths and identities. The
 write region is uninterruptible and locks are released only after rename
 settlement. Bare `python` and `pyright` names are resolved to absolute PATH
-entries before spawning; relative configured paths are rejected.
+entries before spawning; relative configured paths are rejected. Native path
+and job-name inputs reject embedded NUL bytes before any OS operation, and
+active-write temp names are kept within the 255-byte component limit by
+truncating the base prefix in UTF-8 bytes.
 
 Helper process trees are contained per OS: Linux uses probed
-`setpriv`/`unshare` user/PID namespaces with a parent-death signal; Windows
+`setpriv`/`unshare --user --map-current-user` user/PID namespaces (UID/GID mapped
+to the invoking user) with a parent-death signal; Windows
 creates a uniquely named parent-owned kill-on-close Job Object via the native
 addon (`windows-job`) before spawn, passes its name through the environment, and
 the helper joins/assigns itself before serving while the host keeps the sole
@@ -265,7 +269,8 @@ These are boundary conventions, not conflicting values; conversions happen in
   is still limited to the session directory (the root used by the external `lsp`
   tool).
 - Startup maintenance scavenges stale active-write temps matching
-  `.<base>.<pid>.<hex>.tmp` across the session directory (bounded depth/entry
+  `.<base>.<pid>.<hex>.tmp` (the base prefix is truncated in UTF-8 bytes so the
+  full name fits the 255-byte component limit) across the session directory (bounded depth/entry
   traversal through pinned directory handles, age > 1 hour, regular files with
   one link and matching uid where available); fresh temps and non-regular/
   hardlinked entries are left untouched. Diagnostics temp files under nested
@@ -276,8 +281,9 @@ These are boundary conventions, not conflicting values; conversions happen in
   (including a bounded pinned search when the parent directory moved inside
   the session root); if that journal write itself fails, the cleanup aborts
   the quarantine with a warning instead of risking an unregistered `.tmp`.
-- Linux process containment requires `unshare` and `setpriv` to be present and
-  usable (probed; reported as `containment: none` otherwise). Windows creates a
+- Linux process containment requires `unshare` (including `--map-current-user`
+  UID/GID mapping) and `setpriv` to be present and usable (probed; reported as
+  `containment: none` otherwise). Windows creates a
   uniquely named parent-owned kill-on-close Job Object through the native addon
   (`windows-job`) before spawning an `ipynb_runner` helper, passes its name via
   the environment, and the helper joins/assigns itself before serving while the
