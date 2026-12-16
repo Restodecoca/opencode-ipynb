@@ -1,4 +1,5 @@
 import type { ToolAttachment } from "../tool.js"
+import { canonicalBase64Payload } from "./mime.js"
 
 const EXTENSION_BY_MIME = new Map<string, string>([
   ["image/png", "png"],
@@ -25,7 +26,7 @@ export const formatAttachment = (
     (payload.includes("<svg") || payload.includes("<?xml"))
   const base64 = isRawSvg
     ? Buffer.from(payload, "utf8").toString("base64")
-    : payload
+    : canonicalBase64Payload(payload)
   return {
     type: "file",
     mime,

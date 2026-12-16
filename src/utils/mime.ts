@@ -10,12 +10,26 @@ const ATTACHABLE_IMAGE_MIMES = new Set([
 export const isImageMime = (mime: string): boolean =>
   mime.toLowerCase().startsWith("image/")
 
-export const estimateBase64Bytes = (data: string): number => {
-  const trimmed = data.trimStart()
+export const normalizeBase64Payload = (value: string): string => {
+  const trimmed = value.trim()
   const dataUri = /^data:[^,]*;base64,/i.exec(trimmed)
-  const payload = (
-    dataUri === null ? trimmed : trimmed.slice(dataUri[0].length)
-  ).replace(/\s+/g, "")
+  const payload = dataUri === null ? trimmed : trimmed.slice(dataUri[0].length)
+  return payload
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+}
+
+export const canonicalBase64Payload = (value: string): string => {
+  const normalized = normalizeBase64Payload(value)
+  const unpadded = normalized.replace(/=+$/, "")
+  const remainder = unpadded.length % 4
+  if (remainder === 1) return normalized
+  return remainder === 0 ? unpadded : `${unpadded}${"=".repeat(4 - remainder)}`
+}
+
+export const estimateBase64Bytes = (data: string): number => {
+  const payload = normalizeBase64Payload(data)
   if (!payload) {
     return 0
   }

@@ -78,6 +78,39 @@ describe("formatAttachment", () => {
     const att = formatAttachment("image/x-foo", TINY_PNG_BASE64)
     expect(att.filename).toBe("image")
   })
+
+  it("strips existing data URI prefixes and normalizes wrapped base64", () => {
+    const wrapped = TINY_PNG_BASE64.match(/.{1,16}/g)!.join("\n  ")
+    for (const payload of [
+      `data:image/png;base64,${TINY_PNG_BASE64}`,
+      `  data:image/png;base64,\n${wrapped}\t`,
+      `data:image/jpeg;base64, ${wrapped}`
+    ]) {
+      expect(formatAttachment("image/png", payload).url).toBe(
+        `data:image/png;base64,${TINY_PNG_BASE64}`
+      )
+    }
+  })
+
+  it("normalizes URL-safe base64 and preserves already valid output", () => {
+    const canonical = Buffer.from([0xfb, 0xff, 0xef]).toString("base64")
+    expect(formatAttachment("image/png", "-__v").url).toBe(
+      `data:image/png;base64,${canonical}`
+    )
+    const att = formatAttachment("image/png", TINY_PNG_BASE64)
+    expect(att.url).toBe(`data:image/png;base64,${TINY_PNG_BASE64}`)
+  })
+
+  it("strips a data URI prefix for SVG base64 payloads", () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    const encoded = Buffer.from(svg, "utf8").toString("base64")
+    const att = formatAttachment(
+      "image/svg+xml",
+      ` data:image/svg+xml;base64,${encoded} `
+    )
+    expect(att.url).toBe(`data:image/svg+xml;base64,${encoded}`)
+    expect(Buffer.from(att.url.split(",")[1]!, "base64").toString("utf8")).toBe(svg)
+  })
 })
 
 describe("formatOutputs > image omission", () => {
@@ -427,6 +460,79 @@ describe("regression: opencode image pipeline compatibility (gh#issue)", () => {
       require("node:fs").rmSync(tempDir, { recursive: true, force: true })
     }
   })
+  it("returns valid data URLs for data-URI and whitespace-wrapped notebook outputs", async () => {
+    const tempDir = require("node:fs").mkdtempSync(
+      path.join(os.tmpdir(), "ipynb-attach-read-normalized-")
+    )
+    const file = path.join(tempDir, "images.ipynb")
+    const wrapped = TINY_PNG_BASE64.match(/.{1,20}/g)!.join("\n")
+    require("node:fs").writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: 1,
+            metadata: {},
+            outputs: [
+              {
+                output_type: "display_data",
+                data: { "image/png": `data:image/png;base64,\n${wrapped}` },
+                metadata: {}
+              },
+              {
+                output_type: "display_data",
+                data: { "image/png": wrapped },
+                metadata: {}
+              }
+            ],
+            source: "x = 1"
+          }
+        ]
+      })
+    )
+    try {
+      const ipynbReadTool = (await import("../../src/tools/read.js")).ipynbReadTool
+      const result = (await ipynbReadTool.execute(
+        {
+          filePath: file,
+          cellIndex: 0,
+          start: undefined,
+          end: undefined,
+          includeOutputs: true,
+          includeErrors: true,
+          includeMetadata: false,
+          includeImages: true,
+          maxSourceChars: 12_000,
+          maxOutputChars: 6_000
+        },
+        makeFakeContext(tempDir, tempDir)
+      )) as {
+        attachments?: ReadonlyArray<{ mime: string; url: string }>
+      }
+      expect(result.attachments).toHaveLength(2)
+      for (const att of result.attachments ?? []) {
+        expect(att.mime).toBe("image/png")
+        expect(att.url).toBe(`data:image/png;base64,${TINY_PNG_BASE64}`)
+        expect(att.url).not.toMatch(/\s/)
+        expect(att.url.match(/;base64,/g)).toHaveLength(1)
+        expect(
+          Buffer.from(att.url.slice("data:image/png;base64,".length), "base64").equals(
+            Buffer.from(TINY_PNG_BASE64, "base64")
+          )
+        ).toBe(true)
+      }
+    } finally {
+      require("node:fs").rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
+
   it("attaches markdown-cell embedded images when includeImages is set", async () => {
     const cell = {
       cell_type: "markdown" as const,

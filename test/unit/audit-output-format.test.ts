@@ -35,6 +35,8 @@ describe("image payload size estimates", () => {
     expect(estimateBase64Bytes("data:image/png;base64,QUJD")).toBe(3)
     expect(estimateBase64Bytes(" data:image/png;base64,QUJD")).toBe(3)
     expect(estimateBase64Bytes("\n\tdata:image/png;base64,QUJD")).toBe(3)
+    expect(estimateBase64Bytes("data:image/png;base64,QU\nJD")).toBe(3)
+    expect(estimateBase64Bytes("data:image/png;base64, -_8= ")).toBe(2)
   })
 
   it("measures raw SVG text by UTF-8 bytes instead of base64 length", () => {

@@ -18,7 +18,7 @@ import {
 import { cellSource, type NotebookRaw } from "../domain/notebook.js"
 import { formatNotebookAsMarkdown, formatNotebookAsPython, type PythonExportStyle } from "../format/notebook/index.js"
 import { ATTACHMENT_OMIT_PREFIX, expandMarkdownAttachments } from "../format/attachments/index.js"
-import { isAttachableImageMime } from "../utils/mime.js"
+import { isAttachableImageMime, normalizeBase64Payload } from "../utils/mime.js"
 import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { codePointLength, firstLine, sliceCodePoints } from "../utils/truncate.js"
 import {
@@ -243,14 +243,8 @@ const makeExportImpl = (
           mime: string,
           value: string
         ): { uri: string; omitted: boolean; reason?: string } => {
-          let payload = value.trim()
-          const dataUri = /^data:[^,]*;base64,(.*)$/is.exec(payload)
-          if (dataUri !== null) payload = dataUri[1]!
-          payload = payload
-            .replace(/[\t\n\r ]+/g, "")
-            .replace(/-/g, "+")
-            .replace(/_/g, "/")
-            .replace(/=+$/, "")
+          const trimmed = normalizeBase64Payload(value)
+          let payload = trimmed.replace(/=+$/, "")
           if (!/^[A-Za-z0-9+/]*$/.test(payload)) {
             return { uri: "", omitted: true, reason: "invalid base64 payload" }
           }
