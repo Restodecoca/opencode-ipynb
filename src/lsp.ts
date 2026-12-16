@@ -244,7 +244,14 @@ interface SourceCell {
   readonly cellType: NotebookCellDocument["cellType"]
   readonly languageId: string
   readonly text: string
-  readonly lineCount: number
+}
+
+const countLines = (text: string): number => {
+  let lines = 1
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) === 10) lines += 1
+  }
+  return lines
 }
 
 const sourceCells = (
@@ -261,8 +268,7 @@ const sourceCells = (
       cellIndex,
       cellType: type,
       languageId: languageIdForCell(type, languageId),
-      text,
-      lineCount: text.split("\n").length
+      text
     })
   })
   return records
@@ -281,6 +287,7 @@ export const buildNotebookVirtualDocument = (
   for (const record of records) {
     const startLine = nextLine
     const uri = options.cellUri?.(record.cellIndex)
+    const lineCount = countLines(record.text)
     cells.push({
       cellIndex: record.cellIndex,
       cellType: record.cellType,
@@ -288,10 +295,10 @@ export const buildNotebookVirtualDocument = (
       text: record.text,
       ...(uri === undefined ? {} : { uri }),
       startLine,
-      endLine: startLine + record.lineCount,
-      lineCount: record.lineCount
+      endLine: startLine + lineCount,
+      lineCount
     })
-    nextLine = startLine + record.lineCount
+    nextLine = startLine + lineCount
   }
   return {
     filePath: options.filePath ?? "",
@@ -305,9 +312,15 @@ export const buildNotebookVirtualDocument = (
   }
 }
 
+const MAX_LSP_INTEGER = 2_147_483_647
+
 const validateVersion = (version: number, label: string): void => {
-  if (!Number.isSafeInteger(version) || version < 0) {
-    throw new RangeError(`${label} must be a non-negative safe integer`)
+  if (
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    version > MAX_LSP_INTEGER
+  ) {
+    throw new RangeError(`${label} must be an integer between 0 and ${MAX_LSP_INTEGER}`)
   }
 }
 
@@ -339,6 +352,10 @@ const buildNotebookDocumentParts = (
   options: NotebookDocumentOptions
 ): NotebookDocumentParts => {
   const notebookUri = notebookUriFor(options)
+  const notebookType = options.notebookType ?? "jupyter-notebook"
+  if (notebookType.length === 0) {
+    throw new Error("notebookType must not be empty")
+  }
   const version = options.version ?? 0
   const cellVersion = options.cellVersion ?? version
   validateVersion(version, "notebook version")
@@ -387,7 +404,7 @@ const buildNotebookDocumentParts = (
     open: {
       notebookDocument: {
         uri: notebookUri,
-        notebookType: options.notebookType ?? "jupyter-notebook",
+        notebookType,
         version,
         cells: lspCells
       },
@@ -419,6 +436,7 @@ export const buildNotebookDocument = (
   let nextLine = 0
   parts.records.forEach((record, index) => {
     const startLine = nextLine
+    const lineCount = countLines(record.text)
     cells.push({
       cellIndex: record.cellIndex,
       cellType: record.cellType,
@@ -426,10 +444,10 @@ export const buildNotebookDocument = (
       text: record.text,
       uri: parts.uris[index]!,
       startLine,
-      endLine: startLine + record.lineCount,
-      lineCount: record.lineCount
+      endLine: startLine + lineCount,
+      lineCount
     })
-    nextLine = startLine + record.lineCount
+    nextLine = startLine + lineCount
   })
   return {
     ...parts.open,
@@ -464,6 +482,12 @@ const validateNotebookTextState = (
   const uri = params.notebookDocument.uri
   if (typeof uri !== "string" || uri.length === 0) {
     throw new Error(`${label} notebook URI must not be empty`)
+  }
+  if (
+    typeof params.notebookDocument.notebookType !== "string" ||
+    params.notebookDocument.notebookType.length === 0
+  ) {
+    throw new Error(`${label} notebookType must not be empty`)
   }
   const cellUris = new Set<string>()
   for (const cell of params.notebookDocument.cells) {

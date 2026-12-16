@@ -341,6 +341,18 @@ describe("LSP notebookDocument synchronization", () => {
     expect(() =>
       buildNotebookDocument(docNotebook, {
         notebookUri: "n://x",
+        version: 2_147_483_648
+      })
+    ).toThrow(RangeError)
+    expect(() =>
+      buildNotebookDocument(docNotebook, {
+        notebookUri: "n://x",
+        notebookType: ""
+      })
+    ).toThrow("notebookType must not be empty")
+    expect(() =>
+      buildNotebookDocument(docNotebook, {
+        notebookUri: "n://x",
         cellUri: () => "same"
       })
     ).toThrow("duplicate notebook cell URI")
@@ -641,6 +653,22 @@ describe("LSP notebookDocument synchronization", () => {
         }
       )
     ).toThrow("notebook URI must not be empty")
+    expect(() =>
+      diffNotebookDocuments(
+        {
+          notebookDocument: { ...snapshot.notebookDocument, notebookType: "" },
+          cellTextDocuments: snapshot.cellTextDocuments
+        },
+        {
+          notebookDocument: {
+            ...snapshot.notebookDocument,
+            notebookType: "",
+            version: 3
+          },
+          cellTextDocuments: snapshot.cellTextDocuments
+        }
+      )
+    ).toThrow("notebookType must not be empty")
     expect(() =>
       diffNotebookDocuments(snapshot, {
         notebookDocument: {
