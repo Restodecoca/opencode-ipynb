@@ -3,6 +3,7 @@ import {
   sanitizeAttachmentFilename,
   sanitizeErrorText,
   sanitizeInline,
+  sanitizeMarkdownInline,
   truncateMarkdown
 } from "../../src/utils/markdown-safe.js"
 import { formatOutputs } from "../../src/format/outputs.js"
@@ -253,5 +254,190 @@ describe("truncateMarkdown never emits a lone surrogate", () => {
     const truncated = truncateMarkdown("a\uD800b", 100, "")
     expect(truncated).toBe("a\uFFFDb")
     expect((truncated as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+  })
+})
+
+describe("sanitizeAttachmentFilename > edge cases", () => {
+  it("handles empty paths, replacements, trimming, and trailing dot runs", () => {
+    expect(sanitizeAttachmentFilename("")).toBe("attachment")
+    expect(sanitizeAttachmentFilename("/")).toBe("attachment")
+    expect(sanitizeAttachmentFilename("dir/sub/file.png")).toBe("file.png")
+    expect(sanitizeAttachmentFilename("C:\\dir\\CON.txt")).toBe("_CON.txt")
+    expect(sanitizeAttachmentFilename("  spaced.png  ")).toBe("spaced.png")
+    expect(sanitizeAttachmentFilename('a<b>c:d"e|f?g*h.png')).toBe("a_b_c_d_e_f_g_h.png")
+    expect(sanitizeAttachmentFilename("name....")).toBe("name")
+    expect(sanitizeAttachmentFilename("a".repeat(116) + "....")).toBe("a".repeat(116))
+    expect(sanitizeAttachmentFilename(".".repeat(120) + "a")).toBe("attachment")
+    expect(sanitizeAttachmentFilename("...")).toBe("attachment")
+    expect(sanitizeAttachmentFilename("\u202E\u200B")).toBe("attachment")
+  })
+
+  it("caps reserved Windows device names with exact anchors and suffix rules", () => {
+    expect(sanitizeAttachmentFilename("CONSOLE.txt")).toBe("CONSOLE.txt")
+    expect(sanitizeAttachmentFilename("XCON.txt")).toBe("XCON.txt")
+    expect(sanitizeAttachmentFilename("COM0")).toBe("COM0")
+    expect(sanitizeAttachmentFilename("COM1")).toBe("_COM1")
+    expect(sanitizeAttachmentFilename("COM9.txt")).toBe("_COM9.txt")
+    expect(sanitizeAttachmentFilename("LPT1.log")).toBe("_LPT1.log")
+    expect(sanitizeAttachmentFilename("CON   .png")).toBe("_CON   .png")
+    expect(sanitizeAttachmentFilename("C ON.png")).toBe("C ON.png")
+    expect(sanitizeAttachmentFilename("aux.TXT")).toBe("_aux.TXT")
+    expect(sanitizeAttachmentFilename("nul")).toBe("_nul")
+    expect(sanitizeAttachmentFilename("prn.data")).toBe("_prn.data")
+    expect(sanitizeAttachmentFilename("CONOUT$.log")).toBe("_CONOUT$.log")
+    expect(sanitizeAttachmentFilename("CONIN$")).toBe("_CONIN$")
+  })
+
+  it("caps names at 240 UTF-8 bytes exactly", () => {
+    const emojiName = sanitizeAttachmentFilename("😀".repeat(120))
+    expect(emojiName).toBe("😀".repeat(60))
+    expect(new TextEncoder().encode(emojiName).length).toBe(240)
+    expect(Array.from(emojiName).length).toBe(60)
+    const mixed = sanitizeAttachmentFilename("a" + "😀".repeat(100))
+    expect(new TextEncoder().encode(mixed).length).toBeLessThanOrEqual(240)
+    expect((mixed as { isWellFormed?: () => boolean }).isWellFormed?.()).toBe(true)
+  })
+})
+
+describe("sanitizeInline and markdown inline escaping", () => {
+  it("strips the full control and bidi ranges, preserves tabs, and collapses newlines", () => {
+    const controls = [
+      "\u0000",
+      "\u0008",
+      "\u000B",
+      "\u000C",
+      "\u000E",
+      "\u001F",
+      "\u007F",
+      "\u0085",
+      "\u009F",
+      "\u200B",
+      "\u200F",
+      "\u202A",
+      "\u202E",
+      "\u2060",
+      "\u2066",
+      "\u2069",
+      "\uFEFF"
+    ].join("")
+    expect(sanitizeInline(`a${controls}b\tc`)).toBe("ab\tc")
+    expect(sanitizeInline("a\r\n\u2028\u2029\nb")).toBe("a b")
+    expect(sanitizeInline("`a<b>c`")).toBe("'a'b'c'")
+    expect(sanitizeInline("plain & text")).toBe("plain & text")
+    expect(sanitizeInline("\u001b[31mred\u001b[0m")).toBe("red")
+  })
+
+  it("escapes html entities and markdown punctuation in inline markdown", () => {
+    expect(sanitizeMarkdownInline("a & b")).toBe("a &amp; b")
+    expect(sanitizeMarkdownInline("`x<y>`")).toBe("'x'y''")
+    expect(sanitizeMarkdownInline("[x](y) *z* _q_ ~w~ !v\\")).toBe(
+      "\\[x\\]\\(y\\) \\*z\\* \\_q\\_ \\~w\\~ \\!v\\\\"
+    )
+  })
+})
+
+describe("sanitizeErrorText > escaping and control coverage", () => {
+  it("neutralizes html and markdown while preserving operators and parentheses", () => {
+    expect(sanitizeErrorText("a & <b> `c` [d](e)\\ *f* _g_ ~h~ (i)!")).toBe(
+      "a &amp; &lt;b&gt; 'c' \\[d\\](e)\\\\ \\*f\\* \\_g\\_ \\~h\\~ (i)!"
+    )
+  })
+
+  it("removes controls, strips ANSI, and collapses newline runs", () => {
+    const controls = [
+      "\u0000",
+      "\u0008",
+      "\u000B",
+      "\u000C",
+      "\u000E",
+      "\u001F",
+      "\u007F",
+      "\u0085",
+      "\u009F",
+      "\u200B",
+      "\u200F",
+      "\u202A",
+      "\u202E",
+      "\u2060",
+      "\u2066",
+      "\u2069",
+      "\uFEFF"
+    ].join("")
+    expect(sanitizeErrorText(`a${controls}b\tc`)).toBe("ab\tc")
+    expect(sanitizeErrorText("a\r\n\u2028\u2029\nb")).toBe("a b")
+    expect(sanitizeErrorText("\u001b[31merr\u001b[0m")).toBe("err")
+  })
+})
+
+describe("truncateMarkdown > fence and boundary behavior", () => {
+  const hint = "HINT"
+  const cutFor = (text: string, maxChars: number): string =>
+    Array.from(text)
+      .slice(0, Math.max(0, maxChars - hint.length - 64))
+      .join("")
+
+  it("treats exact fit as unchanged and clips an oversized hint", () => {
+    expect(truncateMarkdown("abc", 3, "")).toBe("abc")
+    expect(truncateMarkdown("abcdef", 3, hint)).toBe("HIN")
+    expect(truncateMarkdown("abcdef", 4, hint)).toBe("HINT")
+  })
+
+  it("does not inject text when there is no open fence and preserves ordinary tildes", () => {
+    const plain = "abcdef".repeat(40)
+    const plainHint = "\n... (truncated)"
+    expect(truncateMarkdown(plain, 140, plainHint)).toBe(
+      plain.slice(0, 140 - plainHint.length - 64) + plainHint
+    )
+    const tilde = "a~b" + "x".repeat(200)
+    const truncated = truncateMarkdown(tilde, 140, "\n... (truncated)")
+    expect(truncated.startsWith("a~b")).toBe(true)
+    expect(truncated).not.toContain("a~~~b")
+  })
+
+  it("squashes long tilde fences and closes an unmatched tilde fence", () => {
+    const text = "~".repeat(100) + "\n" + "x".repeat(100)
+    expect(truncateMarkdown(text, 140, hint)).toBe("~~~\n~~~\nHINT")
+  })
+
+  it("closes only fences that are still open after scanning the cut", () => {
+    const closed = "```\ncode\n```\nafter" + "x".repeat(200)
+    const closedOut = truncateMarkdown(closed, 140, hint)
+    expect(closedOut).toBe(cutFor(closed, 140) + hint)
+
+    const shorter = "````\ncode\n```\nafter" + "x".repeat(200)
+    expect(truncateMarkdown(shorter, 140, hint)).toBe(
+      cutFor(shorter, 140).replace(/\n$/, "") + "\n````\n" + hint
+    )
+
+    const mismatched = "```js\ncode\n~~~\nafter" + "x".repeat(200)
+    expect(truncateMarkdown(mismatched, 140, hint)).toBe(
+      cutFor(mismatched, 140).replace(/\n$/, "") + "\n```\n" + hint
+    )
+
+    const trailing = "```\ncode\n``` trailing\nafter" + "x".repeat(200)
+    expect(truncateMarkdown(trailing, 140, hint)).toBe(
+      cutFor(trailing, 140).replace(/\n$/, "") + "\n```\n" + hint
+    )
+
+    const spacedCloser = "  ```\ncode\n  ```   \nafter" + "x".repeat(200)
+    expect(truncateMarkdown(spacedCloser, 140, hint)).toBe(
+      cutFor(spacedCloser, 140) + hint
+    )
+
+    const tooIndented = "```\ncode\n    ```\nafter" + "x".repeat(200)
+    expect(truncateMarkdown(tooIndented, 140, hint)).toBe(
+      cutFor(tooIndented, 140).replace(/\n$/, "") + "\n```\n" + hint
+    )
+  })
+
+  it("ignores invalid backtick info strings and accepts tilde info strings with backticks", () => {
+    const invalid = "``` foo`bar\n" + "x".repeat(200)
+    expect(truncateMarkdown(invalid, 140, hint)).toBe(
+      cutFor(invalid, 140) + hint
+    )
+    const tildeInfo = "~~~ foo`bar\n" + "x".repeat(200)
+    expect(truncateMarkdown(tildeInfo, 140, hint)).toBe(
+      cutFor(tildeInfo, 140).replace(/\n$/, "") + "\n~~~\n" + hint
+    )
   })
 })

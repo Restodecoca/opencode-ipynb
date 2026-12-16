@@ -1,16 +1,22 @@
 {
   "testRunner": "command",
   "commandRunner": {
-    "command": "bun test --path-ignore-patterns=mutants/** test/unit/execution-order.test.ts test/unit/paths.test.ts test/unit/fs-errors.test.ts test/unit/json-patch-failure.test.ts"
+    "command": "bun test --path-ignore-patterns=mutants/** test/unit/execution-order.test.ts test/unit/paths.test.ts test/unit/fs-errors.test.ts test/unit/json-patch-failure.test.ts test/unit/json-patch-internals.test.ts test/unit/json-patch-fuzz.test.ts test/unit/truncate.test.ts test/unit/i18n-hints.test.ts test/unit/markdown-safe.test.ts"
   },
   "mutate": [
     "src/utils/execution-order.ts",
     "src/utils/paths.ts",
     "src/utils/fs-errors.ts",
-    "src/utils/json-patch-failure.ts"
+    "src/utils/json-patch-failure.ts",
+    "src/utils/json-patch-model.ts",
+    "src/utils/json-patch-parse.ts",
+    "src/utils/json-patch-equal.ts",
+    "src/utils/json-patch-format.ts",
+    "src/utils/truncate.ts",
+    "src/utils/markdown-safe.ts"
   ],
   "coverageAnalysis": "off",
-  "concurrency": 2,
+  "concurrency": 4,
   "timeoutMS": 10000,
   "reporters": ["clear-text"],
   "thresholds": { "high": 90, "low": 80, "break": 75 },
