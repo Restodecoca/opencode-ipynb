@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, requirePythonExecutable } from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -41,7 +41,7 @@ describeIf(realHelperEnabled(), "kernel request isolation", () => {
       )
     )
     const manager = makeKernelManager({
-      pythonPath: "python",
+      pythonPath: requirePythonExecutable(),
       helperPath: path.resolve("python", "ipynb_runner.py"),
       workingDirectory: dir,
       defaultTimeoutMs: 60_000

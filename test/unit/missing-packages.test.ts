@@ -4,6 +4,9 @@ import { extractImportNames, isRelativeImport, isStdlibModule } from "../../src/
 import { analyzeMissingPackages } from "../../src/services/NotebookInspectService.js"
 import { NotebookSchema } from "../../src/domain/notebook.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
+import { resolvePythonExecutable } from "../helpers.js"
+
+const pythonPath = resolvePythonExecutable() ?? "python"
 
 const makeNotebook = (sources: ReadonlyArray<string>): NotebookRaw => {
   return NotebookSchema.parse({
@@ -92,7 +95,7 @@ describe("analyzeMissingPackages", () => {
   it("returns no warnings when all imports are stdlib", async () => {
     const nb = makeNotebook(["import os\nimport json"])
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: fakeCheckImport({}) })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: fakeCheckImport({}) })
     )
     expect(warnings).toEqual([])
   })
@@ -100,7 +103,7 @@ describe("analyzeMissingPackages", () => {
   it("flags a third-party import that is not importable", async () => {
     const nb = makeNotebook(["import totally_missing_package"])
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: fakeCheckImport({}) })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: fakeCheckImport({}) })
     )
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain("totally_missing_package")
@@ -110,7 +113,7 @@ describe("analyzeMissingPackages", () => {
   it("does not flag a third-party import that IS importable", async () => {
     const nb = makeNotebook(["import numpy"])
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: fakeCheckImport({ numpy: true }) })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: fakeCheckImport({ numpy: true }) })
     )
     expect(warnings).toEqual([])
   })
@@ -126,7 +129,7 @@ describe("analyzeMissingPackages", () => {
       return Effect.succeed({ name: "numpy", available: true, detail: "ok" })
     }
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: tracker })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: tracker })
     )
     expect(calls).toBe(1)
     expect(warnings).toEqual([])
@@ -138,7 +141,7 @@ describe("analyzeMissingPackages", () => {
       "import definitely_not_here"
     ])
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: fakeCheckImport({}) })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: fakeCheckImport({}) })
     )
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toMatch(/^cell 1:/)
@@ -158,7 +161,7 @@ describe("analyzeMissingPackages", () => {
       ]
     }) as NotebookRaw
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: fakeCheckImport({}) })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: fakeCheckImport({}) })
     )
     expect(warnings).toEqual([])
   })
@@ -187,7 +190,7 @@ describe("analyzeMissingPackages", () => {
       )
     const start = Date.now()
     const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath: "python", checkImport: slowCheck })
+      analyzeMissingPackages(nb, { pythonPath, checkImport: slowCheck })
     )
     const elapsed = Date.now() - start
     // 5 checks * 200ms serially = 1000ms. With concurrency=4 the wall time

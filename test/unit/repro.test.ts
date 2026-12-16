@@ -17,18 +17,14 @@ import {
 import type { CodeCellRaw, MarkdownCellRaw, RawCellRaw } from "../../src/domain/cell.js"
 import type { NotebookRaw } from "../../src/domain/notebook.js"
 import { buildServices } from "../../src/services/index.js"
+import {
+  describeIf,
+  requirePythonExecutable,
+  resolvePythonExecutable
+} from "../helpers.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
-
-const pythonOnPath = (): boolean => {
-  const r = spawnSync("python", ["-c", "import sys; print(sys.version)"], { encoding: "utf8" })
-  return r.status === 0
-}
-
-const describeIf = (cond: boolean, name: string, fn: () => void): void => {
-  if (cond) describe(name, fn)
-  else describe.skip(name, fn)
-}
+const pythonAvailable = resolvePythonExecutable() !== undefined
 
 const makeContext = (dir: string) =>
   (({
@@ -246,16 +242,15 @@ describe("ipynb_repro > analyzeReproducibility integration", () => {
   }, 15_000)
 })
 
-describeIf(pythonOnPath(), "ipynb_runner.py env mode (real Python)", () => {
+describeIf(pythonAvailable, "ipynb_runner.py env mode (real Python)", () => {
   const HELPER = path.resolve(__dirname, "..", "..", "python", "ipynb_runner.py")
-  const PYTHON = "python"
 
   const runHelper = (req: Record<string, unknown>): {
     status: number | null
     stdout: string
     stderr: string
   } => {
-    const r = spawnSync(PYTHON, [HELPER], {
+    const r = spawnSync(requirePythonExecutable(), [HELPER], {
       encoding: "utf8",
       input: JSON.stringify(req)
     })
@@ -334,13 +329,13 @@ describeIf(pythonOnPath(), "ipynb_runner.py env mode (real Python)", () => {
   })
 })
 
-describeIf(pythonOnPath(), "NotebookExecutionService.reportEnv", () => {
+describeIf(pythonAvailable, "NotebookExecutionService.reportEnv", () => {
   const buildExec = (dir: string) => {
     const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
     const permSvc = makePermissionService(makeContext(dir))
     const fileSvc = makeNotebookFileService()
     const pythonSvc = makePythonService({
-      pythonPath: "python",
+      pythonPath: requirePythonExecutable(),
       preferUv: true,
       helperRelativePath: "python/ipynb_runner.py"
     })
@@ -380,7 +375,7 @@ describeIf(pythonOnPath(), "NotebookExecutionService.reportEnv", () => {
   })
 })
 
-describeIf(pythonOnPath(), "runRepro env failures", () => {
+describeIf(pythonAvailable, "runRepro env failures", () => {
   it("reports the environment error instead of claiming Python is unavailable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-repro-env-"))
     const file = path.join(dir, "notebook.ipynb")

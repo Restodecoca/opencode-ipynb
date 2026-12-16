@@ -1,11 +1,15 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled, resolvePythonExecutable } from "../helpers.js"
+import {
+  describeIf,
+  mkfifoAvailable,
+  realHelperEnabled,
+  requirePythonExecutable
+} from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
 const helper = path.resolve("python", "ipynb_runner.py")
-const python = resolvePythonExecutable() ?? "python"
 
 const notebook = (source: string): string =>
   JSON.stringify({
@@ -54,7 +58,8 @@ const waitFor = async (predicate: () => boolean, timeoutMs: number): Promise<boo
 }
 
 describeIf(realHelperEnabled(), "parent death watchdog", () => {
-  it.skipIf(process.platform === "win32")("kills the helper and its kernel when the parent dies mid-cell", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("kills the helper and its kernel when the parent dies mid-cell", async () => {
+    const python = requirePythonExecutable()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-watchdog-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, notebook("import time\ntime.sleep(30)\nprint(1)"))

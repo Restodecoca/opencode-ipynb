@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { runStartupMaintenance } from "../../src/plugin-maintenance.js"
-import { samePhysicalPath } from "../helpers.js"
+import { mkfifoAvailable, samePhysicalPath } from "../helpers.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import {
   MAX_WRITE_TEMP_SCAN_DEPTH,
@@ -88,7 +88,7 @@ describe("stale write temp recovery", () => {
     })
   })
 
-  it.skipIf(process.platform === "win32")("skips symlinked, hardlinked and non-regular temp entries", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("skips symlinked, hardlinked and non-regular temp entries", async () => {
     await withTemp(async (dir) => {
       const victim = path.join(dir, "victim.txt")
       fs.writeFileSync(victim, "keep")
@@ -108,10 +108,11 @@ describe("stale write temp recovery", () => {
       fs.mkdirSync(directoryTemp)
       fs.utimesSync(directoryTemp, oldTime, oldTime)
       const fifoTemp = path.join(dir, tempName("fifo.ipynb", 4, "dddddddddddddddd"))
-      const fifo = spawnSync("mkfifo", [fifoTemp])
-      if (fifo.status === 0) {
-        ageFile(fifoTemp, WRITE_TEMP_MAX_AGE_MS + 60_000)
+      const fifo = spawnSync("mkfifo", [fifoTemp], { encoding: "utf8" })
+      if (fifo.status !== 0) {
+        throw new Error(`mkfifo failed: ${fifo.stderr}`)
       }
+      ageFile(fifoTemp, WRITE_TEMP_MAX_AGE_MS + 60_000)
       const sink = makeWarningSink()
       await scavengeStaleWriteTemps(dir, { warningSink: sink })
       expect(fs.existsSync(victim)).toBe(true)
@@ -120,9 +121,7 @@ describe("stale write temp recovery", () => {
       expect(fs.existsSync(hardlinkTemp)).toBe(true)
       expect(fs.existsSync(hardlinkPeer)).toBe(true)
       expect(fs.statSync(directoryTemp).isDirectory()).toBe(true)
-      if (fifo.status === 0) {
-        expect(fs.statSync(fifoTemp).isFIFO()).toBe(true)
-      }
+      expect(fs.statSync(fifoTemp).isFIFO()).toBe(true)
       expect(sink.drain()).toEqual([])
     })
   })

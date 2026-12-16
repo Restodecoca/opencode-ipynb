@@ -5,7 +5,7 @@ import * as os from "node:os"
 import { Effect } from "effect"
 import { makeKernelManager, killPidTree } from "../../src/services/kernel/KernelManager.js"
 import * as containment from "../../src/utils/process/process-containment.js"
-import { pythonHas } from "../helpers.js"
+import { pythonHas, requirePythonExecutable } from "../helpers.js"
 
 const HELPER = path.resolve("python", "ipynb_runner.py")
 const FIXTURES = path.resolve("test", "fixtures")
@@ -46,7 +46,7 @@ const describeIf = (cond: boolean, name: string, fn: () => void): void => {
 
 const makeManager = (workingDir = process.cwd()) =>
   makeKernelManager({
-    pythonPath: "python",
+    pythonPath: requirePythonExecutable(),
     helperPath: HELPER,
     workingDirectory: workingDir,
     defaultTimeoutMs: 60_000
@@ -352,7 +352,7 @@ describeIf(!SKIP, "KernelManager", () => {
       "utf8"
     )
     const mgr = makeKernelManager({
-      pythonPath: "python",
+      pythonPath: requirePythonExecutable(),
       helperPath: helper,
       workingDirectory: dir,
       defaultTimeoutMs: 60_000
@@ -567,7 +567,7 @@ sys.stdout.buffer.flush()
       "utf8"
     )
     const mgr = makeKernelManager({
-      pythonPath: "python",
+      pythonPath: requirePythonExecutable(),
       helperPath: helper,
       workingDirectory: dir,
       defaultTimeoutMs: 10_000

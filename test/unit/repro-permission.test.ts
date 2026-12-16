@@ -5,6 +5,7 @@ import * as path from "node:path"
 import { ipynbReproTool } from "../../src/tools/repro.js"
 import { ipynbDoctorTool } from "../../src/tools/doctor.js"
 import type { ToolContext } from "../../src/tool.js"
+import { resolvePythonExecutable } from "../helpers.js"
 
 const notebook = {
   nbformat: 4,
@@ -30,7 +31,7 @@ describe("ipynb_repro permission ordering", () => {
     fs.writeFileSync(file, JSON.stringify(notebook))
     fs.writeFileSync(
       wrapper,
-      `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexec /usr/bin/python3 "$@"\n`,
+      `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexec ${JSON.stringify(resolvePythonExecutable() ?? "python3")} "$@"\n`,
       "utf8"
     )
     fs.chmodSync(wrapper, 0o755)
@@ -70,7 +71,7 @@ describe("ipynb_repro permission ordering", () => {
     const wrapper = path.join(dir, "python-wrapper")
     fs.writeFileSync(
       wrapper,
-      `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexec /usr/bin/python3 "$@"\n`,
+      `#!/bin/sh\necho called >> ${JSON.stringify(log)}\nexec ${JSON.stringify(resolvePythonExecutable() ?? "python3")} "$@"\n`,
       "utf8"
     )
     fs.chmodSync(wrapper, 0o755)

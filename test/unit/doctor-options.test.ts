@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { ipynbDoctorTool } from "../../src/tools/doctor.js"
 import type { ToolContext } from "../../src/tool.js"
+import { resolvePythonExecutable } from "../helpers.js"
 
 const ENV = "OPENCODE_IPYNB_OPTIONS"
 
@@ -57,17 +58,20 @@ describe("ipynb_doctor plugin options warning", () => {
   })
 })
 
-const python3 = Bun.which("python3")
+const barePython = ["python", "python3"].find((candidate) => {
+  const found = Bun.which(candidate)
+  return found !== null && resolvePythonExecutable() !== undefined
+})
 
 describe("ipynb_doctor interpreter source", () => {
-  it.skipIf(python3 === null)(
+  it.skipIf(barePython === undefined)(
     "reports env when OPENCODE_IPYNB_PYTHON is a bare command resolved to another path",
     async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-"))
       const previousPython = process.env.OPENCODE_IPYNB_PYTHON
       const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
       delete process.env.OPENCODE_IPYNB_OPTIONS
-      process.env.OPENCODE_IPYNB_PYTHON = "python3"
+      process.env.OPENCODE_IPYNB_PYTHON = barePython!
       try {
         const result = await ipynbDoctorTool.execute(
           { includeSuggestions: true },
@@ -82,7 +86,7 @@ describe("ipynb_doctor interpreter source", () => {
             | { pythonPath?: string; executable?: string; from?: string }
             | undefined
           expect(selected?.from).toBe("env")
-          expect(selected?.pythonPath).not.toBe("python3")
+          expect(selected?.pythonPath).not.toBe(barePython)
         }
       } finally {
         if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON

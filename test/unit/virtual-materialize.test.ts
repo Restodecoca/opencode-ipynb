@@ -16,7 +16,7 @@ import {
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
 import { contentHash } from "../../src/virtual-materialize/sidecar.js"
-import { samePhysicalPath } from "../helpers.js"
+import { mkfifoAvailable, samePhysicalPath } from "../helpers.js"
 
 const notebook = {
   metadata: {
@@ -1223,7 +1223,7 @@ if (process.env.IPYNB_STAY === "1") await new Promise(() => {})
     }
   })
 
-  it.skipIf(process.platform === "win32")("does not hang when a sidecar is swapped for a FIFO after stat", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("does not hang when a sidecar is swapped for a FIFO after stat", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-fifo-"))
     const file = path.join(dir, "nav.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })

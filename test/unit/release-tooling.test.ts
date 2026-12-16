@@ -3,13 +3,10 @@ import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { requirePythonExecutable } from "../helpers.js"
 
 const root = path.resolve(__dirname, "..", "..")
 const bun = process.execPath
-const python =
-  process.platform === "win32"
-    ? Bun.which("python") ?? Bun.which("python3")
-    : Bun.which("python3") ?? Bun.which("python")
 const read = (file: string): string => fs.readFileSync(path.join(root, file), "utf8")
 const yaml = (file: string): Record<string, any> =>
   Bun.YAML.parse(read(file)) as Record<string, any>
@@ -121,7 +118,7 @@ describe("release dependency policy", () => {
         )
         setup(dir, stats)
         return spawnSync(
-          python ?? "python3",
+          requirePythonExecutable(),
           [path.join(root, "scripts", "check-mutation.py")],
           {
             cwd: root,
@@ -573,7 +570,7 @@ describe("CI release gates", () => {
 
   it("rejects an empty required-check policy", () => {
     const result = spawnSync(
-      python ?? "python3",
+      requirePythonExecutable(),
       [
         "-c",
         [
@@ -592,7 +589,7 @@ describe("CI release gates", () => {
 
   it("enforces each required check's policy app id", () => {
     const result = spawnSync(
-      python ?? "python3",
+      requirePythonExecutable(),
       [
         "-c",
         [
@@ -618,7 +615,7 @@ describe("CI release gates", () => {
 
   it("accepts only commits on the default branch history", () => {
     const result = spawnSync(
-      python ?? "python3",
+      requirePythonExecutable(),
       [
         "-c",
         [

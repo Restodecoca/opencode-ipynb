@@ -15,7 +15,29 @@ import {
 } from "../../src/diagnostic-temp.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
-import { mkfifoAvailable } from "../helpers.js"
+import {
+  mkfifoAvailable,
+  requirePythonExecutable,
+  resolvePythonExecutable
+} from "../helpers.js"
+
+const pythonExecutable = resolvePythonExecutable()
+
+const pythonUsable =
+  process.platform !== "win32" &&
+  pythonExecutable !== undefined &&
+  (() => {
+    try {
+      return (
+        Bun.spawnSync([pythonExecutable, "-c", "print(1)"], {
+          stdout: "pipe",
+          stderr: "pipe"
+        }).exitCode === 0
+      )
+    } catch {
+      return false
+    }
+  })()
 
 const notebook = {
   metadata: {
@@ -234,14 +256,15 @@ describe("notebook diagnostics", () => {
   })
 
 
-  it.skipIf(process.platform === "win32")("preserves UTF-8 split across pyright stdout chunks", async () => {
+  it.skipIf(process.platform === "win32" || !pythonUsable)("preserves UTF-8 split across pyright stdout chunks", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-utf8-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     const script = path.join(dir, "utf8-pyright")
+    const python = requirePythonExecutable()
     fs.writeFileSync(
       script,
-      `#!/usr/bin/env python3
+      `#!${python}
 import json, sys, time
 path = sys.argv[-1]
 payload = json.dumps({"generalDiagnostics": [{"file": path, "severity": "error", "message": "é", "rule": "r", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}], "summary": {"filesAnalyzed": 1}}, ensure_ascii=False).encode()
@@ -1192,17 +1215,6 @@ sys.stdout.buffer.flush()
 
 })
 
-const pythonUsable = process.platform === "win32" ? false : (() => {
-  try {
-    return Bun.spawnSync(["python", "-c", "print(1)"], {
-      stdout: "pipe",
-      stderr: "pipe"
-    }).exitCode === 0
-  } catch {
-    return false
-  }
-})()
-
 describe("pyright file-level errors", () => {
   it.skipIf(process.platform === "win32" || !pythonUsable)("keeps the batch when a diagnostic has no range", async () => {
     // The fake pyright is a python script; skip where no interpreter is usable.
@@ -1211,10 +1223,11 @@ describe("pyright file-level errors", () => {
     const script = path.join(dir, "norange-pyright")
     // A real pyright exits 1 when it reports errors, and omits `range` for a
     // file-level report such as "Code is too complex to analyze".
+    const python = requirePythonExecutable()
     fs.writeFileSync(
       script,
       `#!/bin/sh
-exec python -c 'import json,sys
+exec ${JSON.stringify(python)} -c 'import json,sys
 target = sys.argv[2]
 print(json.dumps({
   "version": "1.1.0",

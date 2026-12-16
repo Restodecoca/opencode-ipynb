@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { ToolContext } from "../../src/tool.js"
 import { ipynbInspectTool } from "../../src/tools/inspect.js"
+import { resolvePythonExecutable } from "../helpers.js"
 
 type ToolOutput = { output: string; metadata?: Record<string, unknown> }
 const run = (input: Record<string, unknown>, ctx: ToolContext) =>
@@ -57,7 +58,7 @@ const context = (
   } as unknown as ToolContext
 }
 
-const python = Bun.which("python") ?? Bun.which("python3")
+const python = resolvePythonExecutable() ?? null
 
 describe("ipynb_inspect > missing package checks", () => {
   it.skipIf(python === null)(
@@ -92,6 +93,8 @@ describe("ipynb_inspect > missing package checks", () => {
   it("reports an invalid pythonPath only when missing-package checks are requested", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-inspect-badpy-"))
     const file = writeNotebook(dir, "x = 1")
+    const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+    delete process.env.OPENCODE_IPYNB_PYTHON
     try {
       const invalid = await run(
         { filePath: file, checkMissingPackages: true },
@@ -110,6 +113,8 @@ describe("ipynb_inspect > missing package checks", () => {
       expect(plain.output).toContain("| index | type |")
       expect(plain.output).toContain("not checked")
     } finally {
+      if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+      else process.env.OPENCODE_IPYNB_PYTHON = previousPython
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

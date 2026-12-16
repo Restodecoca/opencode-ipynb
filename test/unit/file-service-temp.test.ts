@@ -7,6 +7,7 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { detectNotebookFormat } from "../../src/utils/json.js"
 import { setAfterRenameHook } from "../native-write-hooks.js"
+import { mkfifoAvailable } from "../helpers.js"
 
 const run = async <A, E>(effect: Effect.Effect<A, E, never>) =>
   Effect.runPromise(effect as Effect.Effect<A, E, never>)
@@ -136,7 +137,7 @@ describe("revision re-check reporting", () => {
     })
   })
 
-  it.skipIf(process.platform === "win32")("does not block when a FIFO is swapped into the revision path", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("does not block when a FIFO is swapped into the revision path", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "n.ipynb")
       const text = `${JSON.stringify(notebook(), null, 1)}\n`

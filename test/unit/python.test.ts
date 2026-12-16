@@ -12,7 +12,9 @@ import {
 import { buildServices, disposeSharedKernelManager } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
-import { cpuMsSince } from "../helpers.js"
+import { cpuMsSince, resolvePythonExecutable } from "../helpers.js"
+
+const pythonExecutable = resolvePythonExecutable()
 
 describe("PythonService", () => {
   it("candidates returns an array (possibly empty)", async () => {
@@ -229,7 +231,7 @@ describe("findHelper", () => {
 })
 
 describe("PythonService > project shadowing", () => {
-  it("does not import a project-local module during dependency probes", async () => {
+  it.skipIf(pythonExecutable === undefined)("does not import a project-local module during dependency probes", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-probe-shadow-"))
     const marker = path.join(dir, "PWNED")
     const module = "shadow_probe_xyz"
@@ -241,11 +243,11 @@ describe("PythonService > project shadowing", () => {
     process.chdir(dir)
     try {
       const svc = makePythonService({
-        pythonPath: "python",
+        pythonPath: pythonExecutable!,
         preferUv: true,
         helperRelativePath: "python/ipynb_runner.py"
       })
-      const check = await Effect.runPromise(svc.checkImport("python", module))
+      const check = await Effect.runPromise(svc.checkImport(pythonExecutable!, module))
       expect(check.available).toBe(false)
       expect(fs.existsSync(marker)).toBe(false)
     } finally {

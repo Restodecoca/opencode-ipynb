@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
+import { resolvePythonExecutable } from "../helpers.js"
 
 const cpuMsSince = (start: ReturnType<typeof process.cpuUsage>): number => {
   const used = process.cpuUsage(start)
@@ -49,10 +50,7 @@ for source in sources:
 print(json.dumps(out))
 `
 
-const python =
-  process.platform === "win32"
-    ? Bun.which("python") ?? Bun.which("python3")
-    : Bun.which("python3") ?? Bun.which("python")
+const python = resolvePythonExecutable() ?? null
 const ciRequiresOracle = process.env.CI === "true" || process.env.CI === "1"
 const parserAvailable =
   python !== null &&

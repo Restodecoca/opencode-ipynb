@@ -1,11 +1,10 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, requirePythonExecutable } from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
 const helper = path.resolve("python", "ipynb_runner.py")
-const python = "python"
 
 const notebook = (source: string): string =>
   JSON.stringify({
@@ -37,7 +36,7 @@ interface RunResponse {
 }
 
 const run = (payload: Record<string, unknown>): RunResponse => {
-  const result = Bun.spawnSync([python, helper], {
+  const result = Bun.spawnSync([requirePythonExecutable(), helper], {
     stdin: new TextEncoder().encode(JSON.stringify(payload)),
     stdout: "pipe",
     stderr: "pipe"

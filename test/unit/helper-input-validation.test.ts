@@ -1,11 +1,11 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, resolvePythonExecutable } from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
 const helper = path.resolve("python", "ipynb_runner.py")
-const python = "python"
+const python = resolvePythonExecutable()!
 
 const notebook = (): string =>
   JSON.stringify({

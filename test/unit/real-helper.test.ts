@@ -1,5 +1,4 @@
-import { describe, expect, it } from "bun:test"
-import { spawnSync } from "node:child_process"
+import { expect, it } from "bun:test"
 import * as path from "node:path"
 import * as os from "node:os"
 import * as fs from "node:fs"
@@ -10,17 +9,11 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import { makePythonService } from "../../src/services/python/PythonService.js"
 import { makeKernelManager } from "../../src/services/kernel/KernelManager.js"
 import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
-
-const pythonHas = (module: string): boolean => {
-  const code = `import sys, importlib.util; sys.exit(0 if importlib.util.find_spec("${module}") else 1)`
-  const r = spawnSync("python", ["-c", code], { encoding: "utf8" })
-  return r.status === 0
-}
-
-const describeIf = (cond: boolean, name: string, fn: () => void): void => {
-  if (cond) describe(name, fn)
-  else describe.skip(name, fn)
-}
+import {
+  describeIf,
+  realHelperEnabled,
+  requirePythonExecutable
+} from "../helpers.js"
 
 const makeContext = (dir: string) =>
   (({
@@ -35,7 +28,7 @@ const makeContext = (dir: string) =>
   }) as unknown) as Parameters<typeof makePermissionService>[0]
 
 describeIf(
-  pythonHas("nbformat") && pythonHas("nbclient") && pythonHas("ipykernel"),
+  realHelperEnabled(),
   "real-helper integration",
   () => {
     const FIXTURES = path.resolve(__dirname, "..", "fixtures")
@@ -45,7 +38,7 @@ describeIf(
       const permSvc = makePermissionService(makeContext(dir))
       const fileSvc = makeNotebookFileService()
       const pythonSvc = makePythonService({
-        pythonPath: "python",
+        pythonPath: requirePythonExecutable(),
         preferUv: true,
         helperRelativePath: "python/ipynb_runner.py"
       })
@@ -205,13 +198,14 @@ describeIf(
       })
       const permSvc = makePermissionService(makeContext(FIXTURES))
       const fileSvc = makeNotebookFileService()
+      const pythonPath = requirePythonExecutable()
       const pythonSvc = makePythonService({
-        pythonPath: "python",
+        pythonPath,
         preferUv: true,
         helperRelativePath: "python/ipynb_runner.py"
       })
       const kernelMgr = makeKernelManager({
-        pythonPath: "python",
+        pythonPath,
         helperPath: path.resolve("python", "ipynb_runner.py"),
         workingDirectory: FIXTURES,
         defaultTimeoutMs: 60_000

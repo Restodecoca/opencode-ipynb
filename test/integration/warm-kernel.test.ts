@@ -9,7 +9,12 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import { makePythonService } from "../../src/services/python/PythonService.js"
 import { makeKernelManager } from "../../src/services/kernel/KernelManager.js"
 import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
-import { describeIf, pythonHas, realHelperEnabled } from "../helpers.js"
+import {
+  describeIf,
+  pythonHas,
+  realHelperEnabled,
+  requirePythonExecutable
+} from "../helpers.js"
 
 const NOTEBOOK_DIR = path.resolve(__dirname, "timeseries")
 
@@ -29,13 +34,14 @@ const buildExecution = (dir: string) => {
   const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
   const permSvc = makePermissionService(makeContext(dir))
   const fileSvc = makeNotebookFileService()
+  const pythonPath = requirePythonExecutable()
   const pythonSvc = makePythonService({
-    pythonPath: "python",
+    pythonPath,
     preferUv: true,
     helperRelativePath: "python/ipynb_runner.py"
   })
   const kernelMgr = makeKernelManager({
-    pythonPath: "python",
+    pythonPath,
     helperPath: path.resolve("python", "ipynb_runner.py"),
     workingDirectory: dir,
     defaultTimeoutMs: 60_000

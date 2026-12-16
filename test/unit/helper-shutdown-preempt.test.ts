@@ -1,11 +1,10 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, requirePythonExecutable } from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
 const helper = path.resolve("python", "ipynb_runner.py")
-const python = "python"
 
 const notebook = (source: string): string =>
   JSON.stringify({
@@ -45,7 +44,7 @@ const startServe = async (
 }> => {
   const file = path.join(dir, "n.ipynb")
   fs.writeFileSync(file, notebook(source))
-  const child = Bun.spawn([python, helper], {
+  const child = Bun.spawn([requirePythonExecutable(), helper], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe"

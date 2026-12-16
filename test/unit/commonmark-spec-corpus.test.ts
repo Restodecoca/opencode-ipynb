@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
+import { resolvePythonExecutable } from "../helpers.js"
 
 interface SpecExample {
   readonly markdown: string
@@ -19,10 +20,7 @@ const examples = JSON.parse(
 
 const probe = "![probe](attachment:probe.png)"
 
-const python =
-  process.platform === "win32"
-    ? Bun.which("python") ?? Bun.which("python3")
-    : Bun.which("python3") ?? Bun.which("python")
+const python = resolvePythonExecutable() ?? null
 const ciRequiresOracle = process.env.CI === "true" || process.env.CI === "1"
 const referenceAvailable =
   python !== null &&

@@ -32,17 +32,28 @@ const isExecutableFile = (file: string): boolean => {
   }
 }
 
+const WINDOWS_EXECUTABLE_SUFFIXES = [".exe", ".cmd", ".bat"] as const
+
+const windowsSuffixVariants = (candidate: string): string[] => {
+  if (process.platform !== "win32" || /\.[a-z0-9]+$/i.test(candidate)) return []
+  return WINDOWS_EXECUTABLE_SUFFIXES.map((suffix) => `${candidate}${suffix}`)
+}
+
+const candidateVariants = (candidate: string): string[] => {
+  if (candidate.length === 0) return []
+  if (path.isAbsolute(candidate)) return [candidate, ...windowsSuffixVariants(candidate)]
+  if (/[\\/]/.test(candidate)) return []
+  return [candidate, ...windowsSuffixVariants(candidate)]
+}
+
 const resolvePythonCandidate = (candidate: string): string | null => {
-  if (candidate.length === 0) return null
-  if (path.isAbsolute(candidate)) return candidate
-  if (/[\\/]/.test(candidate)) return null
-  const direct = Bun.which(candidate)
-  if (direct !== null) return direct
-  if (process.platform === "win32" && !/\.[a-z0-9]+$/i.test(candidate)) {
-    for (const suffix of [".exe", ".cmd", ".bat"]) {
-      const found = Bun.which(`${candidate}${suffix}`)
-      if (found !== null) return found
+  for (const variant of candidateVariants(candidate)) {
+    if (path.isAbsolute(variant)) {
+      if (isExecutableFile(variant)) return variant
+      continue
     }
+    const found = Bun.which(variant)
+    if (found !== null && isExecutableFile(found)) return found
   }
   return null
 }
@@ -50,20 +61,34 @@ const resolvePythonCandidate = (candidate: string): string | null => {
 export const resolvePythonExecutable = (): string | undefined => {
   const env = process.env.OPENCODE_IPYNB_PYTHON
   const candidates: string[] = []
-  if (env !== undefined && env.trim().length > 0) candidates.push(env.trim())
+  if (env !== undefined) {
+    const trimmed = env.trim()
+    if (trimmed.length > 0) candidates.push(trimmed)
+  }
   candidates.push("python", "python3")
   for (const candidate of candidates) {
     const resolved = resolvePythonCandidate(candidate)
-    if (resolved !== null && isExecutableFile(resolved)) return resolved
+    if (resolved !== null) return resolved
   }
   return undefined
+}
+
+export const requirePythonExecutable = (): string => {
+  const python = resolvePythonExecutable()
+  if (python === undefined) {
+    throw new Error(
+      "No Python interpreter found; set OPENCODE_IPYNB_PYTHON or install python/python3 on PATH"
+    )
+  }
+  return python
 }
 
 export const pythonHas = (module: string): boolean => {
   const python = resolvePythonExecutable()
   if (python === undefined) return false
-  const code = `import sys, importlib.util; sys.exit(0 if importlib.util.find_spec("${module}") else 1)`
-  const r = spawnSync(python, ["-c", code], { encoding: "utf8" })
+  const code =
+    "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)"
+  const r = spawnSync(python, ["-c", code, module], { encoding: "utf8" })
   return r.status === 0
 }
 

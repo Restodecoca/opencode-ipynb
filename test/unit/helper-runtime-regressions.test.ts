@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import * as path from "node:path"
+import { requirePythonExecutable } from "../helpers.js"
 
-const python = "python"
 const runnerPath = path.resolve("python/ipynb_runner.py")
 
 const runPython = (source: string): { code: number; stdout: string; stderr: string } => {
@@ -12,7 +12,7 @@ sys.path.insert(0, "python")
 import time
 from ipynb_helper import env, one_shot, outputs, processes, protocol, runtime, state, validation
 `
-  const result = Bun.spawnSync([python, "-c", prelude + source], {
+  const result = Bun.spawnSync([requirePythonExecutable(), "-c", prelude + source], {
     cwd: process.cwd(),
     env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" },
     stdout: "pipe",
@@ -449,7 +449,7 @@ spec = importlib.util.spec_from_file_location("ipynb_runner", ${JSON.stringify(r
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 `
-    const result = Bun.spawnSync([python, "-c", script], {
+    const result = Bun.spawnSync([requirePythonExecutable(), "-c", script], {
       cwd: process.cwd(),
       env: { ...process.env, PYTHONPATH: "", PYTHONHOME: "" },
       stdout: "pipe",
