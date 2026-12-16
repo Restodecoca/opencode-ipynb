@@ -159,8 +159,11 @@ export const diagnoseNotebook = async (
       const directory = path.dirname(path.resolve(file))
       const rootDirectory = pinnedDirectoryRoot(directory, options.confineRoot)
       if (rootDirectory === undefined) {
-        throw new TempFileError(
-          `cannot determine a stable anchor for diagnostics temp directory ${directory}`
+        throw Object.assign(
+          new Error(
+            `cannot determine a stable anchor for diagnostics temp directory ${directory}`
+          ),
+          { code: "EACCES" }
         )
       }
       let pinned: NativePinnedDirectory | undefined

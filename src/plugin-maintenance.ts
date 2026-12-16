@@ -37,7 +37,8 @@ export const runStartupMaintenance = async (
         confineRoot
       })
       await scavengeStaleDiagnosticTemps(os.tmpdir(), {
-        warningSink: sink
+        warningSink: sink,
+        confineRoot
       })
     }
   )

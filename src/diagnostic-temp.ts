@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { promises as fsp } from "node:fs"
+import { lstatSync, promises as fsp } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { isMissingPathError } from "./utils/fs/fs-errors.js"
@@ -15,6 +15,31 @@ export const DIAGNOSTIC_TEMP_PATTERN =
   /^opencode-ipynb-diag-[0-9a-f]{16}\.py$/
 export const MAX_DIAGNOSTIC_TEMP_AGE_MS = 60 * 60 * 1000
 
+const isStableAnchorPath = (anchor: string): boolean => {
+  const resolved = path.resolve(anchor)
+  const root = path.parse(resolved).root
+  const relative = path.relative(root, resolved)
+  if (relative === "" || relative === ".") return true
+  const parts = relative.split(path.sep).filter(Boolean)
+  let current = root
+  for (let index = 0; index < parts.length; index += 1) {
+    current = path.join(current, parts[index]!)
+    let stat: ReturnType<typeof lstatSync>
+    try {
+      stat = lstatSync(current)
+    } catch (error) {
+      const unavailable = error
+      void unavailable
+      return false
+    }
+    if (stat.isSymbolicLink()) {
+      if (process.platform !== "win32" && index === 0) continue
+      return false
+    }
+  }
+  return true
+}
+
 export const pinnedDirectoryRoot = (
   directory: string,
   confineRoot?: string | undefined
@@ -25,9 +50,23 @@ export const pinnedDirectoryRoot = (
     if (pathInside(root, resolved)) return root
   }
   const tmpRoot = path.resolve(os.tmpdir())
-  if (pathInside(tmpRoot, resolved)) return tmpRoot
-  const realTmpRoot = realpathSyncOrUndefined(tmpRoot)
-  if (realTmpRoot !== undefined && pathInside(realTmpRoot, resolved)) {
+  if (pathInside(tmpRoot, resolved) && isStableAnchorPath(tmpRoot)) {
+    return tmpRoot
+  }
+  let realTmpRoot: string | undefined
+  try {
+    realTmpRoot = realpathSyncOrUndefined(tmpRoot)
+  } catch (error) {
+    const unavailable = error
+    void unavailable
+    realTmpRoot = undefined
+  }
+  if (
+    realTmpRoot !== undefined &&
+    realTmpRoot !== tmpRoot &&
+    pathInside(realTmpRoot, resolved) &&
+    isStableAnchorPath(realTmpRoot)
+  ) {
     return realTmpRoot
   }
   return undefined
