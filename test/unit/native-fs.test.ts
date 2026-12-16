@@ -5,6 +5,7 @@ import * as path from "node:path"
 import {
   isNativeErrorCode,
   openPinnedDirectoryNative,
+  resolveNativeRoot,
   resolveNativeTarget,
   writeFileAtRootNative
 } from "../../src/utils/fs/native-fs.js"
@@ -252,6 +253,27 @@ describe("native filesystem NUL rejection", () => {
       expect(isNativeErrorCode(rootError, "EINVAL")).toBe(true)
       expect(fs.readFileSync(victim, "utf8")).toBe("ORIGINAL")
       expect(fs.readdirSync(dir)).toEqual(["victim.ipynb"])
+    })
+  })
+
+  it("rejects embedded NUL in resolveNativeRoot and resolveNativeTarget", async () => {
+    await withTemp(async (dir) => {
+      const victim = path.join(dir, "victim.txt")
+      fs.writeFileSync(victim, "ORIGINAL")
+      const rootError = await captureAsyncError(() =>
+        resolveNativeRoot(`${dir}\u0000-other`)
+      )
+      expect(isNativeErrorCode(rootError, "EINVAL")).toBe(true)
+      const targetError = await captureAsyncError(() =>
+        resolveNativeTarget(dir, `${victim}\u0000-other`)
+      )
+      expect(isNativeErrorCode(targetError, "EINVAL")).toBe(true)
+      const configuredRootError = await captureAsyncError(() =>
+        resolveNativeTarget(`${dir}\u0000-other`, victim)
+      )
+      expect(isNativeErrorCode(configuredRootError, "EINVAL")).toBe(true)
+      expect(fs.readFileSync(victim, "utf8")).toBe("ORIGINAL")
+      expect(fs.readdirSync(dir)).toEqual(["victim.txt"])
     })
   })
 
