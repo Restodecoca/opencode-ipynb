@@ -427,6 +427,91 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
+  it("checks the path-service signal even when an unaborted explicit signal is provided", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-path-signal-"))
+    const target = path.join(worktree, "notes.md")
+    fs.writeFileSync(target, "ORIGINAL")
+    const pathController = new AbortController()
+    pathController.abort()
+    const explicitController = new AbortController()
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform,
+      signal: pathController.signal
+    })
+    try {
+      const error = await Effect.runPromise(
+        pathSvc
+          .writeFileSafe(target, "NEW", { signal: explicitController.signal })
+          .pipe(Effect.flip)
+      )
+      expect((error as { _tag?: string })._tag).toBe("NotebookValidation")
+      expect(fs.readFileSync(target, "utf8")).toBe("ORIGINAL")
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("checks the explicit signal when the path-service signal is unaborted", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-explicit-signal-"))
+    const target = path.join(worktree, "notes.md")
+    fs.writeFileSync(target, "ORIGINAL")
+    const pathController = new AbortController()
+    const explicitController = new AbortController()
+    explicitController.abort()
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform,
+      signal: pathController.signal
+    })
+    try {
+      const error = await Effect.runPromise(
+        pathSvc
+          .writeFileSafe(target, "NEW", { signal: explicitController.signal })
+          .pipe(Effect.flip)
+      )
+      expect((error as { _tag?: string })._tag).toBe("NotebookValidation")
+      expect(fs.readFileSync(target, "utf8")).toBe("ORIGINAL")
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("checks every signal in beforeRename and keeps the original file", async () => {
+    for (const abortWhich of ["path", "explicit"] as const) {
+      const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-multi-rename-"))
+      const target = path.join(worktree, "notes.md")
+      fs.writeFileSync(target, "ORIGINAL")
+      const pathController = new AbortController()
+      const explicitController = new AbortController()
+      setBeforeRenameHook(() => {
+        if (abortWhich === "path") pathController.abort()
+        else explicitController.abort()
+      })
+      const pathSvc = makePathService({
+        directory: worktree,
+        worktree,
+        platform: process.platform,
+        signal: pathController.signal
+      })
+      try {
+        const error = await Effect.runPromise(
+          pathSvc
+            .writeFileSafe(target, "NEW", { signal: explicitController.signal })
+            .pipe(Effect.flip)
+        )
+        expect((error as { _tag?: string })._tag).toBe("NotebookValidation")
+        expect(fs.readFileSync(target, "utf8")).toBe("ORIGINAL")
+        expect(fs.readdirSync(worktree).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+      } finally {
+        setBeforeRenameHook(undefined)
+        fs.rmSync(worktree, { recursive: true, force: true })
+      }
+    }
+  })
+
   it("keeps the existing file and cleans temp files when aborted before rename", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-abort-rename-"))
     const target = path.join(worktree, "notes.md")

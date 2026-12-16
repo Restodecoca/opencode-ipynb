@@ -189,4 +189,111 @@ describe("a cancellation during the permission prompt never writes", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("cancels export when the permission signal aborts even with an unaborted explicit signal", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-explicit-mask-"))
+    const file = path.join(dir, "n.ipynb")
+    const output = path.join(dir, "out.md")
+    fs.writeFileSync(file, notebook)
+    fs.writeFileSync(output, "ORIGINAL EXPORT\n")
+    const permissionController = new AbortController()
+    const explicitController = new AbortController()
+    const permissionContext = {
+      sessionID: "t",
+      messageID: "t",
+      agent: "t",
+      directory: dir,
+      worktree: dir,
+      abort: permissionController.signal,
+      metadata: () => {},
+      ask: async () => {
+        permissionController.abort()
+      }
+    } as unknown as ToolContext
+    try {
+      const pathSvc = makePathService({
+        directory: dir,
+        worktree: dir,
+        platform: process.platform,
+        signal: explicitController.signal
+      })
+      const fileSvc = makeNotebookFileService({
+        worktree: dir,
+        signal: explicitController.signal
+      })
+      const permSvc = makePermissionService(permissionContext)
+      const exportSvc = makeExportImpl(pathSvc, fileSvc, permSvc, explicitController.signal)
+      const exit = await Effect.runPromiseExit(
+        exportSvc.export(file, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: output,
+          maxExportChars: 60_000
+        })
+      )
+      expect(permissionController.signal.aborted).toBe(true)
+      expect(explicitController.signal.aborted).toBe(false)
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") {
+        const error = Cause.findErrorOption(exit.cause)
+        expect(error._tag).toBe("Some")
+      }
+      expect(fs.readFileSync(output, "utf8")).toBe("ORIGINAL EXPORT\n")
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("cancels export when the file service signal aborts even with an unaborted permission signal", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-file-mask-"))
+    const file = path.join(dir, "n.ipynb")
+    const output = path.join(dir, "out.md")
+    fs.writeFileSync(file, notebook)
+    fs.writeFileSync(output, "ORIGINAL EXPORT\n")
+    const permissionController = new AbortController()
+    const fileController = new AbortController()
+    const permissionContext = {
+      sessionID: "t",
+      messageID: "t",
+      agent: "t",
+      directory: dir,
+      worktree: dir,
+      abort: permissionController.signal,
+      metadata: () => {},
+      ask: async () => {
+        fileController.abort()
+      }
+    } as unknown as ToolContext
+    try {
+      const pathSvc = makePathService({
+        directory: dir,
+        worktree: dir,
+        platform: process.platform
+      })
+      const fileSvc = makeNotebookFileService({
+        worktree: dir,
+        signal: fileController.signal
+      })
+      const permSvc = makePermissionService(permissionContext)
+      const exportSvc = makeExportImpl(pathSvc, fileSvc, permSvc)
+      const exit = await Effect.runPromiseExit(
+        exportSvc.export(file, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: output,
+          maxExportChars: 60_000
+        })
+      )
+      expect(permissionController.signal.aborted).toBe(false)
+      expect(fileController.signal.aborted).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(output, "utf8")).toBe("ORIGINAL EXPORT\n")
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

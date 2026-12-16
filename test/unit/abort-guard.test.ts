@@ -7,6 +7,7 @@ import { toV2Tool } from "../../src/plugin-v2.js"
 import { v2ToolRegistrations } from "../../src/registrations.js"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import type { ToolContext } from "../../src/tool.js"
+import { combineAbortSignals } from "../../src/utils/abort.js"
 
 const notebook = `${JSON.stringify(
   {
@@ -35,6 +36,34 @@ const pluginContext = (dir: string): Plugin.Context =>
 const registration = v2ToolRegistrations.find(
   (entry) => entry.name === "ipynb_edit"
 )!
+
+describe("combineAbortSignals", () => {
+  it("handles empty, single, and already-aborted signal sets", () => {
+    expect(combineAbortSignals([])).toMatchObject({ signal: undefined })
+    const single = new AbortController()
+    expect(combineAbortSignals([undefined, single.signal]).signal).toBe(single.signal)
+    const aborted = new AbortController()
+    aborted.abort()
+    const other = new AbortController()
+    expect(combineAbortSignals([other.signal, aborted.signal]).signal).toBe(aborted.signal)
+  })
+
+  it("aborts when any input signal aborts and detaches listeners on dispose", () => {
+    const first = new AbortController()
+    const second = new AbortController()
+    const combined = combineAbortSignals([first.signal, second.signal])
+    expect(combined.signal?.aborted).toBe(false)
+    second.abort()
+    expect(combined.signal?.aborted).toBe(true)
+    combined.dispose()
+    const third = new AbortController()
+    const fourth = new AbortController()
+    const disposed = combineAbortSignals([third.signal, fourth.signal])
+    disposed.dispose()
+    third.abort()
+    expect(disposed.signal?.aborted).toBe(false)
+  })
+})
 
 describe("an already-cancelled tool call", () => {
   it("changes nothing and reports the cancellation", async () => {

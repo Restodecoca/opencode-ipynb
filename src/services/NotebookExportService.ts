@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import * as path from "node:path"
+import { combineAbortSignals } from "../utils/abort.js"
 import {
   NotebookNotFoundError,
   NotebookParseError,
@@ -72,10 +73,10 @@ const realTarget = async (target: string): Promise<string> =>
   resolveDeepReal(path.resolve(target))
 
 const assertNotAborted = (
-  signal: AbortSignal | undefined,
+  signals: ReadonlyArray<AbortSignal | undefined>,
   filePath: string
 ): Effect.Effect<void, NotebookValidationError> =>
-  signal?.aborted === true
+  signals.some((signal) => signal?.aborted === true)
     ? Effect.fail(
         new NotebookValidationError({
           message: "the request was cancelled; nothing was changed",
@@ -220,249 +221,252 @@ const makeExportImpl = (
   signal?: AbortSignal
 ): NotebookExportServiceShape => ({
   export: (filePath, options) =>
-    Effect.gen(function* () {
-      const effectiveSignal = signal ?? permSvc.signal ?? fileSvc.signal
-      yield* assertNotAborted(effectiveSignal, filePath)
-      if (options.style !== undefined && options.format !== "python") {
-        return yield* new NotebookValidationError({
-          message: "style is only supported for python exports",
-          filePath,
-          issues: ["omit style or set format='python'"]
-        })
-      }
-      const abs = yield* pathSvc.resolve(filePath)
-      yield* pathSvc.ensureInsideWorktree(abs)
-      yield* pathSvc.ensureExists(abs)
-      const notebook = yield* fileSvc.read(abs)
-      const displayPath = pathSvc.toDisplay(abs)
-      let attachmentChars = 0
-      const attachmentUri = (
-        mime: string,
-        value: string
-      ): { uri: string; omitted: boolean; reason?: string } => {
-        let payload = value.trim()
-        const dataUri = /^data:[^,]*;base64,(.*)$/is.exec(payload)
-        if (dataUri !== null) payload = dataUri[1]!
-        payload = payload
-          .replace(/[\t\n\r ]+/g, "")
-          .replace(/-/g, "+")
-          .replace(/_/g, "/")
-          .replace(/=+$/, "")
-        if (!/^[A-Za-z0-9+/]*$/.test(payload)) {
-          return { uri: "", omitted: true, reason: "invalid base64 payload" }
+    Effect.suspend(() => {
+      const signals = [signal, permSvc.signal, fileSvc.signal]
+      const combined = combineAbortSignals(signals)
+      return Effect.gen(function* () {
+        yield* assertNotAborted(signals, filePath)
+        if (options.style !== undefined && options.format !== "python") {
+          return yield* new NotebookValidationError({
+            message: "style is only supported for python exports",
+            filePath,
+            issues: ["omit style or set format='python'"]
+          })
         }
-        const remainder = payload.length % 4
-        if (remainder === 1) {
-          return { uri: "", omitted: true, reason: "invalid base64 payload" }
+        const abs = yield* pathSvc.resolve(filePath)
+        yield* pathSvc.ensureInsideWorktree(abs)
+        yield* pathSvc.ensureExists(abs)
+        const notebook = yield* fileSvc.read(abs)
+        const displayPath = pathSvc.toDisplay(abs)
+        let attachmentChars = 0
+        const attachmentUri = (
+          mime: string,
+          value: string
+        ): { uri: string; omitted: boolean; reason?: string } => {
+          let payload = value.trim()
+          const dataUri = /^data:[^,]*;base64,(.*)$/is.exec(payload)
+          if (dataUri !== null) payload = dataUri[1]!
+          payload = payload
+            .replace(/[\t\n\r ]+/g, "")
+            .replace(/-/g, "+")
+            .replace(/_/g, "/")
+            .replace(/=+$/, "")
+          if (!/^[A-Za-z0-9+/]*$/.test(payload)) {
+            return { uri: "", omitted: true, reason: "invalid base64 payload" }
+          }
+          const remainder = payload.length % 4
+          if (remainder === 1) {
+            return { uri: "", omitted: true, reason: "invalid base64 payload" }
+          }
+          if (remainder !== 0) payload += "=".repeat(4 - remainder)
+          const prefix = `data:${mime};base64,`
+          const projected = prefix.length + payload.length
+          if (attachmentChars + projected > MAX_EXPORT_ATTACHMENT_CHARS) {
+            return { uri: "", omitted: true, reason: "export size limit reached" }
+          }
+          attachmentChars += projected
+          return { uri: prefix + payload, omitted: false }
         }
-        if (remainder !== 0) payload += "=".repeat(4 - remainder)
-        const prefix = `data:${mime};base64,`
-        const projected = prefix.length + payload.length
-        if (attachmentChars + projected > MAX_EXPORT_ATTACHMENT_CHARS) {
-          return { uri: "", omitted: true, reason: "export size limit reached" }
-        }
-        attachmentChars += projected
-        return { uri: prefix + payload, omitted: false }
-      }
 
-      const rewriteAttachments = (
-        source: string,
-        attachments: unknown
-      ): string => {
-        if (attachments === null || typeof attachments !== "object") return source
-        const data = attachments as Record<string, unknown>
-        return expandMarkdownAttachments(source, (name) => {
-          if (!Object.prototype.hasOwnProperty.call(data, name)) return undefined
-          const entry = data[name]
-          if (entry === null || typeof entry !== "object") return null
-          for (const [mime, rawValue] of Object.entries(
-            entry as Record<string, unknown>
-          )) {
-            const value = normalizeMimeValue(mime, rawValue)
-            if (isAttachableImageMime(mime) && typeof value === "string") {
-              const attachment = attachmentUri(mime, value)
-              return attachment.omitted
-                ? `${ATTACHMENT_OMIT_PREFIX}${attachment.reason ?? "attachment omitted"}`
-                : attachment.uri
+        const rewriteAttachments = (
+          source: string,
+          attachments: unknown
+        ): string => {
+          if (attachments === null || typeof attachments !== "object") return source
+          const data = attachments as Record<string, unknown>
+          return expandMarkdownAttachments(source, (name) => {
+            if (!Object.prototype.hasOwnProperty.call(data, name)) return undefined
+            const entry = data[name]
+            if (entry === null || typeof entry !== "object") return null
+            for (const [mime, rawValue] of Object.entries(
+              entry as Record<string, unknown>
+            )) {
+              const value = normalizeMimeValue(mime, rawValue)
+              if (isAttachableImageMime(mime) && typeof value === "string") {
+                const attachment = attachmentUri(mime, value)
+                return attachment.omitted
+                  ? `${ATTACHMENT_OMIT_PREFIX}${attachment.reason ?? "attachment omitted"}`
+                  : attachment.uri
+              }
             }
-          }
-          return null
-        })
-      }
-      const cells = notebook.cells.map((cell) => {
-        const attachments =
-          "attachments" in cell ? cell.attachments : undefined
-        let source = cellSource(cell)
-        const imageRefs: string[] = []
-        if (options.format === "markdown") {
-          if (cell.cell_type === "markdown") {
-            source = rewriteAttachments(source, attachments)
-          }
-          if (cell.cell_type === "raw" && attachments !== undefined) {
-            const data = attachments as Record<string, unknown>
-            for (const [name, entry] of Object.entries(data)) {
-              if (entry === null || typeof entry !== "object") continue
-              for (const [mime, rawValue] of Object.entries(
-                entry as Record<string, unknown>
-              )) {
-                const value = normalizeMimeValue(mime, rawValue)
-                if (isAttachableImageMime(mime) && typeof value === "string") {
-                  const attachment = attachmentUri(mime, value)
-                  imageRefs.push(
-                    attachment.omitted
-                      ? `(attachment ${sanitizeMarkdownInline(name)} omitted: ${sanitizeMarkdownInline(attachment.reason ?? "attachment omitted")})`
-                      : `![${sanitizeMarkdownInline(name)}](${attachment.uri})`
-                  )
+            return null
+          })
+        }
+        const cells = notebook.cells.map((cell) => {
+          const attachments =
+            "attachments" in cell ? cell.attachments : undefined
+          let source = cellSource(cell)
+          const imageRefs: string[] = []
+          if (options.format === "markdown") {
+            if (cell.cell_type === "markdown") {
+              source = rewriteAttachments(source, attachments)
+            }
+            if (cell.cell_type === "raw" && attachments !== undefined) {
+              const data = attachments as Record<string, unknown>
+              for (const [name, entry] of Object.entries(data)) {
+                if (entry === null || typeof entry !== "object") continue
+                for (const [mime, rawValue] of Object.entries(
+                  entry as Record<string, unknown>
+                )) {
+                  const value = normalizeMimeValue(mime, rawValue)
+                  if (isAttachableImageMime(mime) && typeof value === "string") {
+                    const attachment = attachmentUri(mime, value)
+                    imageRefs.push(
+                      attachment.omitted
+                        ? `(attachment ${sanitizeMarkdownInline(name)} omitted: ${sanitizeMarkdownInline(attachment.reason ?? "attachment omitted")})`
+                        : `![${sanitizeMarkdownInline(name)}](${attachment.uri})`
+                    )
+                  }
                 }
               }
             }
           }
-        }
-        return {
-          cell_type: cell.cell_type,
-          source,
-          ...(imageRefs.length > 0 ? { attachments: imageRefs } : {})
-        }
-      })
-
-      let rendered = ""
-      let frontMatter: string | undefined
-      if (options.format === "markdown") {
-        const renderCellOutputs = options.includeOutputs || options.includeErrors
-          ? (idx: number): string | undefined => {
-              const c = notebook.cells[idx] as { cell_type: string; outputs?: unknown } | undefined
-              if (!c || c.cell_type !== "code") return undefined
-              const code = c as unknown as CodeCellRaw
-              const outputs = options.includeOutputs
-                ? options.includeErrors
-                  ? code.outputs
-                  : code.outputs.filter((out) => detectOutputKind(out) !== "error")
-                : code.outputs.filter((out) => detectOutputKind(out) === "error")
-              const section = formatOutputs({ ...code, outputs }, {
-                includeImages: false,
-                maxOutputChars: Number.MAX_SAFE_INTEGER,
-                maxTracebackChars: 8_000
-              })
-              if (!section || section === "(no output)") return undefined
-              return section
-            }
-          : undefined
-        rendered = formatNotebookAsMarkdown({
-          cells,
-          includeOutputs: options.includeOutputs,
-          wrapOutputsInDetails: options.includeOutputs === true || options.includeErrors === true,
-          renderCellOutputs,
-          language: notebookFenceLanguage(notebook.metadata)
-        })
-        if (!options.includeOutputs) {
-          frontMatter = buildFrontMatter({ displayPath, notebook })
-          rendered = `${frontMatter}\n\n${rendered}`
-        }
-      } else if (options.format === "python") {
-        rendered = formatNotebookAsPython({ cells, style: options.style ?? "plain" })
-      } else {
-        rendered = buildSummary(notebook)
-      }
-
-      const hardLimited = options.maxExportChars > MAX_READ_RESPONSE_CHARS
-      const requestedChars = Number.isFinite(options.maxExportChars)
-        ? options.maxExportChars
-        : DEFAULT_MAX_EXPORT_CHARS
-      const truncated = truncateMarkdown(
-        rendered,
-        Math.min(requestedChars, MAX_READ_RESPONSE_CHARS),
-        hardLimited
-          ? "\n... (truncated: hard response limit reached)"
-          : "\n... (export truncated, use maxExportChars to increase)"
-      )
-
-      let writtenTo: string | undefined
-      let finalRendered = truncated
-      if (options.outputPath) {
-        const outAbs = yield* pathSvc.resolve(options.outputPath)
-        yield* pathSvc.ensureInsideWorktree(outAbs)
-        const sourceReal = yield* Effect.promise(() => realTarget(abs))
-        const outputReal = yield* Effect.promise(() => realTarget(outAbs))
-        const isNotebookName = (value: string): boolean => {
-          let base = path.basename(value).toLowerCase()
-          if (process.platform === "win32") base = base.replace(/[ .]+$/, "")
-          return base.endsWith(".ipynb")
-        }
-        if (
-          isNotebookName(outAbs) ||
-          isNotebookName(outputReal) ||
-          path.resolve(outAbs) === path.resolve(abs) ||
-          sourceReal === outputReal
-        ) {
-          return yield* new NotebookValidationError({
-            message:
-              "outputPath must not overwrite a notebook (.ipynb) file, including through a symlink",
-            filePath: abs,
-            issues: ["refusing to write an export over a .ipynb file"]
-          })
-        }
-        const extensionOf = (value: string): string => {
-          let base = path.basename(value).toLowerCase()
-          if (process.platform === "win32") base = base.replace(/[ .]+$/, "")
-          const dot = base.lastIndexOf(".")
-          return dot <= 0 ? "" : base.slice(dot)
-        }
-        const exportExtensions = new Set([".md", ".markdown", ".py", ".txt", ".rst"])
-        const outputExtension = extensionOf(outputReal)
-        if (!exportExtensions.has(outputExtension)) {
-          return yield* new NotebookValidationError({
-            message:
-              "outputPath must use an export extension (.md, .markdown, .py, .txt, .rst)",
-            filePath: abs,
-            issues: [
-              `refusing to write an export to "${path.basename(outputReal)}"`,
-              "pass  --outputPath with a markdown, python, or text extension"
-            ]
-          })
-        }
-        const writeTarget = outputReal
-        const lexicalPaths = yield* permSvc.aliases(outAbs)
-        const pinnedPaths = yield* permSvc.aliases(writeTarget)
-        const permissionPaths = [
-          ...new Set([...lexicalPaths, ...pinnedPaths])
-        ]
-        yield* permSvc.ask({
-          kind: "edit",
-          action: "ipynb_export_write",
-          patterns: permissionPaths,
-          always: permissionPaths,
-          metadata: {
-            sourceFile: abs,
-            outputPath: writeTarget,
-            format: options.format,
-            cellCount: cells.length,
-            length: rendered.length
+          return {
+            cell_type: cell.cell_type,
+            source,
+            ...(imageRefs.length > 0 ? { attachments: imageRefs } : {})
           }
         })
-        yield* assertNotAborted(effectiveSignal, abs)
-        yield* pathSvc.writeFileSafe(writeTarget, rendered, {
-          noFollowFinal: true,
-          ...(effectiveSignal === undefined ? {} : { signal: effectiveSignal })
-        })
-        finalRendered = rendered
-        writtenTo = pathSvc.toDisplay(outAbs)
-      }
 
-      const baseResult = {
-        displayPath,
-        absPath: abs,
-        format: options.format,
-        ...(options.format === "python"
-          ? { style: options.style ?? "plain" }
-          : {}),
-        writtenTo,
-        rendered: finalRendered,
-        cellCount: cells.length
-      }
-      if (frontMatter !== undefined) {
-        return { ...baseResult, frontMatter }
-      }
-      return baseResult
+        let rendered = ""
+        let frontMatter: string | undefined
+        if (options.format === "markdown") {
+          const renderCellOutputs = options.includeOutputs || options.includeErrors
+            ? (idx: number): string | undefined => {
+                const c = notebook.cells[idx] as { cell_type: string; outputs?: unknown } | undefined
+                if (!c || c.cell_type !== "code") return undefined
+                const code = c as unknown as CodeCellRaw
+                const outputs = options.includeOutputs
+                  ? options.includeErrors
+                    ? code.outputs
+                    : code.outputs.filter((out) => detectOutputKind(out) !== "error")
+                  : code.outputs.filter((out) => detectOutputKind(out) === "error")
+                const section = formatOutputs({ ...code, outputs }, {
+                  includeImages: false,
+                  maxOutputChars: Number.MAX_SAFE_INTEGER,
+                  maxTracebackChars: 8_000
+                })
+                if (!section || section === "(no output)") return undefined
+                return section
+              }
+            : undefined
+          rendered = formatNotebookAsMarkdown({
+            cells,
+            includeOutputs: options.includeOutputs,
+            wrapOutputsInDetails: options.includeOutputs === true || options.includeErrors === true,
+            renderCellOutputs,
+            language: notebookFenceLanguage(notebook.metadata)
+          })
+          if (!options.includeOutputs) {
+            frontMatter = buildFrontMatter({ displayPath, notebook })
+            rendered = `${frontMatter}\n\n${rendered}`
+          }
+        } else if (options.format === "python") {
+          rendered = formatNotebookAsPython({ cells, style: options.style ?? "plain" })
+        } else {
+          rendered = buildSummary(notebook)
+        }
+
+        const hardLimited = options.maxExportChars > MAX_READ_RESPONSE_CHARS
+        const requestedChars = Number.isFinite(options.maxExportChars)
+          ? options.maxExportChars
+          : DEFAULT_MAX_EXPORT_CHARS
+        const truncated = truncateMarkdown(
+          rendered,
+          Math.min(requestedChars, MAX_READ_RESPONSE_CHARS),
+          hardLimited
+            ? "\n... (truncated: hard response limit reached)"
+            : "\n... (export truncated, use maxExportChars to increase)"
+        )
+
+        let writtenTo: string | undefined
+        let finalRendered = truncated
+        if (options.outputPath) {
+          const outAbs = yield* pathSvc.resolve(options.outputPath)
+          yield* pathSvc.ensureInsideWorktree(outAbs)
+          const sourceReal = yield* Effect.promise(() => realTarget(abs))
+          const outputReal = yield* Effect.promise(() => realTarget(outAbs))
+          const isNotebookName = (value: string): boolean => {
+            let base = path.basename(value).toLowerCase()
+            if (process.platform === "win32") base = base.replace(/[ .]+$/, "")
+            return base.endsWith(".ipynb")
+          }
+          if (
+            isNotebookName(outAbs) ||
+            isNotebookName(outputReal) ||
+            path.resolve(outAbs) === path.resolve(abs) ||
+            sourceReal === outputReal
+          ) {
+            return yield* new NotebookValidationError({
+              message:
+                "outputPath must not overwrite a notebook (.ipynb) file, including through a symlink",
+              filePath: abs,
+              issues: ["refusing to write an export over a .ipynb file"]
+            })
+          }
+          const extensionOf = (value: string): string => {
+            let base = path.basename(value).toLowerCase()
+            if (process.platform === "win32") base = base.replace(/[ .]+$/, "")
+            const dot = base.lastIndexOf(".")
+            return dot <= 0 ? "" : base.slice(dot)
+          }
+          const exportExtensions = new Set([".md", ".markdown", ".py", ".txt", ".rst"])
+          const outputExtension = extensionOf(outputReal)
+          if (!exportExtensions.has(outputExtension)) {
+            return yield* new NotebookValidationError({
+              message:
+                "outputPath must use an export extension (.md, .markdown, .py, .txt, .rst)",
+              filePath: abs,
+              issues: [
+                `refusing to write an export to "${path.basename(outputReal)}"`,
+                "pass  --outputPath with a markdown, python, or text extension"
+              ]
+            })
+          }
+          const writeTarget = outputReal
+          const lexicalPaths = yield* permSvc.aliases(outAbs)
+          const pinnedPaths = yield* permSvc.aliases(writeTarget)
+          const permissionPaths = [
+            ...new Set([...lexicalPaths, ...pinnedPaths])
+          ]
+          yield* permSvc.ask({
+            kind: "edit",
+            action: "ipynb_export_write",
+            patterns: permissionPaths,
+            always: permissionPaths,
+            metadata: {
+              sourceFile: abs,
+              outputPath: writeTarget,
+              format: options.format,
+              cellCount: cells.length,
+              length: rendered.length
+            }
+          })
+          yield* assertNotAborted(signals, abs)
+          yield* pathSvc.writeFileSafe(writeTarget, rendered, {
+            noFollowFinal: true,
+            ...(combined.signal === undefined ? {} : { signal: combined.signal })
+          })
+          finalRendered = rendered
+          writtenTo = pathSvc.toDisplay(outAbs)
+        }
+
+        const baseResult = {
+          displayPath,
+          absPath: abs,
+          format: options.format,
+          ...(options.format === "python"
+            ? { style: options.style ?? "plain" }
+            : {}),
+          writtenTo,
+          rendered: finalRendered,
+          cellCount: cells.length
+        }
+        if (frontMatter !== undefined) {
+          return { ...baseResult, frontMatter }
+        }
+        return baseResult
+      }).pipe(Effect.ensuring(Effect.sync(combined.dispose)))
     })
 })
 

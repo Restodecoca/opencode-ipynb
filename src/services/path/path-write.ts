@@ -50,9 +50,9 @@ export const makeWriteFileSafe = (params: {
 }): PathServiceShape["writeFileSafe"] => (absPath, content, options) =>
   Effect.tryPromise({
     try: async () => {
-      const signal = options?.signal ?? params.signal
+      const signals = [options?.signal, params.signal]
       const assertNotAborted = (): void => {
-        if (signal?.aborted === true) {
+        if (signals.some((signal) => signal?.aborted === true)) {
           throw new NotebookValidationError({
             message: "the request was cancelled; nothing was changed",
             filePath: absPath,
