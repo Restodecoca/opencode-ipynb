@@ -6,6 +6,7 @@ import {
   type NativeStat
 } from "./utils/fs/native-fs.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
+import { pinnedDirectoryRoot } from "./diagnostic-temp.js"
 
 export const WRITE_TEMP_FILE = /^\..+\.[0-9]+\.[0-9a-f]{16}\.tmp$/
 export const WRITE_TEMP_MAX_AGE_MS = 60 * 60 * 1000
@@ -26,6 +27,7 @@ export interface WriteTempRecoveryOptions {
   readonly now?: number | undefined
   readonly maxDepth?: number | undefined
   readonly maxEntries?: number | undefined
+  readonly confineRoot?: string | undefined
 }
 
 export const scavengeStaleWriteTemps = async (
@@ -42,7 +44,7 @@ export const scavengeStaleWriteTemps = async (
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined
   let root: NativePinnedDirectory
   const resolvedDirectory = path.resolve(directory)
-  const rootPath = path.dirname(resolvedDirectory)
+  const rootPath = pinnedDirectoryRoot(resolvedDirectory, options?.confineRoot)
   try {
     root = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {

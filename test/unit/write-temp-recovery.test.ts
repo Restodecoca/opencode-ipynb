@@ -88,6 +88,29 @@ describe("stale write temp recovery", () => {
     })
   })
 
+  it.skipIf(process.platform === "win32")("does not scavenge outside when an ancestor of the directory is swapped", async () => {
+    await withTemp(async (base) => {
+      const work = path.join(base, "work")
+      const rootA = path.join(work, "a")
+      const ab = path.join(rootA, "b")
+      fs.mkdirSync(ab, { recursive: true })
+      const outside = path.join(base, "outside")
+      fs.mkdirSync(path.join(outside, "b"), { recursive: true })
+      const stale = path.join(
+        outside,
+        "b",
+        tempName("outside.ipynb", 616, "6161616161616161")
+      )
+      fs.writeFileSync(stale, "old")
+      ageFile(stale, WRITE_TEMP_MAX_AGE_MS + 60_000)
+      fs.renameSync(rootA, path.join(work, "a-parked"))
+      fs.symlinkSync(outside, rootA)
+      const sink = makeWarningSink()
+      await scavengeStaleWriteTemps(ab, { warningSink: sink })
+      expect(fs.existsSync(stale)).toBe(true)
+    })
+  })
+
   it.skipIf(process.platform === "win32" || !mkfifoAvailable)("skips symlinked, hardlinked and non-regular temp entries", async () => {
     await withTemp(async (dir) => {
       const victim = path.join(dir, "victim.txt")

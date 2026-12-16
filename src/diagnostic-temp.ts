@@ -24,6 +24,12 @@ export const pinnedDirectoryRoot = (
     const root = path.resolve(confineRoot)
     if (pathInside(root, resolved)) return root
   }
+  const tmpRoot = path.resolve(os.tmpdir())
+  if (pathInside(tmpRoot, resolved)) return tmpRoot
+  const realTmpRoot = realpathSyncOrUndefined(tmpRoot)
+  if (realTmpRoot !== undefined && pathInside(realTmpRoot, resolved)) {
+    return realTmpRoot
+  }
   return path.dirname(path.dirname(resolved))
 }
 

@@ -2,7 +2,10 @@ import * as os from "node:os"
 import { sanitizeErrorText } from "./utils/markdown-safe.js"
 import { bestEffort, type Warning, type WarningSink } from "./utils/warnings.js"
 import { cleanupVirtualDocuments } from "./virtual-materialize/index.js"
-import { scavengeStaleDiagnosticTemps } from "./diagnostic-temp.js"
+import {
+  confineRootForWorktree,
+  scavengeStaleDiagnosticTemps
+} from "./diagnostic-temp.js"
 import { scavengeStaleWriteTemps } from "./write-temp-recovery.js"
 
 export const MAX_NOTEBOOK_WARNINGS = 50
@@ -12,6 +15,7 @@ export const runStartupMaintenance = async (
   scope: object,
   sink: WarningSink
 ): Promise<void> => {
+  const confineRoot = await confineRootForWorktree(directory, sink)
   await bestEffort(
     sink,
     "sidecar-cleanup",
@@ -28,7 +32,8 @@ export const runStartupMaintenance = async (
     "startup stale diagnostics temp files",
     async () => {
       await scavengeStaleDiagnosticTemps(directory, {
-        warningSink: sink
+        warningSink: sink,
+        confineRoot
       })
       await scavengeStaleDiagnosticTemps(os.tmpdir(), {
         warningSink: sink
@@ -41,7 +46,8 @@ export const runStartupMaintenance = async (
     "startup stale write temp files",
     () =>
       scavengeStaleWriteTemps(directory, {
-        warningSink: sink
+        warningSink: sink,
+        confineRoot
       })
   )
 }
