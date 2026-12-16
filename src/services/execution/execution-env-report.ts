@@ -101,6 +101,7 @@ export const makeReportEnv = (params: {
       }
 
       if (
+        options?.skipShellPermission !== true &&
         !pythonInterpreterResources(configuredPython).includes(
           probe.pythonPath
         )
