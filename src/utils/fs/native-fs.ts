@@ -43,6 +43,7 @@ export interface NativeWriteOptions {
   readonly noFollowFinal?: boolean | undefined
   readonly mode?: number | undefined
   readonly verifyExisting?: ((stat: NativeStat) => void) | undefined
+  readonly verifyPinnedDirectory?: ((pinnedDirectory: string) => void) | undefined
   readonly directoryMode?: number | undefined
   readonly beforeRename?: ((pinned: NativePinnedReader) => Promise<void> | void) | undefined
   readonly notify?: ((context: string, error: unknown) => void) | undefined
@@ -156,6 +157,7 @@ export const writeFileAtRootNative = async (
     const checkPinnedDir = (): string => {
       const pinned = nativeApi.dirPath(dirHandle!)
       relativeTarget(rootReal, path.join(pinned, base))
+      options.verifyPinnedDirectory?.(pinned)
       return pinned
     }
     checkPinnedDir()
@@ -308,6 +310,7 @@ export const writeFileAtRootNative = async (
       const finalDir = nativeApi.dirPath(dirHandle)
       const finalPath = path.join(finalDir, base)
       relativeTarget(rootReal, finalPath)
+      options.verifyPinnedDirectory?.(finalDir)
       return {
         dev: finalStat.dev,
         ino: finalStat.ino,

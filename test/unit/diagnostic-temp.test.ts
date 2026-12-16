@@ -82,6 +82,30 @@ describe("scavengeStaleDiagnosticTemps error handling", () => {
     }
   )
 
+  it.skipIf(!canTestDirectoryPermissions)(
+    "does not scan outside when the directory path is swapped to a symlink before open",
+    async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-root-swap-"))
+      const outside = fs.mkdtempSync(
+        path.join(os.tmpdir(), "ipynb-diag-root-swap-out-")
+      )
+      const sub = path.join(root, "sub")
+      const parked = path.join(root, "sub-parked")
+      fs.mkdirSync(sub)
+      const outsideTemp = staleTemp(outside, "0123456789abcdef")
+      fs.renameSync(sub, parked)
+      fs.symlinkSync(outside, sub)
+      const sink = makeWarningSink()
+      try {
+        await scavengeStaleDiagnosticTemps(sub, { warningSink: sink })
+        expect(fs.existsSync(outsideTemp)).toBe(true)
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+        fs.rmSync(outside, { recursive: true, force: true })
+      }
+    }
+  )
+
   it("warns about a stat failure and continues with other stale files", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-stat-fail-"))
     const failing = staleTemp(dir, "0123456789abcdef")

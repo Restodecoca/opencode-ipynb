@@ -139,14 +139,42 @@ export const diagnoseNotebook = async (
       file: string,
       expectedText: string
     ): Promise<NativePinnedDirectory | undefined> => {
-      const directory = path.dirname(file)
-      const pinned = await openPinnedDirectoryNative(directory, directory, {
+      const directory = path.dirname(path.resolve(file))
+      const rootDirectory = path.dirname(directory)
+      let expectedDirectory: string
+      try {
+        expectedDirectory = realpathSync(directory)
+      } catch (error) {
+        throw new TempFileError(
+          `cannot resolve diagnostics temp directory ${directory}: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        )
+      }
+      const normalizeDirectory = (value: string): string => {
+        const resolved = path.resolve(value)
+        return process.platform === "win32" ? resolved.toLowerCase() : resolved
+      }
+      const pinned = await openPinnedDirectoryNative(rootDirectory, directory, {
         notify: (context, error) => notify(context, error)
       })
       try {
         await writeFileAtRootNative({
-          rootPath: directory,
-          targetPath: file,
+          rootPath: rootDirectory,
+          targetPath: path.resolve(file),
+          verifyPinnedDirectory: (pinnedDirectory) => {
+            if (
+              normalizeDirectory(pinnedDirectory) !==
+              normalizeDirectory(expectedDirectory)
+            ) {
+              throw Object.assign(
+                new Error(
+                  `diagnostics temp directory changed: ${pinnedDirectory}`
+                ),
+                { code: "ELOOP" }
+              )
+            }
+          },
           content: expectedText,
           mode: 0o600,
           createOnly: !owned,

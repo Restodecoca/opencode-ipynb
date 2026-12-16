@@ -25,8 +25,10 @@ export const scavengeStaleDiagnosticTemps = async (
     sink?.add(warningFrom("temp-unlink", error, context))
   }
   let dir
+  const resolvedDirectory = path.resolve(directory)
+  const rootPath = path.dirname(resolvedDirectory)
   try {
-    dir = await openPinnedDirectoryNative(directory, directory, { notify })
+    dir = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {
     if (!isMissingPathError(error)) {
       sink?.add(

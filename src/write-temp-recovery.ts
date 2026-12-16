@@ -41,8 +41,10 @@ export const scavengeStaleWriteTemps = async (
   const now = options?.now ?? Date.now()
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined
   let root: NativePinnedDirectory
+  const resolvedDirectory = path.resolve(directory)
+  const rootPath = path.dirname(resolvedDirectory)
   try {
-    root = await openPinnedDirectoryNative(directory, directory, { notify })
+    root = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {
     if (!isMissingPathError(error)) {
       sink?.add(

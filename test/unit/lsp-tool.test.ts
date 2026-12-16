@@ -654,6 +654,49 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("refuses to write diagnostics temp outside after notebook directory symlink swap", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-swap-root-"))
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-swap-out-"))
+    const tools = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-swap-tools-"))
+    const file = path.join(root, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const fake = fakePyright(tools, "echo '{\"generalDiagnostics\":[]}'")
+    const parked = `${root}-parked`
+    let swapped = false
+    process.env[ENV] = JSON.stringify({ pyrightPath: fake })
+    const context = {
+      ...makeContext(root),
+      ask: async (request: {
+        permission: string
+        metadata?: { operation?: string }
+      }) => {
+        if (request.metadata?.operation === "diagnostics-temp") {
+          fs.renameSync(root, parked)
+          fs.symlinkSync(outside, root)
+          swapped = true
+        }
+      }
+    }
+    try {
+      const result = await runTool(file, context)
+      expect(swapped).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(result.metadata?.skipped).toBe("temp-unwritable")
+      expect(fs.readdirSync(outside)).toEqual([])
+      expect(
+        fs.readdirSync(parked).filter((entry) => entry.startsWith("opencode-ipynb-diag-"))
+      ).toEqual([])
+    } finally {
+      try {
+        if (fs.lstatSync(root).isSymbolicLink()) fs.unlinkSync(root)
+      } catch {}
+      fs.rmSync(root, { recursive: true, force: true })
+      fs.rmSync(parked, { recursive: true, force: true })
+      fs.rmSync(outside, { recursive: true, force: true })
+      fs.rmSync(tools, { recursive: true, force: true })
+    }
+  })
+
   it("stops after the read prompt when diagnostics is cancelled there", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-read-"))
     const file = path.join(dir, "notebook.ipynb")
