@@ -24,6 +24,70 @@ const CLOSE_BRACKET = 0x5d
 const BACKTICK = 0x60
 const TILDE = 0x7e
 const RAW_HTML_NAMES = ["pre", "script", "style", "textarea"] as const
+const HTML_BLOCK_NAMES = new Set([
+  "address",
+  "article",
+  "aside",
+  "base",
+  "basefont",
+  "blockquote",
+  "body",
+  "caption",
+  "center",
+  "col",
+  "colgroup",
+  "dd",
+  "details",
+  "dialog",
+  "dir",
+  "div",
+  "dl",
+  "dt",
+  "fieldset",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "frame",
+  "frameset",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "head",
+  "header",
+  "hr",
+  "html",
+  "iframe",
+  "legend",
+  "li",
+  "link",
+  "main",
+  "menu",
+  "menuitem",
+  "nav",
+  "noframes",
+  "ol",
+  "optgroup",
+  "option",
+  "p",
+  "param",
+  "search",
+  "section",
+  "summary",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "title",
+  "tr",
+  "track",
+  "ul"
+])
 
 export interface AttachmentSegment {
   readonly start: number
@@ -50,6 +114,24 @@ interface HtmlState {
 
 type BlockState = FenceState | HtmlState | undefined
 
+interface ListFrame {
+  readonly contentIndent: number
+  paragraphOpen: boolean
+  fence: FenceState | undefined
+}
+
+interface LeadingWhitespace {
+  readonly columns: number
+  readonly index: number
+}
+
+interface ListMarker {
+  readonly contentIndent: number
+  readonly hasContent: boolean
+  readonly ordered: boolean
+  readonly startNumber: number | undefined
+}
+
 const isSpaceCode = (code: number): boolean => code === SPACE || code === TAB
 
 const isLineEnding = (code: number): boolean => code === LF || code === CR
@@ -57,24 +139,33 @@ const isLineEnding = (code: number): boolean => code === LF || code === CR
 const isAsciiAlpha = (code: number): boolean =>
   (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 
+const isAsciiDigit = (code: number): boolean => code >= 48 && code <= 57
+
+const isAsciiAlphaNumeric = (code: number): boolean =>
+  isAsciiAlpha(code) || isAsciiDigit(code)
+
 const foldAscii = (code: number): number =>
   code >= 65 && code <= 90 ? code + 32 : code
 
-const topLevelContentStart = (
+const leadingWhitespace = (
   source: string,
   start: number,
   end: number
-): number => {
+): LeadingWhitespace => {
   let index = start
-  let spaces = 0
-  while (index < end && source.charCodeAt(index) === SPACE && spaces < 3) {
+  let column = 0
+  while (index < end) {
+    const code = source.charCodeAt(index)
+    if (code === SPACE) {
+      column += 1
+    } else if (code === TAB) {
+      column += 4 - (column % 4)
+    } else {
+      break
+    }
     index += 1
-    spaces += 1
   }
-  if (index >= end) return -1
-  const code = source.charCodeAt(index)
-  if (isSpaceCode(code)) return -1
-  return index
+  return { columns: column, index }
 }
 
 const fencedOpenAt = (
@@ -185,6 +276,141 @@ const htmlOpenAt = (
   return undefined
 }
 
+const trailingSpaceOnly = (
+  source: string,
+  start: number,
+  end: number
+): boolean => {
+  for (let index = start; index < end; index += 1) {
+    if (!isSpaceCode(source.charCodeAt(index))) return false
+  }
+  return true
+}
+
+const completeClosingTagFrom = (
+  source: string,
+  start: number,
+  end: number
+): boolean => {
+  let index = start
+  while (index < end && isSpaceCode(source.charCodeAt(index))) index += 1
+  if (index >= end || source.charCodeAt(index) !== GREATER_THAN) return false
+  return trailingSpaceOnly(source, index + 1, end)
+}
+
+const completeOpenTagLine = (
+  source: string,
+  start: number,
+  end: number
+): boolean => {
+  let index = start + 1
+  if (index >= end || !isAsciiAlpha(source.charCodeAt(index))) return false
+  index += 1
+  while (index < end) {
+    const code = source.charCodeAt(index)
+    if (!isAsciiAlphaNumeric(code) && code !== DASH) break
+    index += 1
+  }
+  while (true) {
+    let sawSpace = false
+    while (index < end && isSpaceCode(source.charCodeAt(index))) {
+      sawSpace = true
+      index += 1
+    }
+    if (index >= end) return false
+    const code = source.charCodeAt(index)
+    if (code === GREATER_THAN) {
+      return trailingSpaceOnly(source, index + 1, end)
+    }
+    if (code === SLASH) {
+      if (source.charCodeAt(index + 1) !== GREATER_THAN) return false
+      return trailingSpaceOnly(source, index + 2, end)
+    }
+    if (!sawSpace) return false
+    const first = source.charCodeAt(index)
+    if (!isAsciiAlpha(first) && first !== 95 && first !== 58) return false
+    index += 1
+    while (index < end) {
+      const attribute = source.charCodeAt(index)
+      if (
+        !isAsciiAlphaNumeric(attribute) &&
+        attribute !== DASH &&
+        attribute !== 46 &&
+        attribute !== 58 &&
+        attribute !== 95
+      ) {
+        break
+      }
+      index += 1
+    }
+    while (index < end && isSpaceCode(source.charCodeAt(index))) index += 1
+    if (index < end && source.charCodeAt(index) === 61) {
+      index += 1
+      while (index < end && isSpaceCode(source.charCodeAt(index))) index += 1
+      if (index >= end) return false
+      const quote = source.charCodeAt(index)
+      if (quote === 34 || quote === 39) {
+        index += 1
+        while (index < end && source.charCodeAt(index) !== quote) index += 1
+        if (index >= end) return false
+        index += 1
+      } else {
+        const valueStart = index
+        while (index < end) {
+          const valueCode = source.charCodeAt(index)
+          if (
+            isSpaceCode(valueCode) ||
+            valueCode === 34 ||
+            valueCode === 39 ||
+            valueCode === 61 ||
+            valueCode === LESS_THAN ||
+            valueCode === GREATER_THAN ||
+            valueCode === 96
+          ) {
+            break
+          }
+          index += 1
+        }
+        if (index === valueStart) return false
+      }
+    }
+  }
+}
+
+const htmlBlankOpenAt = (
+  source: string,
+  contentStart: number,
+  end: number
+): 6 | 7 | undefined => {
+  if (contentStart < 0) return undefined
+  if (source.charCodeAt(contentStart) !== LESS_THAN) return undefined
+  let index = contentStart + 1
+  let closing = false
+  if (index < end && source.charCodeAt(index) === SLASH) {
+    closing = true
+    index += 1
+  }
+  if (index >= end || !isAsciiAlpha(source.charCodeAt(index))) return undefined
+  let name = ""
+  while (index < end) {
+    const code = source.charCodeAt(index)
+    if (!isAsciiAlphaNumeric(code) && code !== DASH) break
+    if (name.length < 32) name += String.fromCharCode(foldAscii(code))
+    index += 1
+  }
+  const boundaryCode = index < end ? source.charCodeAt(index) : undefined
+  const boundaryValid =
+    boundaryCode === undefined ||
+    isSpaceCode(boundaryCode) ||
+    boundaryCode === GREATER_THAN ||
+    boundaryCode === SLASH
+  if (HTML_BLOCK_NAMES.has(name) && boundaryValid) return 6
+  if (closing) {
+    return completeClosingTagFrom(source, index, end) ? 7 : undefined
+  }
+  return completeOpenTagLine(source, contentStart, end) ? 7 : undefined
+}
+
 const containsSequence = (
   source: string,
   start: number,
@@ -281,6 +507,135 @@ const isBlankLine = (source: string, start: number, end: number): boolean => {
   return true
 }
 
+const isThematicBreak = (
+  source: string,
+  contentStart: number,
+  end: number
+): boolean => {
+  if (contentStart < 0) return false
+  const marker = source.charCodeAt(contentStart)
+  if (marker !== 42 && marker !== 45 && marker !== 95) return false
+  let count = 0
+  for (let index = contentStart; index < end; index += 1) {
+    const code = source.charCodeAt(index)
+    if (isSpaceCode(code)) continue
+    if (code !== marker) return false
+    count += 1
+  }
+  return count >= 3
+}
+
+const isAtxHeading = (
+  source: string,
+  contentStart: number,
+  end: number
+): boolean => {
+  if (contentStart < 0 || source.charCodeAt(contentStart) !== 35) return false
+  let index = contentStart
+  while (index < end && source.charCodeAt(index) === 35) index += 1
+  const count = index - contentStart
+  if (count < 1 || count > 6) return false
+  return (
+    index === end ||
+    isSpaceCode(source.charCodeAt(index)) ||
+    source.charCodeAt(index) === 35
+  )
+}
+
+const trailingWhitespaceColumns = (
+  source: string,
+  start: number,
+  end: number,
+  startColumn: number
+): { readonly columns: number; readonly index: number } => {
+  let index = start
+  let column = startColumn
+  while (index < end) {
+    const code = source.charCodeAt(index)
+    if (code === SPACE) {
+      column += 1
+    } else if (code === TAB) {
+      column += 4 - (column % 4)
+    } else {
+      break
+    }
+    index += 1
+  }
+  return { columns: column - startColumn, index }
+}
+
+const parseListMarker = (
+  source: string,
+  contentStart: number,
+  end: number,
+  indentColumns: number
+): ListMarker | undefined => {
+  if (contentStart < 0 || contentStart >= end) return undefined
+  if (isThematicBreak(source, contentStart, end)) return undefined
+  const first = source.charCodeAt(contentStart)
+  let markerWidth = 0
+  let ordered = false
+  let startNumber: number | undefined
+  let afterMarker = contentStart
+  if (first === 45 || first === 43 || first === 42) {
+    markerWidth = 1
+    afterMarker = contentStart + 1
+  } else if (isAsciiDigit(first)) {
+    let index = contentStart
+    while (
+      index < end &&
+      isAsciiDigit(source.charCodeAt(index)) &&
+      index - contentStart < 9
+    ) {
+      index += 1
+    }
+    const delimiter = index < end ? source.charCodeAt(index) : undefined
+    if (delimiter !== 46 && delimiter !== 41) return undefined
+    startNumber = Number(source.slice(contentStart, index))
+    markerWidth = index - contentStart + 1
+    ordered = true
+    afterMarker = index + 1
+  } else {
+    return undefined
+  }
+  if (afterMarker < end && !isSpaceCode(source.charCodeAt(afterMarker))) {
+    return undefined
+  }
+  const padding = trailingWhitespaceColumns(
+    source,
+    afterMarker,
+    end,
+    indentColumns + markerWidth
+  )
+  const padColumns = padding.columns
+  const effectivePadding =
+    padColumns === 0 ? 1 : padColumns <= 4 ? padColumns : 1
+  return {
+    contentIndent: indentColumns + markerWidth + effectivePadding,
+    hasContent: padding.index < end,
+    ordered,
+    startNumber
+  }
+}
+
+const isBlockStarter = (
+  source: string,
+  leading: LeadingWhitespace,
+  end: number
+): boolean => {
+  if (leading.columns >= 4) return true
+  const contentStart = leading.index
+  if (contentStart >= end) return false
+  const code = source.charCodeAt(contentStart)
+  if (code === GREATER_THAN) return true
+  if (fencedOpenAt(source, contentStart, end) !== undefined) return true
+  if (htmlOpenAt(source, contentStart, end) !== undefined) return true
+  if (htmlBlankOpenAt(source, contentStart, end) !== undefined) return true
+  if (isThematicBreak(source, contentStart, end)) return true
+  if (isAtxHeading(source, contentStart, end)) return true
+  return parseListMarker(source, contentStart, end, leading.columns) !== undefined
+}
+
 const segmentBoundaries = (
   source: string
 ): ReadonlyArray<Boundary> | undefined => {
@@ -290,6 +645,9 @@ const segmentBoundaries = (
   let lineNumber = 0
   let previousLineBlank = false
   let block: BlockState
+  let htmlBlankBlock = false
+  let paragraphOpen = false
+  const listStack: ListFrame[] = []
   while (lineStart < source.length) {
     let lineEnd = lineStart
     while (
@@ -300,37 +658,220 @@ const segmentBoundaries = (
     }
     const effectiveStart =
       lineStart === 0 && source.charCodeAt(0) === BOM ? 1 : lineStart
-    if (previousLineBlank && block === undefined && lineEnd > lineStart) {
-      const first = source.charCodeAt(lineStart)
-      if (first !== SPACE && first !== TAB && first !== BOM) {
+    const blank = isBlankLine(source, effectiveStart, lineEnd)
+    if (
+      previousLineBlank &&
+      block === undefined &&
+      !htmlBlankBlock &&
+      !blank
+    ) {
+      const first = source.charCodeAt(effectiveStart)
+      if (first !== SPACE && first !== TAB) {
         boundaries.push({ offset: lineStart, line: lineNumber })
+        listStack.length = 0
+        paragraphOpen = false
       }
     }
-    const contentStart = topLevelContentStart(source, effectiveStart, lineEnd)
-    if (block === undefined) {
-      if (contentStart >= 0) {
-        const fence = fencedOpenAt(source, contentStart, lineEnd)
-        if (fence !== undefined) {
-          block = fence
-        } else {
-          const kind = htmlOpenAt(source, contentStart, lineEnd)
-          if (kind !== undefined) {
-            const closed =
-              kind === 5
-                ? cdataClosesFrom(source, contentStart + 9, lineEnd)
-                : htmlClosesOnLine(source, lineStart, lineEnd, kind)
-            if (!closed) block = { type: "html", kind }
+    if (blank) {
+      if (block === undefined) {
+        htmlBlankBlock = false
+      }
+      previousLineBlank = true
+      paragraphOpen = false
+      if (lineEnd < source.length) {
+        const code = source.charCodeAt(lineEnd)
+        const advance =
+          code === CR && source.charCodeAt(lineEnd + 1) === LF ? 2 : 1
+        lineStart = lineEnd + advance
+        lineNumber += 1
+        if (lineNumber + 1 > MAX_SEGMENTED_LINES) return undefined
+      } else {
+        lineStart = lineEnd
+      }
+      continue
+    }
+    const leading = leadingWhitespace(source, effectiveStart, lineEnd)
+    const topStart =
+      leading.columns <= 3 ? leading.index : -1
+    if (block !== undefined) {
+      if (block.type === "fence") {
+        if (fencedClosesAt(source, topStart, lineEnd, block)) block = undefined
+      } else if (block.kind === 5) {
+        if (cdataClosesFrom(source, effectiveStart, lineEnd)) block = undefined
+      } else if (htmlClosesOnLine(source, effectiveStart, lineEnd, block.kind)) {
+        block = undefined
+      }
+      previousLineBlank = false
+      if (lineEnd < source.length) {
+        const code = source.charCodeAt(lineEnd)
+        const advance =
+          code === CR && source.charCodeAt(lineEnd + 1) === LF ? 2 : 1
+        lineStart = lineEnd + advance
+        lineNumber += 1
+        if (lineNumber + 1 > MAX_SEGMENTED_LINES) return undefined
+      } else {
+        lineStart = lineEnd
+      }
+      continue
+    }
+    if (htmlBlankBlock) {
+      if (
+        topStart >= 0 &&
+        (fencedOpenAt(source, topStart, lineEnd) !== undefined ||
+          htmlOpenAt(source, topStart, lineEnd) !== undefined)
+      ) {
+        return undefined
+      }
+      previousLineBlank = false
+      if (lineEnd < source.length) {
+        const code = source.charCodeAt(lineEnd)
+        const advance =
+          code === CR && source.charCodeAt(lineEnd + 1) === LF ? 2 : 1
+        lineStart = lineEnd + advance
+        lineNumber += 1
+        if (lineNumber + 1 > MAX_SEGMENTED_LINES) return undefined
+      } else {
+        lineStart = lineEnd
+      }
+      continue
+    }
+    let insideList = false
+    if (listStack.length > 0) {
+      const top = listStack[listStack.length - 1]!
+      if (leading.columns < top.contentIndent) {
+        const starter = isBlockStarter(source, leading, lineEnd)
+        if (!starter && top.paragraphOpen) {
+          previousLineBlank = false
+          if (lineEnd < source.length) {
+            const code = source.charCodeAt(lineEnd)
+            const advance =
+              code === CR && source.charCodeAt(lineEnd + 1) === LF ? 2 : 1
+            lineStart = lineEnd + advance
+            lineNumber += 1
+            if (lineNumber + 1 > MAX_SEGMENTED_LINES) return undefined
+          } else {
+            lineStart = lineEnd
           }
+          continue
+        }
+        while (
+          listStack.length > 0 &&
+          leading.columns < listStack[listStack.length - 1]!.contentIndent
+        ) {
+          listStack.pop()
         }
       }
-    } else if (block.type === "fence") {
-      if (fencedClosesAt(source, contentStart, lineEnd, block)) block = undefined
-    } else if (block.kind === 5) {
-      if (cdataClosesFrom(source, lineStart, lineEnd)) block = undefined
-    } else if (htmlClosesOnLine(source, lineStart, lineEnd, block.kind)) {
-      block = undefined
+      insideList =
+        listStack.length > 0 &&
+        leading.columns >= listStack[listStack.length - 1]!.contentIndent
     }
-    previousLineBlank = isBlankLine(source, effectiveStart, lineEnd)
+    if (insideList) {
+      const frame = listStack[listStack.length - 1]!
+      const relativeIndent = leading.columns - frame.contentIndent
+      if (frame.fence !== undefined) {
+        if (
+          relativeIndent <= 3 &&
+          fencedClosesAt(source, leading.index, lineEnd, frame.fence)
+        ) {
+          frame.fence = undefined
+        }
+        paragraphOpen = false
+      } else {
+        const marker = parseListMarker(
+          source,
+          leading.index,
+          lineEnd,
+          leading.columns
+        )
+        if (
+          marker !== undefined &&
+          (!marker.ordered || marker.startNumber === 1 || !frame.paragraphOpen)
+        ) {
+          frame.paragraphOpen = false
+          listStack.push({
+            contentIndent: marker.contentIndent,
+            paragraphOpen: marker.hasContent,
+            fence: undefined
+          })
+        } else if (
+          relativeIndent <= 3 &&
+          fencedOpenAt(source, leading.index, lineEnd) !== undefined
+        ) {
+          frame.fence = fencedOpenAt(source, leading.index, lineEnd)
+          frame.paragraphOpen = false
+        } else if (
+          relativeIndent <= 3 &&
+          (htmlOpenAt(source, leading.index, lineEnd) !== undefined ||
+            htmlBlankOpenAt(source, leading.index, lineEnd) !== undefined ||
+            source.charCodeAt(leading.index) === GREATER_THAN ||
+            isThematicBreak(source, leading.index, lineEnd) ||
+            isAtxHeading(source, leading.index, lineEnd))
+        ) {
+          frame.paragraphOpen = false
+        } else {
+          frame.paragraphOpen = true
+        }
+        paragraphOpen = false
+      }
+    } else {
+      const marker = parseListMarker(
+        source,
+        topStart,
+        lineEnd,
+        leading.columns
+      )
+      const canInterrupt =
+        marker !== undefined &&
+        marker.hasContent &&
+        (!paragraphOpen ||
+          (!marker.ordered
+            ? true
+            : marker.startNumber === 1))
+      if (
+        topStart >= 0 &&
+        fencedOpenAt(source, topStart, lineEnd) !== undefined
+      ) {
+        block = fencedOpenAt(source, topStart, lineEnd)
+        paragraphOpen = false
+      } else if (
+        topStart >= 0 &&
+        htmlOpenAt(source, topStart, lineEnd) !== undefined
+      ) {
+        block = {
+          type: "html",
+          kind: htmlOpenAt(source, topStart, lineEnd)!
+        }
+        paragraphOpen = false
+      } else if (
+        topStart >= 0 &&
+        htmlBlankOpenAt(source, topStart, lineEnd) !== undefined
+      ) {
+        htmlBlankBlock = true
+        paragraphOpen = false
+      } else if (
+        topStart >= 0 &&
+        canInterrupt &&
+        marker !== undefined
+      ) {
+        listStack.push({
+          contentIndent: marker.contentIndent,
+          paragraphOpen: marker.hasContent,
+          fence: undefined
+        })
+        paragraphOpen = false
+      } else if (
+        topStart >= 0 &&
+        (source.charCodeAt(topStart) === GREATER_THAN ||
+          isThematicBreak(source, topStart, lineEnd) ||
+          isAtxHeading(source, topStart, lineEnd) ||
+          leading.columns >= 4)
+      ) {
+        paragraphOpen = false
+      } else if (topStart >= 0) {
+        paragraphOpen = true
+      }
+    }
+    previousLineBlank = false
     if (lineEnd < source.length) {
       const code = source.charCodeAt(lineEnd)
       const advance =
@@ -367,6 +908,29 @@ export const segmentAttachmentSource = (
       best = endIndex
     }
     if (best < 0) return undefined
+    const maxEnd = boundaries[best]!
+    if (
+      boundedSource(source.slice(start.offset, maxEnd.offset)) === undefined
+    ) {
+      let low = startIndex + 1
+      let high = best - 1
+      let found = -1
+      while (low <= high) {
+        const middle = (low + high) >> 1
+        const candidate = boundaries[middle]!
+        if (
+          boundedSource(source.slice(start.offset, candidate.offset)) !==
+          undefined
+        ) {
+          found = middle
+          low = middle + 1
+        } else {
+          high = middle - 1
+        }
+      }
+      if (found < 0) return undefined
+      best = found
+    }
     const end = boundaries[best]!
     const slice = source.slice(start.offset, end.offset)
     if (boundedSource(slice) === undefined) return undefined

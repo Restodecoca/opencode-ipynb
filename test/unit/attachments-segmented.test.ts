@@ -255,4 +255,109 @@ describe("segmented Markdown attachment expansion", () => {
       expect(cpuMsSince(started)).toBeLessThan(2_000)
     }
   })
+  it("keeps HTML block types 6/7 interior fence-like lines inert", () => {
+    const snippet = "<div>\n~~~\n\n```\n~~~\n\n![x](attachment:x.png)\n"
+    for (const tag of ["<div>", "<span>", '<x-foo data-x="a > b">']) {
+      const block = snippet.replace("<div>", tag)
+      const source = `${largeText("a", 299_960)}\n\n${block}`
+      expect(source.length).toBeGreaterThan(300_000)
+      let calls = 0
+      const rendered = expandMarkdownAttachments(source, (name) => {
+        calls += 1
+        return resolve(name)
+      })
+      expect(calls, tag).toBe(0)
+      expect(rendered, tag).toBe(source)
+    }
+    const plain = "<div>\nplain\n\n![real](attachment:real.png)"
+    const source = `${largeText("a")}\n\n${largeText("b")}\n\n${plain}`
+    expect(source.length).toBeGreaterThan(300_000)
+    const calls: string[] = []
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls.push(name)
+      return resolve(name)
+    })
+    expect(calls).toEqual(["real.png"])
+    expect(rendered).toContain("![real](resolved:real.png)")
+  })
+
+  it("ignores indented fences and HTML openers inside list continuations", () => {
+    const fence = `${largeText("a", 299_960)}\n\n- item\n  \`\`\`\n  x\n\n\`\`\`\`\n\n![x](attachment:x.png)\n`
+    expect(fence.length).toBeGreaterThan(300_000)
+    let calls = 0
+    const renderedFence = expandMarkdownAttachments(fence, (name) => {
+      calls += 1
+      return resolve(name)
+    })
+    expect(calls).toBe(0)
+    expect(renderedFence).toBe(fence)
+    const script =
+      `${largeText("a", 299_960)}\n\n- item\n  <script>\n\n![real](attachment:real.png)`
+    expect(script.length).toBeGreaterThan(300_000)
+    let scriptCalls = 0
+    const renderedScript = expandMarkdownAttachments(script, (name) => {
+      scriptCalls += 1
+      return resolve(name)
+    })
+    expect(scriptCalls).toBe(0)
+    expect(renderedScript).toBe(script)
+    const closedScript =
+      `${largeText("a", 299_960)}\n\n- item\n  <script>\n</script>\n\n![real](attachment:real.png)`
+    expect(closedScript.length).toBeGreaterThan(300_000)
+    const callsClosed: string[] = []
+    const renderedClosed = expandMarkdownAttachments(closedScript, (name) => {
+      callsClosed.push(name)
+      return resolve(name)
+    })
+    expect(callsClosed).toEqual(["real.png"])
+    expect(renderedClosed).toContain("![real](resolved:real.png)")
+  })
+
+  it("threads raw-text suppression across segment boundaries", () => {
+    const suppressed =
+      `${largeText("a")}\n\na <script>\n\n${largeText("b")}\n\n![x](attachment:x.png)`
+    expect(suppressed.length).toBeGreaterThan(300_000)
+    let calls = 0
+    const rendered = expandMarkdownAttachments(suppressed, (name) => {
+      calls += 1
+      return resolve(name)
+    })
+    expect(calls).toBe(0)
+    expect(rendered).toBe(suppressed)
+    const reopened =
+      `${largeText("a")}\n\na <script>\n\n${largeText("b")}\n\n![x](attachment:x.png)\n\n</script>\n\n${largeText("c")}\n\n![y](attachment:y.png)`
+    expect(reopened.length).toBeGreaterThan(300_000)
+    const callsReopened: string[] = []
+    const renderedReopened = expandMarkdownAttachments(reopened, (name) => {
+      callsReopened.push(name)
+      return resolve(name)
+    })
+    expect(callsReopened).toEqual(["y.png"])
+    expect(renderedReopened).not.toContain("resolved:x.png")
+    expect(renderedReopened).toContain("![y](resolved:y.png)")
+  })
+
+  it("packs smaller segments when the greedy segment exceeds a structural budget", () => {
+    const paragraph = "x]".repeat(6_000) + "b".repeat(78_000)
+    const source = [
+      paragraph,
+      paragraph,
+      paragraph,
+      `${paragraph} ![x](attachment:x.png)`
+    ].join("\n\n")
+    expect(source.length).toBeGreaterThan(300_000)
+    expect(segmentAttachmentSource(source)?.length).toBe(2)
+    const calls: string[] = []
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      calls.push(name)
+      return resolve(name)
+    })
+    expect(calls).toEqual(["x.png"])
+    expect(rendered).toContain("![x](resolved:x.png)")
+  })
+
+  it("enforces the per-segment character boundary exactly", () => {
+    expect(segmentAttachmentSource("a".repeat(300_000))?.length).toBe(1)
+    expect(segmentAttachmentSource("a".repeat(300_001))).toBeUndefined()
+  })
 })

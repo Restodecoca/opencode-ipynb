@@ -70,19 +70,19 @@ const collectReplacements = (
   definitions: ReadonlyMap<string, Definition>,
   code: ReadonlyArray<CodeRange>,
   positionOffset: number,
-  rewrittenDefinitions: Set<string>
+  rewrittenDefinitions: Set<string>,
+  rawTextState: { current: string | undefined }
 ): Replacement[] => {
   const replacements: Replacement[] = []
   const stack = [root]
-  let rawTextTag: string | undefined
   while (stack.length > 0) {
     const node = stack.pop()!
     const start = node.position?.start.offset
     if (node.type === "html") {
       const value = (node.value ?? "").trimStart()
       const lower = value.toLowerCase()
-      if (rawTextTag !== undefined) {
-        if (lower.includes(`</${rawTextTag}`)) rawTextTag = undefined
+      if (rawTextState.current !== undefined) {
+        if (lower.includes(`</${rawTextState.current}`)) rawTextState.current = undefined
       } else {
         const open =
           /^<(script|style|textarea|title|xmp|plaintext|template|iframe)\b/i.exec(
@@ -90,14 +90,14 @@ const collectReplacements = (
           )
         if (open !== null) {
           const tag = open[1]!.toLowerCase()
-          if (!lower.includes(`</${tag}`)) rawTextTag = tag
+          if (!lower.includes(`</${tag}`)) rawTextState.current = tag
           else replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))
         } else if (!insideCode(start === undefined ? undefined : start + positionOffset, code)) {
           replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))
         }
       }
     } else if (
-      rawTextTag === undefined &&
+      rawTextState.current === undefined &&
       !insideCode(start === undefined ? undefined : start + positionOffset, code)
     ) {
       if (node.type === "image" || node.type === "imageReference") {
@@ -236,7 +236,8 @@ const expandFullSource = (
     definitions,
     code,
     positionOffset,
-    new Set<string>()
+    new Set<string>(),
+    { current: undefined }
   )
   return applyReplacements(source, replacements)
 }
@@ -255,6 +256,7 @@ const expandSegmentedSource = (
   }
   const definedIdentifiers = Array.from(definitions.keys(), parserIdentifier)
   const rewrittenDefinitions = new Set<string>()
+  const rawTextState: { current: string | undefined } = { current: undefined }
   const replacements: Replacement[] = []
   for (const segment of segments) {
     const offset = segmentOffset(source, segment.start)
@@ -271,7 +273,8 @@ const expandSegmentedSource = (
         definitions,
         code,
         offset,
-        rewrittenDefinitions
+        rewrittenDefinitions,
+        rawTextState
       )
     )
   }
