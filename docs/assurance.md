@@ -11,7 +11,7 @@ of truth; the tests and gates below are the evidence.
 
 | Area | Guarantee | Evidence |
 | --- | --- | --- |
-| Write serialization | In-process writers serialize by resolved real path, so symlink aliases share a lock | `test/unit/lock-concurrency.test.ts`, `test/unit/lock-errors.test.ts`, `test/unit/notebook-write-order.test.ts` |
+| Write serialization | In-process writers serialize by resolved real path, so symlink aliases share a lock | `test/unit/file-service-symlink.test.ts`, `test/unit/lock-concurrency.test.ts`, `test/unit/lock-errors.test.ts` |
 | Save and recheck | Save re-reads the revision through the pinned target directory immediately before rename, preserves no-op checked saves, and reports concurrent replacement instead of a lost write; abort or permission denial writes nothing | `test/unit/run-save-race.test.ts`, `test/unit/run-save-merge.test.ts`, `test/unit/revision-conflict.test.ts`, `test/unit/concurrent-replacement.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/cancel-during-prompt.test.ts`, `test/unit/write-idempotency.test.ts` |
 | Atomic replacement | Writes use the native N-API addon with pinned directory handles/fds: Linux `openat`/`renameat2(RENAME_NOREPLACE)`, macOS `openat`/`renameatx_np(RENAME_EXCL)`, Windows relative `NtCreateFile`/`NtSetInformationFile(FileRenameInformation)` on directory handles; temp files are exclusive, verified by inode/content, and cleanup failures warn | `test/unit/native-fs.test.ts`, `test/unit/notebook-file-atomic.test.ts`, `test/unit/parent-swap-confinement.test.ts`, `test/unit/zero-identity.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/file-service-symlink.test.ts` |
 | Read safety | Reads refuse paths with multiple hard links, invalid UTF-8, and BOM prefixes; the 50 MiB guard rejects oversized files from `stat` and rejects growth during the bounded read | `test/unit/notebook.test.ts`, `test/unit/path-service.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/run-save-race.test.ts` |
@@ -22,7 +22,7 @@ of truth; the tests and gates below are the evidence.
 | Engine and parser conformance | UTF-16, `Object.keys`, and Temporal behavior are compared with Node/V8 and Bun; attachment handling is checked against `markdown-it-py`, the CommonMark 0.31.2 corpus, and large-cell bounded-parser cases | `test/unit/engine-conformance.test.ts`, `test/unit/commonmark-conformance.test.ts`, `test/unit/commonmark-spec-corpus.test.ts`, `test/unit/attachments.test.ts`, `test/unit/attachments-large.test.ts` |
 | LSP notebook synchronization | LSP 3.17 notebook open params use string cell-document URIs from nbformat cell IDs with index fallbacks, versioned `textContent` and `data` for changed cell text/kind (language-only changes are versioned text/data updates because LSP has no in-place languageId field), structural `didOpen`/`didClose` only for added/removed cell documents, validated LSP-integer cell-document version monotonicity, and a monotonic-version RPC open-params response without concatenating virtual text; legacy `document` URIs stay index-based and virtual position mapping remains linear | `test/unit/lsp.test.ts`, `test/unit/lsp-position-scaling.test.ts`, `test/unit/load-document.test.ts`, `test/unit/v2-plugin.test.ts` |
 | Failure and lint hygiene | No silent catches in `src/`; no explanatory comments; ast-grep rules reject synchronous child processes, console logging, shell escape hazards, and unsafe casts | `test/unit/silence-allowlist.test.ts`, `test/unit/swallowed-failures.test.ts`, `test/unit/release-tooling.test.ts`, `rules/`, `bun run lint:ast-grep`, `bun run test:ast-grep` |
-| Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files, excludes internal directories, imports the addon and export map, and typechecks a consumer; publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `.github/workflows/publish.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
+| Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files and `THIRD_PARTY_NOTICES.md` with the full license/copyright texts for every bundled third-party package (verified against the build metafile and installed license files), excludes internal directories, imports the addon and export map under Bun (the published bundle is Bun-targeted and not Node-compatible), and typechecks a consumer; publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `test/unit/package-documentation.test.ts`, `.github/workflows/publish.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
 | Performance and mutation | Write scaling, hot-path, and allocation budgets are asserted by budgeted scripts; Stryker mutates ten deterministic TypeScript modules (execution-order, paths, fs-errors, JSON-patch failure/model/parse/equal/format, truncate, markdown-safe) with focused tests and a 75% break threshold; mutmut mutates six Python helper modules (env, one_shot, outputs, protocol, serve_request, validation) with focused pytest coverage, clears stale cache before runs, rejects uncovered mutants or missing configured-module metadata, reruns on dependency/helper source changes, and gates at 75% | `scripts/bench-writes.ts`, `scripts/bench-hotpaths.ts`, `scripts/bench-alloc.ts`, `scripts/check-mutation.py`, `stryker.config.json`, `pyproject.toml`, `test/unit/json-patch-internals.test.ts`, `python/tests/test_ipynb_helper.py` |
 
 `./scripts-verify.sh` runs the local evidence suite: typecheck, typecheck for
@@ -121,8 +121,11 @@ job, or a documented disposition.
   sidecar path uses a bounded read; adversarial allocation after the guard is
   not a CI test.
 - npm tarball installation and import resolution; the smoke checks file
-  presence, runtime imports through the `server.js` export map, and a TypeScript
-  consumer compile with `tsc --noEmit`.
+  presence, ships `THIRD_PARTY_NOTICES.md` with the full bundled license texts
+  and verifies it matches the checked-in notices, and runs runtime imports
+  through the `server.js` export map and package exports under Bun (the
+  published bundle targets Bun `>=1.4.4` and is not importable under Node), plus
+  a TypeScript consumer compile with `tsc --noEmit`.
 - Cross-platform native release binaries are built on each platform in the
   publish workflow (Linux in digest-pinned `manylinux_2_28` images with
   checksum-verified Node headers, macOS universal targeting macOS 11.0, Windows
@@ -130,8 +133,10 @@ job, or a documented disposition.
   host artifact; prepack validates ELF/PE machines and Mach-O universal slices
   plus deployment targets, checks the packed file set excludes untagged addons,
   and the tarball smoke test loads the installed host platform-tagged addon and
-  runs plugin setup/cleanup through the packaged loader. The local prepack path
-  validates and exercises the host addon.
+  runs plugin setup/cleanup through the packaged loader under Bun. The local
+  prepack path validates and exercises the host addon and verifies the
+  third-party notice inventory and full license texts against the exact
+  packages bundled by `bun build`.
 - GitHub branch protection, Dependabot, and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the

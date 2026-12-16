@@ -4,6 +4,8 @@ A community [OpenCode](https://opencode.ai) plugin that adds robust support for 
 
 > **OpenCode 2.x only.** The plugin implements the V2 plugin API and does not load on OpenCode 1.x.
 
+> **Bun runtime only.** The published `dist/` bundle is built with `bun build --target=bun` and requires Bun `>=1.4.4`, the OpenCode 2 host runtime. It is not a Node.js-compatible bundle; `package.json` declares only the `bun` engine, and Node 20 is used only for build cleanup and test tooling.
+
 The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes sixteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
 
 > Repository: https://github.com/Restodecoca/opencode-ipynb
@@ -47,7 +49,7 @@ git clone https://github.com/Restodecoca/opencode-ipynb
 cd opencode-ipynb
 bun install
 bun run build:native   # requires a C compiler; builds the native filesystem addon
-bun run build          # requires Bun and Node (Node clears dist/)
+bun run build          # requires Bun and Node (Node clears dist/; output targets Bun)
 ```
 
 Then add the **absolute path** to this checkout to the `plugins` array in your `opencode.json` (package-name resolution only works after the V2 package is published).
@@ -191,7 +193,7 @@ Notebooks can be enormous. By default the plugin never dumps a full notebook int
 
 - `ipynb_inspect` returns a table with a truncated first-line preview of every cell (240 characters by default; `maxCells` is hard-capped at 1 000), plus aggregate counts. It never includes the full source.
 - `ipynb_read` defaults to **not** including outputs. Set `includeOutputs: true` to opt in. Images/base64 are omitted by default; set `includeImages: true` to receive them as file attachments (the text block still only contains a size notice).
-- `maxSourceChars` (default 12 000) and `maxOutputChars` (default 6 000) cap per-cell source/output; tracebacks have their own 8 000-character cap.
+- `maxSourceChars` (default 12 000) and `maxOutputChars` (default 6 000) cap per-cell source/output, including `ipynb_outputs` `read` and `read_error` output; tracebacks have their own 8 000-character cap. `ipynb_outputs` `includeImages` applies to `read` only and is ignored by other operations.
 - `ipynb_export` markdown without outputs prepends YAML front matter (`source`, `kernel`, `language`, cell counts). Its attachment budget is cumulative across the export: data URIs are inlined until 4 MiB, then replaced by an omission notice.
 - Markdown cell attachment expansion uses one bounded full CommonMark parse for cells up to 2,000,000 characters and 50,000 lines within the same structural marker/delimiter/container/indentation/link/image budgets, plus an angle-marker budget applied only to cells over 300,000 characters; inputs exceeding any applicable budget are returned unchanged (fail-closed).
 - Notebook reads are limited to 50 MB and `ipynb_read` ranges to 500 cells; use `ipynb_inspect` for a compact summary of very large notebooks.
@@ -207,7 +209,7 @@ The plugin does not ship or require a language server, but it exposes a stable, 
 
 The compatibility model is the **file-based virtual document** used by jupyter-lsp, jedi-language-server, Ruff, and Pyrefly: code cells are concatenated into one virtual source file, and positions are mapped back to `(cellIndex, line, character)`. For clients that implement LSP 3.17 `notebookDocument` synchronization, the plugin also exposes notebook snapshots and cell-level change diffs: cell URIs use `${notebookUri}#cell-id=<encoded nbformat cell id>` when the cell has an id, and `${notebookUri}#cell-index=<0-based index>` only as fallback when it has none (duplicate ids are disambiguated with index fallbacks; fallback URIs are not stable across insert/delete). Notebook-aware servers can receive only changed cell documents, cell data, and versioned text content instead of reanalyzing a whole concatenated file.
 
-- `opencode-ipynb/lsp` exports `buildNotebookVirtualDocument()`, `buildNotebookDocument()`, `buildNotebookDocumentOpenParams()`, `diffNotebookDocuments()`, and `defaultNotebookCellUri()` plus `toCellPosition()` / `toVirtualPosition()` / `makePositionMapper()`. The virtual document also carries `languageId`, `fileExtension`, `kernelName`, and the configured `pythonPath` so a client can select the right environment (including a conda or uv environment) before starting pyright/pylsp/jedi. `buildNotebookDocument()` returns LSP 3.17 `notebookDocument`/`cellTextDocuments` open params plus the virtual document; `buildNotebookDocumentOpenParams()` returns just the open params without concatenating the virtual text. Cell kinds are `NotebookCellKind` (`1` markup, `2` code), `NotebookCell.document` is the cell text-document URI string, and `diffNotebookDocuments(previous, next)` returns a spec-shaped `didChangeNotebookDocument` payload: `cells.structure.array` with string cell URIs and `didOpen`/`didClose` only for added/removed cell documents, `cells.data` for changed cell kind properties, and `cells.textContent` with `{ uri, version }` only for changed cells. LSP 3.17 has no in-place `languageId` change field on `NotebookCell`; a language-only change (for example raw to markdown with identical text) is therefore surfaced as a `cells.data` update plus a versioned full-text `textContent` replacement, and servers that need the new `languageId` must reopen the cell document. Cell document versions are validated as LSP integers and must increase when a cell's text or language changes. Legacy `document({ filePath })` keeps its previous index-fragment cell URIs (`#cell=<index>`) and `cells` shape; stable id URIs are specific to `notebookDocument`.
+- `opencode-ipynb/lsp` exports `buildNotebookVirtualDocument()`, `buildNotebookDocument()`, `buildNotebookDocumentOpenParams()`, `diffNotebookDocuments()`, and `defaultNotebookCellUri()` plus `toCellPosition()` / `toVirtualPosition()` / `makePositionMapper()`. The virtual document also carries `languageId`, `fileExtension`, `kernelName`, and the configured `pythonPath` so a client can select the right environment (including a conda or uv environment) before starting pyright/pylsp/jedi. `buildNotebookDocument()` returns LSP 3.17 `notebookDocument`/`cellTextDocuments` open params plus the virtual document; `buildNotebookDocumentOpenParams()` returns just the open params without concatenating the virtual text. Cell kinds are `NotebookCellKind` (`1` markup, `2` code), `NotebookCell.document` is the cell text-document URI string, and `diffNotebookDocuments(previous, next)` returns a spec-shaped `didChangeNotebookDocument` payload: `cells.structure.array` with string cell URIs and `didOpen`/`didClose` only for added/removed cell documents, `cells.data` for changed cell kind properties, and `cells.textContent` with `{ document: { uri, version }, changes: [{ text }] }` only for changed cells. LSP 3.17 has no in-place `languageId` change field on `NotebookCell`; a language-only change (for example raw to markdown with identical text) is therefore surfaced as a `cells.data` update plus a versioned full-text `textContent` replacement, and servers that need the new `languageId` must reopen the cell document. Cell document versions are validated as LSP integers and must increase when a cell's text or language changes. Legacy `document({ filePath })` keeps its previous index-fragment cell URIs (`#cell=<index>`) and `cells` shape; stable id URIs are specific to `notebookDocument`.
 - The `opencode-ipynb` RPC contract (`opencode-ipynb/rpc`) exposes:
   - `document({ filePath })` → `{ filePath, notebookUri, languageId, fileExtension, kernelName, pythonPath, text, sanitizedText, cells }`
   - `notebookDocument({ filePath })` → `{ filePath, notebookDocument, cellTextDocuments }` with a per-plugin monotonic document version for LSP 3.17 sync
@@ -335,7 +337,7 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
    - `helperRelativePath` (string, default `python/ipynb_runner.py`): helper path relative to the plugin package, or an absolute path. It is deliberately never resolved from the project cwd, so a repository cannot shadow the shipped helper.
    - `preferUv` (boolean, default `true`): the doctor and the Python service prefer `uv pip install` over `pip install` in their suggestions.
    - `defaultTimeoutMs` (number, default `120000`): timeout in milliseconds for `ipynb_run`.
-   - `defaultMaxOutputChars` (number, default `6000`): fallback for `ipynb_read`, `ipynb_outputs read`, and `ipynb_run` when the user does not pass `maxOutputChars`.
+   - `defaultMaxOutputChars` (number, default `6000`): fallback for `ipynb_read`, `ipynb_outputs read`, `ipynb_outputs read_error`, and `ipynb_run` when the user does not pass `maxOutputChars`.
    - `warmKernel` (boolean, default `false`): keep a long-lived Python subprocess per notebook path for faster repeated `ipynb_run` calls in `mode=all`, `cell`, `range`, or `from`. Manage it with `ipynb_kernel`.
    - `warmKernelIdleTimeoutMs` (number, default `1800000`): shut down an unused warm kernel after this idle timeout; busy kernels are not reaped.
    - `warmKernelMaxKernels` (number, default `8`): maximum live warm kernels per plugin scope; least-recently-used idle kernels are evicted when exceeded.
@@ -391,7 +393,7 @@ expected output.
 
 ## Release
 
-The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the tagged native addon binaries at `native/build/linux-x64/`, `native/build/linux-arm64/`, `native/build/darwin/` (universal x86_64+arm64, macOS 11.0 minimum), and `native/build/win32-x64/`, plus `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the tagged native addon binaries at `native/build/linux-x64/`, `native/build/linux-arm64/`, `native/build/darwin/` (universal x86_64+arm64, macOS 11.0 minimum), and `native/build/win32-x64/`, plus `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. `THIRD_PARTY_NOTICES.md` lists every bundled third-party package with its exact version and SPDX identifier and reproduces the full license and copyright texts from the installed package versions. The published `dist/` bundle is Bun-targeted and requires Bun `>=1.4.4`; Node is not a supported runtime for the package. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
 
 Verification is executable: unit/integration tests, Python pytest, ast-grep, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite.
 
@@ -401,7 +403,7 @@ Cut a release by tagging the commit and pushing the tag, then publish it on GitH
 git tag vX.Y.Z && git push --tags
 ```
 
-Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64 (in pinned `manylinux_2_28` images with checksum-verified Node headers), macOS (universal x86_64+arm64 targeting macOS 11.0), and Windows x64; each build job verifies the binary architecture/format and loads the host artifact before uploading it. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all four tagged platform addons under `native/build/`, runs `bun run build`, then `bun run scripts/prepack-check.ts` (which verifies each artifact's architecture/universal slices/deployment target and the packed tarball without rebuilding the host addon), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
+Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64 (in pinned `manylinux_2_28` images with checksum-verified Node headers), macOS (universal x86_64+arm64 targeting macOS 11.0), and Windows x64; each build job verifies the binary architecture/format and loads the host artifact before uploading it. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all four tagged platform addons under `native/build/`, runs `bun run build`, then `bun run scripts/prepack-check.ts` (which verifies each artifact's architecture/universal slices/deployment target, the third-party notice inventory and license texts against the bundled packages, and the packed tarball under Bun without rebuilding the host addon), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
 
 Before publishing, run a local package check:
 
@@ -508,15 +510,16 @@ python/
   requirements-test.txt   # CI/test deps (pytest, numpy, matplotlib, scikit-learn)
   requirements-mutation.txt # mutmut + pytest for mutation testing
 test/
-  fixtures/               # simple, outputs, error, images
+  fixtures/               # simple.ipynb, outputs.ipynb, error.ipynb, error-propagation.ipynb, images.ipynb, sales.ipynb, commonmark-spec.json, README.md
   unit/                   # bun:test suites
+  integration/            # runnable notebook fixtures and warm-kernel tests
 docs/
   architecture.md         # module map, lifecycle, LSP and file-safety invariants
   assurance.md            # executable evidence matrix and verification boundaries
   contributing.md         # setup, commands, adding tools, review/release checklist
 ```
 
-The plugin targets `@opencode/plugin` 2.4.x (tested with 2.4.1). It is V2-only; there is no V1 `server()` entrypoint.
+The plugin targets `@opencode/plugin` `^2.4.0` (2.4.x; tested with 2.4.1). It is V2-only and Bun-only at runtime: there is no V1 `server()` entrypoint, and the published bundle is not Node.js-compatible.
 
 Architecture and contribution notes:
 
@@ -541,4 +544,4 @@ PATH="$PWD/.venv/bin:$PATH" bun test
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The bundled third-party packages in `dist/` and their full license and copyright texts are listed in `THIRD_PARTY_NOTICES.md`.

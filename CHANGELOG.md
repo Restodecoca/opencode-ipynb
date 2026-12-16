@@ -145,6 +145,34 @@
   aggregates over `src/` only; diagnostics scavenge stale temps in nested
   notebook directories on the next diagnostic run; one-shot helper exits sweep
   the process group as best-effort cleanup.
+- `THIRD_PARTY_NOTICES.md` now reproduces the complete license and copyright
+  texts for all 29 third-party packages bundled into `dist/`, grouped by
+  identical text while preserving each package name, exact version, and SPDX
+  identifier. `scripts/prepack-check.ts` derives the bundled package set from
+  `bun build`'s metafile and verifies every package and exact license file text
+  against the notices, and `scripts/tarball-smoke.mjs` verifies the shipped
+  notices plus the required package files in the installed tarball.
+- The published bundle's Bun-only runtime contract is explicit: `dist/` is
+  built with `--target=bun`, `package.json` declares only
+  `engines.bun >=1.4.4`, README and `docs/` state that Node is not a supported
+  runtime, and `scripts/tarball-smoke.mjs` uses a Bun shebang and fails clearly
+  when run under a non-Bun interpreter.
+- Aligned the `@opencode/plugin` peer dependency range to `^2.4.0` (with
+  `2.4.1` pinned in `devDependencies` and the lockfile) to match the tested
+  2.4.x OpenCode V2 SDK line.
+- Simplified packaging and CI verification: the CI test job runs
+  `bun test --coverage` once without retries and uploads a single coverage/log
+  artifact, and `prepack-check` verifies the packed file set plus tarball smoke
+  without grepping `dist/index.js` for source strings.
+
+### Documentation
+
+- Clarified that `ipynb_outputs` `maxOutputChars` applies to both `read` and
+  `read_error` (and `includeImages` applies only to `read`), updated the README
+  fixture layout, corrected the LSP `cells.textContent` payload shape to
+  `{ document: { uri, version }, changes: [{ text }] }`, and corrected the
+  write-serialization evidence reference in `docs/assurance.md` to the
+  symlink-alias lock test.
 
 ## 3.1.0 - 2026-12-14
 
@@ -505,11 +533,12 @@ first so it is easy to find.
 
 - The silence guard also matches `.catch(() => identifier)` forms; every
   deliberately silent site is inventoried in `docs/contributing.md`.
-- `prepack` now verifies the packed file set (`server.js`,
-  `python/ipynb_runner.py`, docs) and greps `dist/index.js` for strings from the
-  current sources, so a stale or incomplete package cannot ship.
-- CI: the test job retries up to three times, annotates every failing test and
-  uploads every attempt's log; Windows and macOS jobs run the suite.
+- `prepack` verifies the packed file set (`server.js`,
+  `python/ipynb_runner.py`, docs) and runs the tarball smoke test, so a stale
+  or incomplete package cannot ship.
+- CI runs the test job once (`bun test --coverage`), annotates failing tests,
+  and uploads the coverage report and `test-run.log` as one artifact; Windows
+  and macOS jobs run the suite.
 - The LSP materialized sidecar is not rewritten when its content is unchanged,
   preserving its mtime. The diagnostics temp file is still rewritten per call.
 

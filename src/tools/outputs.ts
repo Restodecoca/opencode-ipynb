@@ -37,14 +37,14 @@ const args = {
     .boolean()
     .optional()
     .default(false)
-    .describe("For read: images are not attached here; use ipynb_read with includeImages=true for attachments"),
+    .describe("For read only (ignored for other operations): images are not attached here; use ipynb_read with includeImages=true for attachments"),
   maxOutputChars: z
     .number()
     .int()
     .positive()
     .optional()
     .describe(
-      "For read: maximum number of output characters per cell; falls back to the plugin `defaultMaxOutputChars` option, then 6000"
+      "For read and read_error: maximum number of output characters per cell (read) or error output (read_error); falls back to the plugin `defaultMaxOutputChars` option, then 6000"
     )
 }
 

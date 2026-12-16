@@ -9,7 +9,10 @@ document is the map for maintenance work; the public usage guide is
 `dist/index.js` (compiled from `src/index.ts` → `src/plugin.ts`) is the real
 entrypoint resolved through the package `exports` map. `server.js` is the
 compatibility fallback for a directory string without package resolution; it
-re-exports `dist/index.js`.
+re-exports `dist/index.js`. The published bundle is built with
+`bun build --target=bun` and requires Bun `>=1.4.4` (the OpenCode 2 host
+runtime); it is not Node.js-compatible, and Node is used only for build cleanup
+and test/engine tooling. `package.json` declares only the `bun` engine.
 
 `src/plugin.ts` is intentionally limited to lifecycle wiring:
 
@@ -149,7 +152,8 @@ back to `#cell-index=<index>` for cells without ids and disambiguating duplicate
 ids; legacy virtual documents keep `#cell=<index>` URIs. `diffNotebookDocuments`
 emits `cells.structure.array` with string cell URIs and `didOpen`/`didClose` only
 for added/removed cell documents, `cells.data` for changed cell kind
-properties, and versioned `cells.textContent` updates for changed cells
+properties, and versioned `cells.textContent` updates of the shape
+`{ document: { uri, version }, changes: [{ text }] }` for changed cells
 (language-only changes, which LSP 3.17 cannot express in place, also include a
 `cells.data` update plus a versioned full-text replacement and require the
 consumer to reopen the cell document if it needs the new `languageId`); cell
@@ -199,11 +203,15 @@ in-flight requests). `range` and `from` executions reuse the warm kernel too;
 - Unit tests cover services, path/symlink behavior, locks, diagnostics
   mapping, materialization safety, hooks, and the V2 adapter. The evidence
   matrix and accepted boundaries are in `docs/assurance.md`.
-- `bun run build` removes `dist/` first, builds `index`, `lsp`, and `rpc`, and
-  emits declarations. `server.js`, `dist/lsp.js`, and `dist/rpc.js` are part of
-  the package contract. `scripts/prepack-check.ts` and
-  `scripts/tarball-smoke.mjs` derive the shipped helper manifest from
-  `python/ipynb_helper/*.py` and smoke-test the installed tarball. `scripts/native-binary.mjs`
+- `bun run build` removes `dist/` first, builds `index`, `lsp`, and `rpc` with
+  `--target=bun`, and emits declarations. `server.js`, `dist/lsp.js`, and
+  `dist/rpc.js` are part of the package contract. `scripts/prepack-check.ts`
+  and `scripts/tarball-smoke.mjs` derive the shipped helper manifest from
+  `python/ipynb_helper/*.py`, verify that `THIRD_PARTY_NOTICES.md` covers every
+  third-party package bundled by `bun build` with its version, SPDX identifier,
+  and full license text from the installed package, and smoke-test the
+  installed tarball under Bun (including the shipped notices and the Bun-only
+  runtime). `scripts/native-binary.mjs`
   validates ELF/PE platform machines and Mach-O universal slices plus the
   macOS 11.0 deployment target; `scripts/verify-native.mjs` also loads the host
   artifact in each release build job before upload.
@@ -213,7 +221,9 @@ in-flight requests). `range` and `from` executions reuse the warm kernel too;
 - The services are developed and tested against Effect **4.1.5**. Effect is
   declared as a `peerDependency` with range `^4.0.0` so the host and the plugin
   share one Effect runtime; the build marks `effect` (and `effect/*`) external
-  and never bundles it into `dist`. Keep the API usage on the Effect 4 surface
+  and never bundles it into `dist`. The OpenCode V2 SDK peer dependency is
+  `@opencode/plugin` `^2.4.0` (tested with 2.4.1); the bundle is Bun-only and
+  targets Bun `>=1.4.4`. Keep the API usage on the Effect 4 surface
   (`Effect.gen`, `Cause.findErrorOption`, `Data.TaggedError`, etc.). Services
   are plain constructors returned to the tool layer; they are not registered in
   a `Context`/`Layer` because every tool call builds a context-scoped instance.

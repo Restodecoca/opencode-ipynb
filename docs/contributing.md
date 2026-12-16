@@ -8,6 +8,8 @@ and the non-obvious file-safety/LSP rules.
 
 `bun run build` also needs Node (it clears `dist/` with `node -e`); CI installs it with `actions/setup-node`. Building the native addon needs a C compiler (`cc`/clang; MSVC via `node-gyp` on Windows) and is run automatically by `bun test`'s preload, `bun run build:native`, and `prepack`.
 
+The published package is **Bun-only at runtime**: `dist/` is built with `bun build --target=bun`, `package.json` declares `engines.bun >=1.4.4`, and `scripts/tarball-smoke.mjs` runs under Bun (it rejects a non-Bun invocation). Node is build/test tooling only and cannot import the published bundle. The plugin targets `@opencode/plugin` `^2.4.0` (tested with 2.4.1).
+
 ```bash
 bun install
 python3 -m venv .venv
@@ -157,15 +159,20 @@ read `process.env` for options inside tools/services.
 - `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`,
   checks the release/CI/branch-protection policy, enforces the evidence-runner
   shape, and asserts that removed specification/proof artifacts stay absent.
+- `test/unit/package-documentation.test.ts` verifies that the bundled
+  third-party package set matches `THIRD_PARTY_NOTICES.md` and that each exact
+  installed license text is reproduced, plus the Bun-only/peer/output schema
+  documentation contracts.
 
 ## Release checklist
 
 - `bun run typecheck && bun run typecheck:tests && bun test && bun run build`
 - `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
   `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the tagged
-  native addon path for the host platform, and `CHANGELOG.md`; the release
-  workflow verifies all supported platform addons' format/architecture/load
-  before publishing.
+  native addon path for the host platform, `README.md`, `CHANGELOG.md`,
+  `LICENSE`, and `THIRD_PARTY_NOTICES.md` with the full bundled third-party
+  license texts; the release workflow verifies all supported platform addons'
+  format/architecture/load before publishing.
 - Remove stale `dist/` artifacts before packing; the build script does this.
 - Update README/docs for any option, permission, or tool change; keep
   `docs/assurance.md` guarantees and boundaries current.
@@ -217,7 +224,9 @@ The services are developed and tested against Effect **4.1.5**. It is a
 `effect/*`) external, so the host and the plugin share one runtime. Keep new
 code on the Effect 4 API (`Effect.gen`, `Cause.findErrorOption`,
 `Data.TaggedError`, etc.). Services are plain constructors built per tool
-context; do not add unused `Context.Service` tags.
+context; do not add unused `Context.Service` tags. The OpenCode SDK peer is
+`@opencode/plugin` `^2.4.0` (tested with 2.4.1), and the published bundle is
+Bun-only (`--target=bun`, `engines.bun >=1.4.4`).
 
 Effect 4 conventions used here:
 

@@ -1,7 +1,7 @@
 {
   "name": "opencode-ipynb",
   "version": "3.1.0",
-  "description": "OpenCode community plugin that adds robust .ipynb (Jupyter Notebook) support: inspect, read, edit, run, outputs, clean, export, reproducibility reports, and warm kernels.",
+  "description": "OpenCode V2 (Bun) community plugin that adds robust .ipynb (Jupyter Notebook) support: inspect, read, edit, run, outputs, clean, export, reproducibility reports, and warm kernels.",
   "type": "module",
   "packageManager": "bun@1.4.4",
   "main": "./dist/index.js",
@@ -85,7 +85,7 @@
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@opencode/plugin": "^2.2.2",
+    "@opencode/plugin": "^2.4.0",
     "effect": "^4.0.0"
   },
   "dependencies": {},
