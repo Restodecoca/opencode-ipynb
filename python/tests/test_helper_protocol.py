@@ -1,4 +1,3 @@
-import contextlib
 import queue
 import subprocess
 import sys
