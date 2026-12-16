@@ -1,5 +1,7 @@
 import { accessSync, constants as fsConstants, realpathSync, statSync } from "node:fs"
-import { isMissingPathError, isPermissionError } from "./fs-errors.js"
+import { errorCode, isMissingPathError, isPermissionError } from "./fs-errors.js"
+
+const probeErrorCodes = new Set(["ELOOP", "ENAMETOOLONG", "EINVAL", "EIO"])
 
 export const isRegularFile = (candidate: string): boolean => {
   try {
@@ -19,7 +21,13 @@ export const isExecutableFile = (
     if (platform !== "win32") accessSync(candidate, fsConstants.X_OK)
     return true
   } catch (error) {
-    if (isMissingPathError(error) || isPermissionError(error)) return false
+    if (
+      isMissingPathError(error) ||
+      isPermissionError(error) ||
+      probeErrorCodes.has(errorCode(error) ?? "")
+    ) {
+      return false
+    }
     throw error
   }
 }

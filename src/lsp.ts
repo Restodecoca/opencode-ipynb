@@ -189,11 +189,9 @@ const fileExtensionFor = (notebook: NotebookLike): string | undefined => {
   const languageInfo = notebook.metadata.language_info as
     | { file_extension?: unknown }
     | undefined
-  if (
-    typeof languageInfo?.file_extension === "string" &&
-    languageInfo.file_extension.length > 0
-  ) {
-    return languageInfo.file_extension
+  if (typeof languageInfo?.file_extension === "string") {
+    const extension = languageInfo.file_extension.trim()
+    if (extension.length > 0) return extension
   }
   return defaultExtensionFor(languageIdFor(notebook))
 }

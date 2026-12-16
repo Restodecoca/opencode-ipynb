@@ -176,6 +176,38 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("reports a symlink-loop pyright path as pyright-not-executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-eloop-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const first = path.join(dir, "pyright-a")
+    const second = path.join(dir, "pyright-b")
+    fs.symlinkSync(first, second)
+    fs.symlinkSync(second, first)
+    process.env[ENV] = JSON.stringify({ pyrightPath: first })
+    const sink = makeWarningSink()
+    const asks: Array<{ permission: string }> = []
+    const context = {
+      ...makeContext(dir, sink),
+      ask: async (input: { permission: string }) => {
+        asks.push(input)
+      }
+    }
+    try {
+      const result = await runTool(file, context)
+      expect(result.metadata?.skipped).toBe("pyright-not-executable")
+      expect(result.metadata?.error).toBe(true)
+      expect(result.output).toContain("could not be executed")
+      expect(result.output).not.toContain("Install it")
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
+      expect(
+        sink.drain().some((warning) => (warning.detail ?? "").includes(first))
+      ).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("reports stat permission errors as pyright-not-executable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-stat-eacces-"))
     const file = path.join(dir, "notebook.ipynb")

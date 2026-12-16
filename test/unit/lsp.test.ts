@@ -181,6 +181,16 @@ describe("notebook virtual document", () => {
     expect(fallback.fileExtension).toBe(".py")
     expect(fallback.cells[0]?.languageId).toBe("python")
 
+    const whitespaceExtension = buildNotebookVirtualDocument({
+      metadata: {
+        kernelspec: { name: "python3", language: "python" },
+        language_info: { name: "python", file_extension: " \t " }
+      },
+      cells: [{ cell_type: "code", source: "x = 1" }]
+    } as unknown as NotebookRaw)
+    expect(whitespaceExtension.languageId).toBe("python")
+    expect(whitespaceExtension.fileExtension).toBe(".py")
+
     const snapshot = buildNotebookDocument(whitespaceOnly, {
       notebookUri: "notebook://whitespace-language"
     })
