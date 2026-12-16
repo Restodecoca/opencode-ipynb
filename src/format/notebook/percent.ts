@@ -28,22 +28,62 @@ const percentComment = (source: string): string[] => {
   })
 }
 
+type PythonFrame =
+  | { readonly kind: "string"; readonly quote: string; readonly fstring: boolean }
+  | { readonly kind: "expr"; depth: number }
+
 interface PythonStringState {
-  delimiter: string | undefined
+  readonly stack: PythonFrame[]
+}
+
+const emptyPythonState = (): PythonStringState => ({ stack: [] })
+
+const outsidePythonString = (state: PythonStringState): boolean =>
+  state.stack.length === 0
+
+const PYTHON_STRING_PREFIX = /^(?:r|u|b|f|br|rb|fr|rf)$/i
+
+const stringPrefixAt = (
+  line: string,
+  index: number
+): { readonly fstring: boolean } => {
+  let start = index
+  while (start > 0 && /[A-Za-z]/.test(line[start - 1]!)) start -= 1
+  const prefix = line.slice(start, index).toLowerCase()
+  return {
+    fstring: PYTHON_STRING_PREFIX.test(prefix) && prefix.includes("f")
+  }
 }
 
 const scanPythonLine = (line: string, state: PythonStringState): void => {
   let index = 0
   while (index < line.length) {
-    const delimiter = state.delimiter
-    if (delimiter !== undefined) {
+    const top = state.stack[state.stack.length - 1]
+    if (top?.kind === "string") {
       if (line[index] === "\\") {
         index += 2
         continue
       }
-      if (line.startsWith(delimiter, index)) {
-        state.delimiter = undefined
-        index += delimiter.length
+      if (line.startsWith(top.quote, index)) {
+        state.stack.pop()
+        index += top.quote.length
+        continue
+      }
+      if (top.fstring && line[index] === "{") {
+        if (line[index + 1] === "{") {
+          index += 2
+          continue
+        }
+        state.stack.push({ kind: "expr", depth: 1 })
+        index += 1
+        continue
+      }
+      if (top.fstring && line[index] === "}") {
+        if (line[index + 1] === "}") {
+          index += 2
+          continue
+        }
+        index += 1
         continue
       }
       index += 1
@@ -53,10 +93,28 @@ const scanPythonLine = (line: string, state: PythonStringState): void => {
     if (char === "#") break
     if (char === "'" || char === '"') {
       const triple = char.repeat(3)
-      const nextDelimiter = line.startsWith(triple, index) ? triple : char
-      state.delimiter = nextDelimiter
-      index += nextDelimiter.length
+      const quote = line.startsWith(triple, index) ? triple : char
+      const prefix = stringPrefixAt(line, index)
+      state.stack.push({
+        kind: "string",
+        quote,
+        fstring: prefix.fstring
+      })
+      index += quote.length
       continue
+    }
+    if (top?.kind === "expr") {
+      if (char === "{") {
+        top.depth += 1
+        index += 1
+        continue
+      }
+      if (char === "}") {
+        top.depth -= 1
+        if (top.depth <= 0) state.stack.pop()
+        index += 1
+        continue
+      }
     }
     index += 1
   }
@@ -66,11 +124,11 @@ const escapeCodeLine = (line: string): string =>
   line.startsWith("#\\") || PERCENT_MARKER.test(line) ? `#\\${line}` : line
 
 const escapeCodeLines = (source: string): string => {
-  const state: PythonStringState = { delimiter: undefined }
+  const state = emptyPythonState()
   return source
     .split("\n")
     .map((line) => {
-      const output = state.delimiter === undefined ? escapeCodeLine(line) : line
+      const output = outsidePythonString(state) ? escapeCodeLine(line) : line
       scanPythonLine(line, state)
       return output
     })
@@ -81,10 +139,10 @@ const unescapeCodeLine = (line: string): string =>
   line.startsWith("#\\") ? line.slice(2) : line
 
 const unescapeCodeLines = (lines: ReadonlyArray<string>): string => {
-  const state: PythonStringState = { delimiter: undefined }
+  const state = emptyPythonState()
   return lines
     .map((line) => {
-      const output = state.delimiter === undefined ? unescapeCodeLine(line) : line
+      const output = outsidePythonString(state) ? unescapeCodeLine(line) : line
       scanPythonLine(line, state)
       return output
     })
@@ -420,13 +478,13 @@ export const parsePercentNotebook = (text: string): ReadonlyArray<ParsedPercentC
   }> = []
   let foundMarker = false
   const preamble: string[] = []
-  let state: PythonStringState = { delimiter: undefined }
+  let state = emptyPythonState()
   for (const line of lines) {
-    const marker = state.delimiter === undefined ? PERCENT_MARKER.exec(line) : null
+    const marker = outsidePythonString(state) ? PERCENT_MARKER.exec(line) : null
     if (marker !== null) {
       foundMarker = true
       const parsed = parsePercentMarker(marker[1])
-      state = { delimiter: undefined }
+      state = emptyPythonState()
       cells.push({
         cell_type: parsed.cell_type,
         lines: [],

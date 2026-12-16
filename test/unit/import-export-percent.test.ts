@@ -417,6 +417,52 @@ describe("Jupytext percent format", () => {
     }
   })
 
+  it("round-trips Python 3.12 f-strings with nested quote reuse and multiline expressions", () => {
+    const cells = [
+      {
+        cell_type: "code" as const,
+        source: 's = f"{d["a\\"b"]}"\nx = 1'
+      },
+      {
+        cell_type: "code" as const,
+        source: 't = f"{d[\'a"b\']}"\ny = 2'
+      },
+      {
+        cell_type: "code" as const,
+        source: 'u = f"""{\n  # %%\n  x\n}"""\nz = 3'
+      },
+      { cell_type: "code" as const, source: "w = 4" }
+    ]
+    const out = formatNotebookAsPython({ style: "percent", cells })
+    expect(parsePercentNotebook(out)).toEqual(cells)
+    const python = resolvePythonExecutable()
+    if (python !== undefined) {
+      const supportsPep701 = spawnSync(python, [
+        "-c",
+        "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"
+      ])
+      if (supportsPep701.status === 0) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-percent-fstring-"))
+        const script = path.join(dir, "notebook.py")
+        fs.writeFileSync(script, out, "utf8")
+        try {
+          const parsed = spawnSync(
+            python,
+            [
+              "-c",
+              "import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())",
+              script
+            ],
+            { encoding: "utf8" }
+          )
+          expect(parsed.status).toBe(0)
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true })
+        }
+      }
+    }
+  })
+
   it("parses markers inside multiline code strings as content rather than cell boundaries", () => {
     const parsed = parsePercentNotebook(
       '# %%\nx = """\n# %%\n#\\already\nend"""\ny = 2\n# %%\nz = 3\n'
