@@ -343,7 +343,7 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     }
   })
 
-  it("reports a path-resolution fallback in the execution result", async () => {
+  it("fails closed when the notebook disappears before kernel path resolution", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warn-exec-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
@@ -365,24 +365,40 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
       fakePython(),
       { kernelManager: fakeKernel(), warmKernel: true, defaultTimeoutMs: 30_000 }
     )
+    const sink = makeWarningSink()
     try {
-      const result = await Effect.runPromise(
-        exec.execute(file, {
-          mode: "all",
-          cellIndex: undefined,
-          start: undefined,
-          end: undefined,
-          kernel: undefined,
-          timeoutMs: 30_000,
-          save: false,
-          workingDirectory: undefined,
-          maxOutputChars: 4_000
-        })
+      const exit = await Effect.runPromiseExit(
+        exec.execute(
+          file,
+          {
+            mode: "all",
+            cellIndex: undefined,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 30_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          },
+          { warningSink: sink }
+        )
       )
-      expect(result.warnings?.map((warning) => warning.source)).toEqual([
-        "path-resolution"
-      ])
-      expect(result.warnings?.[0]?.detail).toContain("n.ipynb")
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") {
+        const failure = Cause.findErrorOption(exit.cause)
+        expect(failure._tag).toBe("Some")
+        if (failure._tag === "Some") {
+          expect(
+            (failure.value as { message: string }).message
+          ).toContain("failed to resolve notebook path")
+        }
+      }
+      expect(
+        sink
+          .drain()
+          .some((warning) => warning.source === "path-resolution")
+      ).toBe(true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

@@ -26,6 +26,7 @@ import type { CellRaw } from "../../domain/cell.js"
 import type { EnvReport, RunRequest, RunResponse } from "../../domain/execution.js"
 import { RunRequestSchema } from "../../domain/execution.js"
 import type { NotebookRaw } from "../../domain/notebook.js"
+import type { PathIdentitySnapshot } from "./approved-path.js"
 import {
   type Warning,
   type WarningSink,
@@ -95,6 +96,7 @@ export interface ReportEnvOptions {
   readonly signal?: AbortSignal | undefined
   readonly skipShellPermission?: boolean | undefined
   readonly warningSink?: WarningSink | undefined
+  readonly approvedPath?: PathIdentitySnapshot | undefined
 }
 
 export interface ExecutionOptions {
@@ -191,12 +193,10 @@ const makeExecutionImpl = (
         const approvedIdentity = initial.identity
         const notebook = yield* fileSvc.read(abs)
         const displayPath = pathSvc.toDisplay(abs)
-        let kernelPathResolved = true
         const kernelPath = yield* Effect.promise(async () => {
           try {
             return await fsp.realpath(abs)
           } catch (error) {
-            kernelPathResolved = false
             record(warningFrom("path-resolution", error, `kernel path for ${abs}`))
             return abs
           }
@@ -368,36 +368,32 @@ const makeExecutionImpl = (
           }
         })
         if (!realResult.ok) {
-          const code = (realResult.error as NodeJS.ErrnoException | undefined)?.code
-          if (kernelPathResolved || (code !== "ENOENT" && code !== "ENOTDIR")) {
-            return yield* new NotebookValidationError({
-              message: "failed to resolve notebook path",
-              filePath: abs,
-              issues: [
-                realResult.error instanceof Error
-                  ? realResult.error.message
-                  : String(realResult.error)
-              ]
-            })
-          }
-        } else {
-          const currentReal = realResult.value
-          yield* pathSvc.ensureInsideWorktree(currentReal)
-          const current = yield* readIdentityAt(kernelPath, abs)
-          if (
-            !current.isFile ||
-            current.nlink > 1n ||
-            !samePath(kernelPath, currentReal) ||
-            !identitiesMatchForRead(approvedIdentity, current.identity, true)
-          ) {
-            return yield* new NotebookValidationError({
-              message: "notebook changed after the run was approved",
-              filePath: abs,
-              issues: [
-                "the approved notebook path now resolves to a different file; re-run it and retry"
-              ]
-            })
-          }
+          return yield* new NotebookValidationError({
+            message: "failed to resolve notebook path",
+            filePath: abs,
+            issues: [
+              realResult.error instanceof Error
+                ? realResult.error.message
+                : String(realResult.error)
+            ]
+          })
+        }
+        const currentReal = realResult.value
+        yield* pathSvc.ensureInsideWorktree(currentReal)
+        const current = yield* readIdentityAt(kernelPath, abs)
+        if (
+          !current.isFile ||
+          current.nlink > 1n ||
+          !samePath(kernelPath, currentReal) ||
+          !identitiesMatchForRead(approvedIdentity, current.identity, true)
+        ) {
+          return yield* new NotebookValidationError({
+            message: "notebook changed after the run was approved",
+            filePath: abs,
+            issues: [
+              "the approved notebook path now resolves to a different file; re-run it and retry"
+            ]
+          })
         }
 
         let beforeHash: string | undefined
