@@ -6,39 +6,39 @@ import {
   probePythonPath,
   type PluginOptions
 } from "../plugin-options.js"
-import { makePathService, type PathServiceShape } from "./PathService.js"
+import { makePathService, type PathServiceShape } from "./path/PathService.js"
 import { makePermissionService, type PermissionServiceShape } from "./PermissionService.js"
-import { makeNotebookFileService, type NotebookFileServiceShape } from "./NotebookFileService.js"
+import { makeNotebookFileService, type NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
 import { makeInspectImpl } from "./NotebookInspectService.js"
 import { makeReadImpl, type NotebookReadServiceShape } from "./NotebookReadService.js"
-import { makeEditImpl, type NotebookEditServiceShape } from "./NotebookEditService.js"
+import { makeEditImpl, type NotebookEditServiceShape } from "./notebook-edit/NotebookEditService.js"
 import { makeCleanImpl, type NotebookCleanServiceShape } from "./NotebookCleanService.js"
-import { makeOutputImpl, type NotebookOutputServiceShape } from "./NotebookOutputService.js"
+import { makeOutputImpl, type NotebookOutputServiceShape } from "./notebook-output/NotebookOutputService.js"
 import { makeExportImpl, type NotebookExportServiceShape } from "./NotebookExportService.js"
 import { makeCreateImpl, type NotebookCreateServiceShape } from "./NotebookCreateService.js"
 import { makeImportImpl, type NotebookImportServiceShape } from "./NotebookImportService.js"
-import { makeExecutionImpl, type NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
-import { makePythonService, type PythonServiceShape } from "./PythonService.js"
+import { makeExecutionImpl, type NotebookExecutionServiceShape } from "./execution/NotebookExecutionService.js"
+import { makePythonService, type PythonServiceShape } from "./python/PythonService.js"
 import {
   makeKernelManager,
   makeWarmKernelScopeBudget,
   type KernelManagerShape,
   type WarmKernelScopeBudget
-} from "./KernelManager.js"
+} from "./kernel/KernelManager.js"
 import type { WarningSink } from "../utils/warnings.js"
 
-export { type PathServiceShape, type PathEnv, makePathService } from "./PathService.js"
+export { type PathServiceShape, type PathEnv, makePathService } from "./path/PathService.js"
 export { type PermissionServiceShape, type PermissionRequest, type PermissionKind, makePermissionService } from "./PermissionService.js"
-export { type NotebookFileServiceShape, makeNotebookFileService } from "./NotebookFileService.js"
+export { type NotebookFileServiceShape, makeNotebookFileService } from "./notebook-file/NotebookFileService.js"
 export { makeInspectImpl } from "./NotebookInspectService.js"
 export { type NotebookReadServiceShape, makeReadImpl } from "./NotebookReadService.js"
-export { type NotebookEditServiceShape, makeEditImpl } from "./NotebookEditService.js"
+export { type NotebookEditServiceShape, makeEditImpl } from "./notebook-edit/NotebookEditService.js"
 export { type NotebookCleanServiceShape, makeCleanImpl } from "./NotebookCleanService.js"
-export { type NotebookOutputServiceShape, makeOutputImpl } from "./NotebookOutputService.js"
+export { type NotebookOutputServiceShape, makeOutputImpl } from "./notebook-output/NotebookOutputService.js"
 export { type NotebookExportServiceShape, makeExportImpl } from "./NotebookExportService.js"
 export { type NotebookCreateServiceShape, makeCreateImpl } from "./NotebookCreateService.js"
 export { type NotebookImportServiceShape, makeImportImpl } from "./NotebookImportService.js"
-export { type NotebookExecutionServiceShape, makeExecutionImpl } from "./NotebookExecutionService.js"
+export { type NotebookExecutionServiceShape, makeExecutionImpl } from "./execution/NotebookExecutionService.js"
 export {
   type PythonServiceShape,
   type PythonDoctor,
@@ -46,7 +46,7 @@ export {
   type DependencyCheck,
   type PythonServiceOptions,
   makePythonService
-} from "./PythonService.js"
+} from "./python/PythonService.js"
 export {
   type KernelManagerShape,
   type KernelInfo,
@@ -54,7 +54,7 @@ export {
   type KernelManagerOptions,
   type KernelRuntimeOptions,
   makeKernelManager
-} from "./KernelManager.js"
+} from "./kernel/KernelManager.js"
 
 export interface NotebookServices {
   readonly path: PathServiceShape

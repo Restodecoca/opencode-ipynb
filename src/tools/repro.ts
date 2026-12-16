@@ -27,7 +27,7 @@ import { cellSource } from "../domain/notebook.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import type { EnvReport } from "../domain/execution.js"
 import { assertReadPermission } from "./_readPermission.js"
-import { pythonInterpreterResources } from "../services/PythonService.js"
+import { pythonInterpreterResources } from "../services/python/PythonService.js"
 import {
   MAX_ANALYSIS_WARNINGS,
   MAX_READ_RESPONSE_CHARS

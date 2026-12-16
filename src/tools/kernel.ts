@@ -10,7 +10,7 @@ import {
   type PermissionDeniedError
 } from "../domain/errors.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
-import { realpathOrUndefined } from "../utils/realpath.js"
+import { realpathOrUndefined } from "../utils/fs/realpath.js"
 
 const args = {
   action: z

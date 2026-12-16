@@ -3,13 +3,13 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makePathService } from "../../src/services/PathService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import {
   permissionAliases,
   resolveDeepReal
 } from "../../src/services/PermissionService.js"
-import { killWindowsTree } from "../../src/utils/windows.js"
+import { killWindowsTree } from "../../src/utils/process/windows.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0

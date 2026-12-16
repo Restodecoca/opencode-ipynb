@@ -484,16 +484,22 @@ src/
   notebook-hooks.ts       # pure changed/no-op rules and result helpers
   notebook-diagnostics.ts # pyright virtual-document diagnostics + LSP metadata
   plugin-maintenance.ts   # startup cleanup and bounded plugin warning logging
-  virtual-materialize.ts  # safe notebook-adjacent sidecar writer/cleanup
   lsp.ts                  # virtual notebook document, LSP 3.17 notebook snapshots/diffs + position mapping
   rpc.ts                  # public RPC contract (document/notebookDocument methods, changed event)
   tool.ts                 # internal zod tool contract shared by the 16 tool implementations
   domain/                 # zod schemas + types for cells, outputs, execution
-  services/               # Effect-style services (Path, Permission, File, ...)
-  format/                 # markdown / output / diagnostic / export formatters
+  services/               # services grouped by subsystem (kernel/, execution/,
+                          # notebook-edit/, notebook-file/, notebook-output/,
+                          # path/, python/) + small root services
+  format/                 # markdown / output / diagnostic formatters
+    attachments/          # bounded CommonMark attachment expansion
+    notebook/             # markdown/percent notebook formatters
   tools/                  # one file per tool, thin wrapper over services
-  utils/                  # limits, paths, mime, truncate, json helpers
-    native-fs-addon.ts    # loads the platform-tagged native N-API binding
+  utils/                  # limits, paths, mime, truncate, warnings, helpers
+    fs/                   # native pinned fs, errors, probes, realpath, read-identity
+    json-patch/           # lossless JSON patch parser/model/format/equal/failure
+    process/              # containment, process tree, Windows job/window helpers
+  virtual-materialize/    # safe notebook-adjacent sidecar writer/cleanup/lease
 python/
   ipynb_runner.py         # JSON-stdin/stdout entrypoint and serve/watchdog lifecycle
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve

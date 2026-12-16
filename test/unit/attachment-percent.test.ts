@@ -2,8 +2,8 @@ import { describe, expect, it } from "bun:test"
 import {
   decodeAttachmentName,
   decodeAttachmentNameResult
-} from "../../src/format/attachments-entities.js"
-import { expandMarkdownAttachments } from "../../src/format/attachments.js"
+} from "../../src/format/attachments/entities.js"
+import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
 
 describe("attachment name percent decoding", () => {
   it("decodes valid percent escapes including UTF-8 and keeps malformed input literal", () => {

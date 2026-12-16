@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { buildPersistedOutputs } from "../../src/services/NotebookExecutionService.js"
+import { buildPersistedOutputs } from "../../src/services/execution/NotebookExecutionService.js"
 import type { CellExecutionSummary } from "../../src/domain/execution.js"
 
 const makeSummary = (overrides: Partial<CellExecutionSummary> = {}): CellExecutionSummary => ({

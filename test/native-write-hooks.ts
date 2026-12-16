@@ -1,8 +1,8 @@
 import { spyOn } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
-import * as nativeFs from "../src/utils/native-fs.js"
-import * as addonModule from "../src/utils/native-fs-addon.js"
-import type { NativeFsAddon } from "../src/utils/native-fs-addon.js"
+import * as nativeFs from "../src/utils/fs/native-fs.js"
+import * as addonModule from "../src/utils/fs/native-fs-addon.js"
+import type { NativeFsAddon } from "../src/utils/fs/native-fs-addon.js"
 
 type RenameHook = (target: string) => Promise<void> | void
 

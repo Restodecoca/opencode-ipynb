@@ -13,8 +13,8 @@ import {
   makePermissionService
 } from "../../src/services/index.js"
 import type { CodeCellRaw } from "../../src/domain/cell.js"
-import type { KernelManagerShape } from "../../src/services/KernelManager.js"
-import type { PythonServiceShape } from "../../src/services/PythonService.js"
+import type { KernelManagerShape } from "../../src/services/kernel/KernelManager.js"
+import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const makeFakeContext = (directory: string, worktree: string): ToolContext =>

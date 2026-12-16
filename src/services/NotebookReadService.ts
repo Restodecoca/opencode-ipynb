@@ -6,8 +6,8 @@ import {
   NotebookValidationError,
   PathOutsideWorktreeError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape } from "./NotebookFileService.js"
-import type { PathServiceShape } from "./PathService.js"
+import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
+import type { PathServiceShape } from "./path/PathService.js"
 import { formatCellMarkdownDetailed, type MarkdownReadOptions } from "../format/markdown.js"
 import type { CellRaw } from "../domain/cell.js"
 import {

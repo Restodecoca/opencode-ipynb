@@ -6,12 +6,12 @@
   "mutate": [
     "src/utils/execution-order.ts",
     "src/utils/paths.ts",
-    "src/utils/fs-errors.ts",
-    "src/utils/json-patch-failure.ts",
-    "src/utils/json-patch-model.ts",
-    "src/utils/json-patch-parse.ts",
-    "src/utils/json-patch-equal.ts",
-    "src/utils/json-patch-format.ts",
+    "src/utils/fs/fs-errors.ts",
+    "src/utils/json-patch/failure.ts",
+    "src/utils/json-patch/model.ts",
+    "src/utils/json-patch/parse.ts",
+    "src/utils/json-patch/equal.ts",
+    "src/utils/json-patch/format.ts",
     "src/utils/truncate.ts",
     "src/utils/markdown-safe.ts"
   ],
@@ -22,7 +22,7 @@
   "thresholds": { "high": 90, "low": 80, "break": 75 },
   "tempDirName": "mutants/stryker-tmp",
   "ignorePatterns": [
-    "python",
+    "/python",
     "docs",
     "dist",
     ".venv",

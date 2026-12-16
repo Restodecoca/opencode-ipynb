@@ -57,7 +57,7 @@ per-call instances but shares module-level state where required:
   worktree before reading/writing. Writes use the native pinned-directory addon
   (exclusive temp, fsync, inode/content verification, atomic rename/replace)
   and fail closed when the platform primitive is unavailable. The zod schemas are **validation-only**: reads return the raw `JSON.parse`
-  object, and `src/utils/json-patch.ts` splices only the changed values into the
+  object, and `src/utils/json-patch/index.ts` splices only the changed values into the
   stored text, so untouched bytes keep their layout (indentation, inline arrays,
   escapes, number literals, line endings). Do not write `parsed.data`;
   `z.object` rebuilds its output in declaration order and reflows the notebook
@@ -83,22 +83,26 @@ reports an invalid `OPENCODE_IPYNB_OPTIONS` through the services'
 `test/unit/silence-allowlist.test.ts` enforces it across `src/`.
 
 Large services keep their public entry modules while delegating to focused
-modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}`),
-`NotebookEditService` (`notebook-edit-{build,edit,insert,delete,move,impl}`),
-`NotebookOutputService` (`notebook-output-{list,read,clear}`),
-`NotebookExecutionService` (`execution-{one-shot,truncate,shapes,skip,result,save,env-report}`),
-`PathService` (`path-{resolution,confinement,write}`), `KernelManager`
-(`kernel-{process,execution,types}` and `utils/process-tree`), `PythonService`
-(`python-{probe,runtime}`), `virtual-materialize`
-(`virtual-materialize-{sidecar,write,cleanup,lease}`), `json-patch`
-(`json-patch-{model,parse,equal,format,failure}`), notebook formatting
-(`notebook-{markdown,percent,percent-meta}`), attachment parsing
-(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
+modules grouped by feature directories: `services/notebook-file/`
+(`NotebookFileService`, `notebook-file-{read,write,serialize}`,
+`notebook-validation`), `services/notebook-edit/` (`NotebookEditService`,
+`notebook-edit-{build,edit,insert,delete,move,impl}`), `services/notebook-output/`
+(`NotebookOutputService`, `notebook-output-{list,read,clear}`),
+`services/execution/` (`NotebookExecutionService`,
+`execution-{one-shot,truncate,shapes,skip,result,save,env-report}`),
+`services/kernel/` (`KernelManager`, `kernel-{process,execution,scope-budget,types}`),
+`services/path/` (`PathService`, `path-{resolution,confinement,write}`),
+`services/python/` (`PythonService`, `python-{probe,runtime}`),
+`virtual-materialize/` (`index.ts` plus cleanup/lease/sidecar/write),
+`utils/json-patch/`, `utils/fs/`, `utils/process/`, `format/notebook/`,
+`format/attachments/`, diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
-storage/containment (`native/src/`, `utils/native-fs`, `utils/native-fs-addon`,
-`utils/process-containment`, `utils/windows-job` and per-OS helpers), plugin maintenance
-(`plugin-maintenance.ts`), and the Python helper (`python/ipynb_helper/*`).
-Keep original module re-exports intact for callers and tests.
+storage/containment (`native/src/`, `utils/fs/native-fs`,
+`utils/fs/native-fs-addon`, `utils/process/process-containment`,
+`utils/process/windows-job`, `utils/process/windows` and per-OS helpers), plugin
+maintenance (`plugin-maintenance.ts`), and the Python helper
+(`python/ipynb_helper/*`). Keep original module re-exports intact for callers
+and tests.
 
 Attachment expansion uses one bounded full CommonMark parse. Inputs up to
 2,000,000 characters and 50,000 lines pass the structural guard (16,384 inline
@@ -164,7 +168,7 @@ There are two virtual-document consumers:
   0-based cell-local positions (`cellIndex`, `line`, `character`, `endLine`,
   `endCharacter`), not an LSP `range` object. `ipynb_lsp operation=materialize` is the exception: its
   `metadata.cells` start/end lines are 1-based for the external `lsp` tool.
-- `src/virtual-materialize.ts` writes the same virtual document (with IPython
+- `src/virtual-materialize/index.ts` writes the same virtual document (with IPython
   magics blanked) next to the notebook (inside the session directory) so an external `lsp` tool can
   answer hover/definition/references/symbols. The writer and cleanup reject
   symlinked ancestors/targets outside the session directory and replace

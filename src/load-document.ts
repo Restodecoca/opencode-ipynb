@@ -7,7 +7,7 @@ import {
 } from "./lsp.js"
 import type { NotebookRaw } from "./domain/notebook.js"
 import { makeNotebookFileService, makePathService } from "./services/index.js"
-import { realpathOrUndefined } from "./utils/realpath.js"
+import { realpathOrUndefined } from "./utils/fs/realpath.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 import { runToolEffect } from "./tool.js"
 

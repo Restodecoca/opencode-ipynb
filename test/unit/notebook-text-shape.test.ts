@@ -9,9 +9,9 @@ import {
   makePathService,
   makePermissionService
 } from "../../src/services/index.js"
-import { textShapeOfCell } from "../../src/services/NotebookExecutionService.js"
-import type { KernelManagerShape } from "../../src/services/KernelManager.js"
-import type { PythonServiceShape } from "../../src/services/PythonService.js"
+import { textShapeOfCell } from "../../src/services/execution/NotebookExecutionService.js"
+import type { KernelManagerShape } from "../../src/services/kernel/KernelManager.js"
+import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
 
 const ctx = (d: string) => ({

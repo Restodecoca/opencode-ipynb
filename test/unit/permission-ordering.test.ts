@@ -3,15 +3,15 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makeExecutionImpl } from "../../src/services/NotebookExecutionService.js"
-import { makePathService } from "../../src/services/PathService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { PermissionDeniedError } from "../../src/domain/errors.js"
 import type { PermissionServiceShape } from "../../src/services/PermissionService.js"
 import {
   pathPythonCandidates,
   type PythonServiceShape
-} from "../../src/services/PythonService.js"
+} from "../../src/services/python/PythonService.js"
 
 const notebook = {
   nbformat: 4,

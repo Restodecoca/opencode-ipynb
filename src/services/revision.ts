@@ -6,8 +6,8 @@ import {
   NotebookValidationError,
   PathOutsideWorktreeError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape } from "./NotebookFileService.js"
-import { realpathWithRetry } from "../utils/realpath.js"
+import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
+import { realpathWithRetry } from "../utils/fs/realpath.js"
 
 type RevisionError =
   | NotebookNotFoundError

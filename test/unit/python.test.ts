@@ -8,7 +8,7 @@ import {
   makePythonService,
   findHelper,
   type _PythonServiceForTest
-} from "../../src/services/PythonService.js"
+} from "../../src/services/python/PythonService.js"
 import { buildServices, disposeSharedKernelManager } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"

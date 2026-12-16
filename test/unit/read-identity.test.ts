@@ -3,7 +3,7 @@ import {
   clearReadIdentities,
   consumeReadIdentity,
   recordReadIdentity
-} from "../../src/utils/read-identity.js"
+} from "../../src/utils/fs/read-identity.js"
 
 describe("read identities", () => {
   it("ignores identities with zero dev or inode", () => {

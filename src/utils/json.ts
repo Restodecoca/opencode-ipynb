@@ -6,9 +6,9 @@ import {
   patchJsonTextDetailed,
   type JsonTextStyle,
   type PatchFailureReason
-} from "./json-patch.js"
+} from "./json-patch/index.js"
 
-export { MAX_JSON_DEPTH } from "./json-patch.js"
+export { MAX_JSON_DEPTH } from "./json-patch/index.js"
 export type { PatchFailureReason }
 
 export const safeParseJson = (

@@ -3,8 +3,8 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { realpathWithRetry } from "../../src/utils/realpath.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { realpathWithRetry } from "../../src/utils/fs/realpath.js"
 import { cpuMsSince } from "../helpers.js"
 
 const notebook = { cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 }

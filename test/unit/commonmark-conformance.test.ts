@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { fromMarkdown } from "mdast-util-from-markdown"
-import { expandMarkdownAttachments } from "../../src/format/attachments.js"
+import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
 
 const cpuMsSince = (start: ReturnType<typeof process.cpuUsage>): number => {
   const used = process.cpuUsage(start)

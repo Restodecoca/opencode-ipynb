@@ -8,15 +8,15 @@ import {
   PathOutsideWorktreeError,
   PermissionDeniedError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape } from "./NotebookFileService.js"
+import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
 import { resolveDeepReal } from "./PermissionService.js"
-import type { PathServiceShape } from "./PathService.js"
+import type { PathServiceShape } from "./path/PathService.js"
 import {
   type PermissionServiceShape
 } from "./PermissionService.js"
 import { cellSource, type NotebookRaw } from "../domain/notebook.js"
-import { formatNotebookAsMarkdown, formatNotebookAsPython, type PythonExportStyle } from "../format/notebook.js"
-import { ATTACHMENT_OMIT_PREFIX, expandMarkdownAttachments } from "../format/attachments.js"
+import { formatNotebookAsMarkdown, formatNotebookAsPython, type PythonExportStyle } from "../format/notebook/index.js"
+import { ATTACHMENT_OMIT_PREFIX, expandMarkdownAttachments } from "../format/attachments/index.js"
 import { isAttachableImageMime } from "../utils/mime.js"
 import { sanitizeMarkdownInline, truncateMarkdown } from "../utils/markdown-safe.js"
 import { codePointLength, firstLine, sliceCodePoints } from "../utils/truncate.js"

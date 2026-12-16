@@ -4,7 +4,7 @@ import { promises as fsp } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
-import { makeKernelManager } from "../../src/services/KernelManager.js"
+import { makeKernelManager } from "../../src/services/kernel/KernelManager.js"
 
 const waitFor = async (predicate: () => boolean, timeoutMs = 3_000): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs

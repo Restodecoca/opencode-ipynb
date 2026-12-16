@@ -6,7 +6,7 @@ import plugin from "../../src/plugin.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import {
   materializeVirtualDocument
-} from "../../src/virtual-materialize.js"
+} from "../../src/virtual-materialize/index.js"
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
 
 interface CapturedResult {

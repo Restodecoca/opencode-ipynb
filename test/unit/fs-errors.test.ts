@@ -4,7 +4,7 @@ import {
   isMissingPathError,
   isPermissionError,
   isProcessGoneError
-} from "../../src/utils/fs-errors.js"
+} from "../../src/utils/fs/fs-errors.js"
 
 const coded = (code: string): Error & { code: string } =>
   Object.assign(new Error(`failure ${code}`), { code })

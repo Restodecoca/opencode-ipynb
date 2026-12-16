@@ -1,7 +1,7 @@
 import * as os from "node:os"
 import { sanitizeErrorText } from "./utils/markdown-safe.js"
 import { bestEffort, type Warning, type WarningSink } from "./utils/warnings.js"
-import { cleanupVirtualDocuments } from "./virtual-materialize.js"
+import { cleanupVirtualDocuments } from "./virtual-materialize/index.js"
 import { scavengeStaleDiagnosticTemps } from "./diagnostic-temp.js"
 import { scavengeStaleWriteTemps } from "./write-temp-recovery.js"
 

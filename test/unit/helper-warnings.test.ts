@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { helperStderrWarnings, helperWarningForLine } from "../../src/utils/helper-warnings.js"
-import { splitStderrChunk } from "../../src/services/kernel-process.js"
+import { splitStderrChunk } from "../../src/services/kernel/kernel-process.js"
 
 describe("helper stderr warnings", () => {
   it("parses helper warning lines and ignores ordinary stderr", () => {

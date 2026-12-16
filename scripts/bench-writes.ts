@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { patchJsonTextDetailed } from "../src/utils/json-patch.js"
+import { patchJsonTextDetailed } from "../src/utils/json-patch/index.js"
 import {
   makeEditImpl,
   makeNotebookFileService,
@@ -255,7 +255,7 @@ const measureLargeOutput = (): { ms: number; rssDeltaMb: number } => {
 }
 
 const measureUnicodeEscape = (): { ms: number; rssDeltaMb: number } => {
-  const { formatJsonValue } = require("../src/utils/json-patch.js") as {
+  const { formatJsonValue } = require("../src/utils/json-patch/index.js") as {
     formatJsonValue: (
       value: unknown,
       style: Record<string, unknown>,
@@ -285,7 +285,7 @@ const measureUnicodeEscape = (): { ms: number; rssDeltaMb: number } => {
 }
 
 const measureObjectHeavyPatch = (): { ms: number; rssDeltaMb: number } => {
-  const { patchJsonTextDetailed } = require("../src/utils/json-patch.js") as {
+  const { patchJsonTextDetailed } = require("../src/utils/json-patch/index.js") as {
     patchJsonTextDetailed: (
       text: string,
       next: unknown,
@@ -372,7 +372,7 @@ const measurePatchAllocation = (): { ok: boolean; line: string } => {
 }
 
 const measureCompactPatchScaling = (): { ms: number; ratio: number } => {
-  const { patchJsonTextDetailed } = require("../src/utils/json-patch.js") as {
+  const { patchJsonTextDetailed } = require("../src/utils/json-patch/index.js") as {
     patchJsonTextDetailed: (
       text: string,
       next: unknown,

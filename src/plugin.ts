@@ -23,14 +23,14 @@ import {
 import { capDiagnosticMetadata } from "./utils/metadata.js"
 import { PermissionDeniedError } from "./domain/errors.js"
 import { sanitizeErrorText } from "./utils/markdown-safe.js"
-import { clearReadIdentities } from "./utils/read-identity.js"
+import { clearReadIdentities } from "./utils/fs/read-identity.js"
 import {
   cleanupVirtualDocuments,
   hasMaterializedDocument,
   materializedPath,
   refreshMaterializedDocument,
   sidecarLeasePath
-} from "./virtual-materialize.js"
+} from "./virtual-materialize/index.js"
 import { NotebookRpc } from "./rpc.js"
 import {
   bestEffort,

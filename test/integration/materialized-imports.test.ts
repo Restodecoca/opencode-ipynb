@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
-import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
+import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
 
 const pyright =
   spawnSync("pyright", ["--version"], { encoding: "utf8" }).status === 0

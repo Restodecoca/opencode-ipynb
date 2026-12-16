@@ -10,7 +10,7 @@ import { registerV2Tools, resolveSessionLocation, toV2Result, toV2Tool, type V2T
 import { tool, type ToolContext } from "../../src/tool.js"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
-import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
+import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 
 const TOOL_NAMES = [

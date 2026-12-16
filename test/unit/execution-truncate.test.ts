@@ -5,7 +5,7 @@ import {
   truncateCellSummary,
   truncateRunResponse,
   cellSummaryChars
-} from "../../src/services/NotebookExecutionService.js"
+} from "../../src/services/execution/NotebookExecutionService.js"
 import { MAX_RUN_RESPONSE_CHARS } from "../../src/utils/limits.js"
 import type { RunResponse, CellExecutionSummary } from "../../src/domain/execution.js"
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { expandMarkdownAttachments } from "../../src/format/attachments.js"
+import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
 
 interface SpecExample {
   readonly markdown: string

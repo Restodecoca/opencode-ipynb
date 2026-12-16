@@ -17,7 +17,7 @@ import {
   openPinnedDirectoryNative,
   writeFileAtRootNative,
   type NativePinnedDirectory
-} from "./utils/native-fs.js"
+} from "./utils/fs/native-fs.js"
 
 export {
   ShellCommandError,

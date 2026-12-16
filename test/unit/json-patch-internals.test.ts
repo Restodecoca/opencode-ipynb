@@ -4,8 +4,8 @@ import {
   JsonValueError,
   MAX_JSON_DEPTH,
   isPlainObject
-} from "../../src/utils/json-patch-model.js"
-import { canonicalJson, jsonEqual } from "../../src/utils/json-patch-equal.js"
+} from "../../src/utils/json-patch/model.js"
+import { canonicalJson, jsonEqual } from "../../src/utils/json-patch/equal.js"
 import {
   childIndentForArray,
   childIndentForObject,
@@ -14,19 +14,19 @@ import {
   formatValue,
   isMultiline,
   jsonDepth
-} from "../../src/utils/json-patch-format.js"
+} from "../../src/utils/json-patch/format.js"
 import {
   parseJsonDocument,
   parseLosslessJson,
   parseNode
-} from "../../src/utils/json-patch-parse.js"
+} from "../../src/utils/json-patch/parse.js"
 import type {
   ArrayNode,
   JsonNode,
   JsonTextStyle,
   Layout,
   ObjectNode
-} from "../../src/utils/json-patch-model.js"
+} from "../../src/utils/json-patch/model.js"
 
 const STYLE: JsonTextStyle = {
   unit: " ",

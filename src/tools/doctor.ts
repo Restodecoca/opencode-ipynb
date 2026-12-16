@@ -4,14 +4,14 @@ import { rethrowPermissionDenied, runToolEffect, tool } from "../tool.js"
 import type { ToolContext } from "../tool.js"
 import { buildServices } from "../services/index.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
-import { pythonInterpreterResources } from "../services/PythonService.js"
+import { pythonInterpreterResources } from "../services/python/PythonService.js"
 import {
   sanitizeErrorText,
   sanitizeInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
-import { resolveContainmentMode } from "../utils/process-containment.js"
+import { resolveContainmentMode } from "../utils/process/process-containment.js"
 
 const args = {
   includeSuggestions: z

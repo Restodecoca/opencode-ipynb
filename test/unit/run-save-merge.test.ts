@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import {
   mergeExecutedOutputs,
   type MergeShapeInputs
-} from "../../src/services/NotebookExecutionService.js"
+} from "../../src/services/execution/NotebookExecutionService.js"
 import type { CellRaw, CodeCellRaw } from "../../src/domain/cell.js"
 import type { CellExecutionSummary } from "../../src/domain/execution.js"
 import { cpuMsSince } from "../helpers.js"

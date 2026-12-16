@@ -7,7 +7,7 @@ import {
   safeParseJson,
   stringifyNotebook
 } from "../../src/utils/json.js"
-import { JsonPatchFailure } from "../../src/utils/json-patch.js"
+import { JsonPatchFailure } from "../../src/utils/json-patch/index.js"
 
 describe("safeParseJson", () => {
   it("parses valid JSON", async () => {

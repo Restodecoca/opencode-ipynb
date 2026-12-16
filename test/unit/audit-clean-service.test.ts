@@ -5,8 +5,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import type { ToolContext } from "../../src/tool.js"
 import { makeCleanImpl } from "../../src/services/NotebookCleanService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { makePathService } from "../../src/services/PathService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
 
 const context = (directory: string): ToolContext =>

@@ -7,8 +7,8 @@ import {
   recordPermissionAlias,
   resolveDeepReal
 } from "../services/PermissionService.js"
-import { isMissingPathError } from "../utils/fs-errors.js"
-import { recordReadIdentity } from "../utils/read-identity.js"
+import { isMissingPathError } from "../utils/fs/fs-errors.js"
+import { recordReadIdentity } from "../utils/fs/read-identity.js"
 import { warningFrom } from "../utils/warnings.js"
 
 export const assertReadPermission = async (

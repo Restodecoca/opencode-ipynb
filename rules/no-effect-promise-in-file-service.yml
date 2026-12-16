@@ -3,6 +3,6 @@ language: TypeScript
 severity: error
 message: Use Effect.tryPromise so a rejecting read becomes a typed NotebookValidationError instead of a defect.
 files:
-  - src/services/NotebookFileService.ts
+  - src/services/notebook-file/NotebookFileService.ts
 rule:
   pattern: Effect.promise($$$ARGS)

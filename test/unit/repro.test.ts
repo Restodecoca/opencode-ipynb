@@ -4,11 +4,11 @@ import * as path from "node:path"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import { Effect } from "effect"
-import { makePathService } from "../../src/services/PathService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { makePythonService } from "../../src/services/PythonService.js"
-import { makeExecutionImpl } from "../../src/services/NotebookExecutionService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { makePythonService } from "../../src/services/python/PythonService.js"
+import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
 import {
   detectFilesystemReads,
   detectRandomSeeds,

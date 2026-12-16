@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
 import * as os from "node:os"
 import * as path from "node:path"
-import { isMissingPathError } from "./utils/fs-errors.js"
-import { realpathSyncOrUndefined } from "./utils/fs-probe.js"
+import { isMissingPathError } from "./utils/fs/fs-errors.js"
+import { realpathSyncOrUndefined } from "./utils/fs/fs-probe.js"
 import {
   openPinnedDirectoryNative,
   type NativeStat
-} from "./utils/native-fs.js"
+} from "./utils/fs/native-fs.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
 export const DIAGNOSTIC_TEMP_PATTERN =

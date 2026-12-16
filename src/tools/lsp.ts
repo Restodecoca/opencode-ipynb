@@ -21,13 +21,13 @@ import {
   materializeVirtualDocument,
   materializedPath,
   sidecarLeasePath
-} from "../virtual-materialize.js"
+} from "../virtual-materialize/index.js"
 import { probePythonPath } from "../plugin-options.js"
 import { resolveToolOptions } from "./_resolveOptions.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
-import { isRegularFile } from "../utils/fs-probe.js"
+import { isRegularFile } from "../utils/fs/fs-probe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
 import { capDiagnosticMetadata } from "../utils/metadata.js"
 

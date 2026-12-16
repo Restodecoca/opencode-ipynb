@@ -7,7 +7,7 @@ import {
   jsonEqual,
   patchJsonTextDetailed,
   type JsonTextStyle
-} from "../../src/utils/json-patch.js"
+} from "../../src/utils/json-patch/index.js"
 
 const literal = `{
  "cells": [

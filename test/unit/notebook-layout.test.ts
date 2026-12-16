@@ -14,8 +14,8 @@ import {
 } from "../../src/services/index.js"
 import { splitSourceLines } from "../../src/domain/notebook.js"
 import { detectNotebookFormat, stringifyNotebook } from "../../src/utils/json.js"
-import type { KernelManagerShape } from "../../src/services/KernelManager.js"
-import type { PythonServiceShape } from "../../src/services/PythonService.js"
+import type { KernelManagerShape } from "../../src/services/kernel/KernelManager.js"
+import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
 import { cpuMsSince } from "../helpers.js"
 
@@ -893,7 +893,7 @@ describe("key insertions and empty arrays stay spliceable", () => {
   }
 
   it("inserts several new keys into an empty object", async () => {
-    const { patchJsonText } = await import("../../src/utils/json-patch.js")
+    const { patchJsonText } = await import("../../src/utils/json-patch/index.js")
     for (const next of [{ a: 1 }, { a: 1, b: 2 }, { a: 1, b: 2, c: 3 }]) {
       const text = `{\n "m": {}\n}\n`
       const out = patchJsonText(text, { m: next }, { style })
@@ -904,7 +904,7 @@ describe("key insertions and empty arrays stay spliceable", () => {
   })
 
   it("inserts a new key before and after existing keys", async () => {
-    const { patchJsonText } = await import("../../src/utils/json-patch.js")
+    const { patchJsonText } = await import("../../src/utils/json-patch/index.js")
     const text = `{\n "m": {\n  "x": 0\n }\n}\n`
     const out = patchJsonText(text, { m: { a: 1, x: 0, z: 2 } }, { style })
     expect(out).toBeDefined()
@@ -914,7 +914,7 @@ describe("key insertions and empty arrays stay spliceable", () => {
   })
 
   it("expands a previously empty array into nbformat layout", async () => {
-    const { patchJsonText } = await import("../../src/utils/json-patch.js")
+    const { patchJsonText } = await import("../../src/utils/json-patch/index.js")
     const text = `{\n "cells": [\n  {\n   "cell_type": "code",\n   "outputs": [],\n   "source": [\n    "print(1)"\n   ]\n  }\n ],\n "nbformat": 4\n}\n`
     const next = JSON.parse(text) as {
       cells: Array<{ outputs: unknown[] }>
@@ -1059,7 +1059,7 @@ describe("numeric literals survive reordering", () => {
 
 describe("format detection edge cases", () => {
   it("does not conflate an empty object with an empty array", async () => {
-    const { jsonEqual } = await import("../../src/utils/json-patch.js")
+    const { jsonEqual } = await import("../../src/utils/json-patch/index.js")
     expect(jsonEqual({}, [])).toBe(false)
     expect(jsonEqual([], {})).toBe(false)
     expect(jsonEqual([], [])).toBe(true)
@@ -1068,7 +1068,7 @@ describe("format detection edge cases", () => {
   })
 
   it("patches an empty array into an empty object", async () => {
-    const { patchJsonText } = await import("../../src/utils/json-patch.js")
+    const { patchJsonText } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,

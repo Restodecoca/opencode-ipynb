@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { detectNotebookFormat } from "../../src/utils/json.js"
 
 const run = async <A, E>(effect: Effect.Effect<A, E>) =>

@@ -7,16 +7,16 @@ import {
   PathOutsideWorktreeError,
   PermissionDeniedError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape, WriteMode } from "./NotebookFileService.js"
+import type { NotebookFileServiceShape, WriteMode } from "./notebook-file/NotebookFileService.js"
 import type { PermissionServiceShape } from "./PermissionService.js"
-import type { PathServiceShape } from "./PathService.js"
+import type { PathServiceShape } from "./path/PathService.js"
 import { type PatchFailureReason } from "../utils/json.js"
-import { isMissingPathError } from "../utils/fs-errors.js"
+import { isMissingPathError } from "../utils/fs/fs-errors.js"
 import { hasIpynbExtension } from "../utils/paths.js"
 import {
   buildNotebook,
   type CreateCellSpec
-} from "../format/notebook-build.js"
+} from "../format/notebook/build.js"
 
 export interface CreateOptions {
   readonly cells: ReadonlyArray<CreateCellSpec>

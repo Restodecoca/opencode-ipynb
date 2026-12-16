@@ -4,7 +4,7 @@ import {
   clearReadIdentities,
   consumeReadIdentity,
   recordReadIdentity
-} from "../../src/utils/read-identity.js"
+} from "../../src/utils/fs/read-identity.js"
 import {
   clearPermissionAliases,
   permissionAliases,

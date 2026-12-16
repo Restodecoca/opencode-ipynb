@@ -14,7 +14,7 @@ import type { CellRaw } from "../domain/cell.js"
 import type { NotebookRaw } from "../domain/notebook.js"
 import { analyzeExecutionOrder } from "../utils/execution-order.js"
 import type { ToolAttachment } from "../tool.js"
-import { MAX_JSON_DEPTH } from "../utils/json-patch.js"
+import { MAX_JSON_DEPTH } from "../utils/json-patch/index.js"
 
 export interface OutputFormatOptions {
   readonly includeImages: boolean

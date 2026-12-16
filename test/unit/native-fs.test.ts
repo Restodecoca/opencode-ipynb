@@ -7,7 +7,7 @@ import {
   openPinnedDirectoryNative,
   resolveNativeTarget,
   writeFileAtRootNative
-} from "../../src/utils/native-fs.js"
+} from "../../src/utils/fs/native-fs.js"
 import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 
 const withTemp = async (fn: (dir: string) => Promise<void>): Promise<void> => {

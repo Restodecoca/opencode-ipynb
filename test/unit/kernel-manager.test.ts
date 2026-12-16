@@ -3,8 +3,8 @@ import * as path from "node:path"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import { Effect } from "effect"
-import { makeKernelManager, killPidTree } from "../../src/services/KernelManager.js"
-import * as containment from "../../src/utils/process-containment.js"
+import { makeKernelManager, killPidTree } from "../../src/services/kernel/KernelManager.js"
+import * as containment from "../../src/utils/process/process-containment.js"
 import { pythonHas } from "../helpers.js"
 
 const HELPER = path.resolve("python", "ipynb_runner.py")

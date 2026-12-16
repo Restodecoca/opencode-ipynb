@@ -11,7 +11,7 @@ import {
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
-import { pythonInterpreterResources } from "../services/PythonService.js"
+import { pythonInterpreterResources } from "../services/python/PythonService.js"
 import { MAX_DIAGNOSTICS_METADATA } from "../utils/limits.js"
 import type { WarningSink } from "../utils/warnings.js"
 

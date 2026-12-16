@@ -1,4 +1,4 @@
-import { expandMarkdownAttachments } from "../src/format/attachments.js"
+import { expandMarkdownAttachments } from "../src/format/attachments/index.js"
 import { rewriteNotebookTextDetailed, DEFAULT_NOTEBOOK_FORMAT } from "../src/utils/json.js"
 
 const ms = (started: bigint): number => Number(Bun.nanoseconds() - started) / 1e6

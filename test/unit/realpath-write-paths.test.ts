@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 
 const notebook = (source: string): string =>
   `${JSON.stringify(

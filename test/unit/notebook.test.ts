@@ -299,7 +299,7 @@ describe("NotebookSchema validation", () => {
       JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 })
     )
     try {
-      const { realpathWithRetry } = await import("../../src/utils/realpath.js")
+      const { realpathWithRetry } = await import("../../src/utils/fs/realpath.js")
       // Windows spells one file several ways (8.3 short names such as
       // RUNNER~1) and the two resolution APIs disagree there, so compare what
       // the path denotes instead of how it is spelled: a resolution that

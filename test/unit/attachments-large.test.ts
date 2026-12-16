@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { boundedSource } from "../../src/format/attachments-bound.js"
-import { expandMarkdownAttachments } from "../../src/format/attachments.js"
+import { boundedSource } from "../../src/format/attachments/bound.js"
+import { expandMarkdownAttachments } from "../../src/format/attachments/index.js"
 import { cpuMsSince } from "../helpers.js"
 
 const resolve = (name: string): string => `resolved:${name}`

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { JsonPatchFailure } from "../../src/utils/json-patch-failure.js"
+import { JsonPatchFailure } from "../../src/utils/json-patch/failure.js"
 
 describe("JsonPatchFailure", () => {
   it("formats a reason-only message and preserves the failure metadata", () => {

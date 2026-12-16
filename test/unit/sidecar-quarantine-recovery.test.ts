@@ -4,8 +4,8 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
-import { cleanupVirtualDocuments } from "../../src/virtual-materialize.js"
-import { contentHash } from "../../src/virtual-materialize-sidecar.js"
+import { cleanupVirtualDocuments } from "../../src/virtual-materialize/index.js"
+import { contentHash } from "../../src/virtual-materialize/sidecar.js"
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..")
 
@@ -74,7 +74,7 @@ describe("sidecar quarantine crash recovery", () => {
     await withTemp(async (dir) => {
       const file = path.join(dir, "nav.ipynb")
       fs.writeFileSync(file, "{}")
-      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
       const lspModule = path.join(repoRoot, "src", "lsp.ts")
       const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
       const script = `
@@ -129,7 +129,7 @@ ${crashHook(`await cleanupVirtualDocuments(${JSON.stringify(dir)})`)}
           sidecars: [{ path: sidecarName, hash: contentHash("stale body") }]
         })
       )
-      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
       const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
       const script = `
 import { cleanupVirtualDocuments } from ${JSON.stringify(virtualModule)}
@@ -164,7 +164,7 @@ ${crashHook(`await cleanupVirtualDocuments(${JSON.stringify(dir)})`)}
       fs.mkdirSync(sub)
       const file = path.join(sub, "nav.ipynb")
       fs.writeFileSync(file, "{}")
-      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
       const lspModule = path.join(repoRoot, "src", "lsp.ts")
       const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
       const script = `
@@ -206,7 +206,7 @@ await cleanupVirtualDocuments(${JSON.stringify(root)})
       fs.mkdirSync(sub)
       const file = path.join(sub, "nav.ipynb")
       fs.writeFileSync(file, "{}")
-      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
       const lspModule = path.join(repoRoot, "src", "lsp.ts")
       const hooksModule = path.join(repoRoot, "test", "native-fs-hooks.ts")
       const script = `
@@ -257,7 +257,7 @@ await cleanupVirtualDocuments(${JSON.stringify(root)})
     await withTemp(async (dir) => {
       const file = path.join(dir, "nav.ipynb")
       const document = buildNotebookVirtualDocument(notebook, { filePath: file })
-      const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+      const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
       const script = `
 import { materializeVirtualDocument, cleanupVirtualDocuments } from ${JSON.stringify(virtualModule)}
 import { buildNotebookVirtualDocument } from ${JSON.stringify(path.join(repoRoot, "src", "lsp.ts"))}

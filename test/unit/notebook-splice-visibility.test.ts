@@ -221,7 +221,7 @@ describe("write mode is observable", () => {
   })
 
   it("surfaces a fallback reason from the patcher", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -236,7 +236,7 @@ describe("write mode is observable", () => {
   })
 
   it("patches an inline object whose every key is replaced", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -250,7 +250,7 @@ describe("write mode is observable", () => {
   })
 
   it("patches a multiline object whose every key is replaced", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -264,7 +264,7 @@ describe("write mode is observable", () => {
   })
 
   it("keeps sibling bytes when a nested object replaces every key", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -293,7 +293,7 @@ describe("write mode is observable", () => {
   })
 
   it("anchors an added key before the first surviving key that sorts after it", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -315,7 +315,7 @@ describe("write mode is observable", () => {
   })
 
   it("keeps an added container value inline when its object is inline", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,
@@ -340,7 +340,7 @@ describe("write mode is observable", () => {
   })
 
   it("keeps an added container value multiline when its object is multiline", async () => {
-    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch.js")
+    const { patchJsonTextDetailed } = await import("../../src/utils/json-patch/index.js")
     const style = {
       unit: " ",
       newline: "\n" as const,

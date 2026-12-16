@@ -1,6 +1,6 @@
 import { spyOn } from "bun:test"
-import * as nativeFs from "../src/utils/native-fs.js"
-import type { NativePinnedDirectory } from "../src/utils/native-fs.js"
+import * as nativeFs from "../src/utils/fs/native-fs.js"
+import type { NativePinnedDirectory } from "../src/utils/fs/native-fs.js"
 
 export interface PinnedDirHooks {
   readonly stat?: (dir: NativePinnedDirectory, name: string) => unknown

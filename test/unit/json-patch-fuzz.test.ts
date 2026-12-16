@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { patchJsonTextDetailed } from "../../src/utils/json-patch.js"
-import type { JsonTextStyle } from "../../src/utils/json-patch.js"
+import { patchJsonTextDetailed } from "../../src/utils/json-patch/index.js"
+import type { JsonTextStyle } from "../../src/utils/json-patch/index.js"
 
 const mulberry32 = (seed: number): (() => number) => {
   let state = seed >>> 0

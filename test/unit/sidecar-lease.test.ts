@@ -14,8 +14,8 @@ import {
   resolveLeaseSidecarPath,
   syncScopeLease,
   writeOwnedLease
-} from "../../src/virtual-materialize-lease.js"
-import { activeSidecars, contentHash } from "../../src/virtual-materialize-sidecar.js"
+} from "../../src/virtual-materialize/lease.js"
+import { activeSidecars, contentHash } from "../../src/virtual-materialize/sidecar.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const withTemp = async (fn: (dir: string) => Promise<void>): Promise<void> => {

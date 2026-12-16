@@ -1,4 +1,4 @@
-import { patchJsonTextDetailed } from "../src/utils/json-patch.js"
+import { patchJsonTextDetailed } from "../src/utils/json-patch/index.js"
 
 interface Sample {
   readonly heapDeltaMb: number

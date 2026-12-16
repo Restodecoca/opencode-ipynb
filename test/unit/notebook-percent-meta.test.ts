@@ -4,7 +4,7 @@ import {
   parsePercentMetadataObject,
   setMetadataLiteral,
   setMetadataPath
-} from "../../src/format/notebook-percent-meta.js"
+} from "../../src/format/notebook/percent-meta.js"
 
 describe("notebook percent metadata setters", () => {
   it("rejects forbidden keys in literal and path setters", () => {

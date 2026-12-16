@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { applyEdits, patchJsonTextDetailed, type JsonTextStyle } from "../../src/utils/json-patch.js"
+import { applyEdits, patchJsonTextDetailed, type JsonTextStyle } from "../../src/utils/json-patch/index.js"
 
 describe("applyEdits", () => {
   it("splices non-overlapping edits in sorted order even when given unsorted", () => {

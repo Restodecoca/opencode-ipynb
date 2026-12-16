@@ -8,19 +8,19 @@ import {
   buildPersistedOutputs,
   makeExecutionImpl,
   truncateText
-} from "../../src/services/NotebookExecutionService.js"
-import { makePathService, type PathServiceShape } from "../../src/services/PathService.js"
+} from "../../src/services/execution/NotebookExecutionService.js"
+import { makePathService, type PathServiceShape } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import {
   makePythonService,
   type PythonServiceShape
-} from "../../src/services/PythonService.js"
+} from "../../src/services/python/PythonService.js"
 import {
   makeKernelManager,
   type KernelManagerShape,
   type KernelRuntimeOptions
-} from "../../src/services/KernelManager.js"
+} from "../../src/services/kernel/KernelManager.js"
 import { runRepro } from "../../src/tools/repro.js"
 import { run as runKernel } from "../../src/tools/kernel.js"
 import { buildServices } from "../../src/services/index.js"
@@ -146,7 +146,7 @@ describe("Services > ensureInsideWorktree is enforced when allowOutsideWorktree 
     const outside = path.join(dir, "..", "..", "evil.ipynb")
     try {
       const { pathSvc, fileSvc, permSvc } = makeServices(dir)
-      const { makeEditImpl } = await import("../../src/services/NotebookEditService.js")
+      const { makeEditImpl } = await import("../../src/services/notebook-edit/NotebookEditService.js")
       const edit = makeEditImpl(pathSvc, fileSvc, permSvc)
       const exit = await Effect.runPromiseExit(
         edit.editCell(outside, { cellIndex: 0, source: "x = 1" })
@@ -220,7 +220,7 @@ describe("Services > ensureInsideWorktree is enforced when allowOutsideWorktree 
     const outside = path.join(dir, "..", "..", "evil.ipynb")
     try {
       const { pathSvc, fileSvc, permSvc } = makeServices(dir)
-      const { makeOutputImpl } = await import("../../src/services/NotebookOutputService.js")
+      const { makeOutputImpl } = await import("../../src/services/notebook-output/NotebookOutputService.js")
       const out = makeOutputImpl(pathSvc, fileSvc, permSvc)
       const exit = await Effect.runPromiseExit(out.listOutputs(outside))
       if (exit._tag === "Failure") {

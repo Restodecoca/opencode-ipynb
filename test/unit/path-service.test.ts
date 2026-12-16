@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makePathService } from "../../src/services/PathService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")

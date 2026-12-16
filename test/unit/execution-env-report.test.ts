@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as path from "node:path"
-import { makePathService } from "../../src/services/PathService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { makeReportEnv } from "../../src/services/execution-env-report.js"
-import type { PythonServiceShape } from "../../src/services/PythonService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { makeReportEnv } from "../../src/services/execution/execution-env-report.js"
+import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 
 const FIXTURES = path.resolve("test", "fixtures")
 

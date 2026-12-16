@@ -1,10 +1,10 @@
 import * as path from "node:path"
-import { isMissingPathError } from "./utils/fs-errors.js"
+import { isMissingPathError } from "./utils/fs/fs-errors.js"
 import {
   openPinnedDirectoryNative,
   type NativePinnedDirectory,
   type NativeStat
-} from "./utils/native-fs.js"
+} from "./utils/fs/native-fs.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
 export const WRITE_TEMP_FILE = /^\..+\.[0-9]+\.[0-9a-f]{16}\.tmp$/

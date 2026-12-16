@@ -175,10 +175,10 @@ read `process.env` for options inside tools/services.
 ## Mutation testing
 
 - `stryker.config.json` mutates `src/utils/execution-order.ts`,
-  `src/utils/paths.ts`, `src/utils/fs-errors.ts`,
-  `src/utils/json-patch-failure.ts`, `src/utils/json-patch-model.ts`,
-  `src/utils/json-patch-parse.ts`, `src/utils/json-patch-equal.ts`,
-  `src/utils/json-patch-format.ts`, `src/utils/truncate.ts`, and
+  `src/utils/paths.ts`, `src/utils/fs/fs-errors.ts`,
+  `src/utils/json-patch/failure.ts`, `src/utils/json-patch/model.ts`,
+  `src/utils/json-patch/parse.ts`, `src/utils/json-patch/equal.ts`,
+  `src/utils/json-patch/format.ts`, `src/utils/truncate.ts`, and
   `src/utils/markdown-safe.ts` with focused tests in
   `test/unit/execution-order.test.ts`, `paths.test.ts`, `fs-errors.test.ts`,
   `json-patch-failure.test.ts`, `json-patch-internals.test.ts`,
@@ -303,7 +303,7 @@ scans the whole source with an empty allowlist, including non-empty `catch`
 blocks as well as empty catches and silent `.catch(() => ...)` chains, so a
 new swallowed failure fails the suite. Expected filesystem negative probes use
 `isRegularFile`, `isExecutableFile`, and `realpathSyncOrUndefined` from
-`src/utils/fs-probe.ts`: missing paths return `false`/`undefined`, while
+`src/utils/fs/fs-probe.ts`: missing paths return `false`/`undefined`, while
 unexpected errors propagate. Helper recovery paths (missing `pip`, cleanup
 failures, process enumeration) write an `opencode-ipynb helper:` line to
 stderr, which `src/utils/helper-warnings.ts` forwards to the active warning

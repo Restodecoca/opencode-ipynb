@@ -1,8 +1,8 @@
 import { z } from "zod"
 import * as fs from "node:fs"
 import * as path from "node:path"
-import { isMissingPathError, isPermissionError } from "./utils/fs-errors.js"
-import { isExecutableFile } from "./utils/fs-probe.js"
+import { isMissingPathError, isPermissionError } from "./utils/fs/fs-errors.js"
+import { isExecutableFile } from "./utils/fs/fs-probe.js"
 import {
   DEFAULT_WARM_KERNEL_IDLE_TIMEOUT_MS,
   DEFAULT_WARM_KERNEL_MAX_KERNELS

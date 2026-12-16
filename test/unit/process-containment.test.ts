@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import { spawn } from "node:child_process"
-import { resolveContainedCommand, resolveContainmentMode } from "../../src/utils/process-containment.js"
-import { killProcessTree } from "../../src/utils/process-tree.js"
+import { resolveContainedCommand, resolveContainmentMode } from "../../src/utils/process/process-containment.js"
+import { killProcessTree } from "../../src/utils/process/process-tree.js"
 
 const linuxContainmentMode =
   process.platform === "linux" ? await resolveContainmentMode() : "none"

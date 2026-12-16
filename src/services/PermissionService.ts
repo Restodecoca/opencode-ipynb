@@ -3,7 +3,7 @@ import { promises as fsp } from "node:fs"
 import * as path from "node:path"
 import type { ToolContext } from "../tool.js"
 import { PermissionDeniedError } from "../domain/errors.js"
-import { isMissingPathError } from "../utils/fs-errors.js"
+import { isMissingPathError } from "../utils/fs/fs-errors.js"
 import { pathInside } from "../utils/paths.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
 

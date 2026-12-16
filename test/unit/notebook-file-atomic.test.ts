@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { NotebookSchema, type NotebookRaw } from "../../src/domain/notebook.js"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 

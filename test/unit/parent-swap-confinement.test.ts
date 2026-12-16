@@ -4,9 +4,9 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
-import { makeNotebookFileService } from "../../src/services/NotebookFileService.js"
-import { materializeVirtualDocument } from "../../src/virtual-materialize.js"
-import { makePathService } from "../../src/services/PathService.js"
+import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const fsp = fs.promises

@@ -7,9 +7,9 @@ import {
   PathOutsideWorktreeError,
   PermissionDeniedError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape } from "./NotebookFileService.js"
+import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
 import { assertRevisionUnchanged, contentHash, pinRealPath } from "./revision.js"
-import type { PathServiceShape } from "./PathService.js"
+import type { PathServiceShape } from "./path/PathService.js"
 import {
   type PermissionServiceShape
 } from "./PermissionService.js"

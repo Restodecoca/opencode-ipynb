@@ -223,7 +223,7 @@ describe("coverage gate", () => {
     const result = check(
       lcov(
         sourceRows((file) =>
-          file === "src/services/PathService.ts" ? { lf: 100, lh: 12 } : {}
+          file === "src/services/path/PathService.ts" ? { lf: 100, lh: 12 } : {}
         )
       )
     )
@@ -671,7 +671,7 @@ describe("CI release gates", () => {
       fs.mkdirSync(distDir, { recursive: true })
       fs.writeFileSync(path.join(packageRoot, "package.json"), JSON.stringify({ name: "opencode-ipynb" }))
       const modulePath = path.join(distDir, "native-fs-addon.ts")
-      fs.copyFileSync(path.join(root, "src", "utils", "native-fs-addon.ts"), modulePath)
+      fs.copyFileSync(path.join(root, "src", "utils", "fs", "native-fs-addon.ts"), modulePath)
       const tag =
         process.platform === "darwin"
           ? "darwin"

@@ -7,11 +7,11 @@ import {
   PathOutsideWorktreeError,
   PermissionDeniedError
 } from "../domain/errors.js"
-import type { NotebookFileServiceShape } from "./NotebookFileService.js"
-import type { PathServiceShape } from "./PathService.js"
+import type { NotebookFileServiceShape } from "./notebook-file/NotebookFileService.js"
+import type { PathServiceShape } from "./path/PathService.js"
 import type { NotebookCreateServiceShape } from "./NotebookCreateService.js"
 import { type PatchFailureReason, type WriteMode } from "../utils/json.js"
-import { parsePercentNotebook } from "../format/notebook.js"
+import { parsePercentNotebook } from "../format/notebook/index.js"
 import { hasIpynbExtension } from "../utils/paths.js"
 
 export type ImportFormat = "percent"

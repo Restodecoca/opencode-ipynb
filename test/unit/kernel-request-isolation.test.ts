@@ -4,7 +4,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
-import { makeKernelManager } from "../../src/services/KernelManager.js"
+import { makeKernelManager } from "../../src/services/kernel/KernelManager.js"
 
 const notebook = (source: string): string =>
   JSON.stringify({

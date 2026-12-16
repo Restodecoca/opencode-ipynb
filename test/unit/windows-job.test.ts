@@ -5,10 +5,10 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
-import { nativeFileSystem } from "../../src/utils/native-fs-addon.js"
-import * as addonModule from "../../src/utils/native-fs-addon.js"
-import * as windowsModule from "../../src/utils/windows.js"
-import * as windowsJobModule from "../../src/utils/windows-job.js"
+import { nativeFileSystem } from "../../src/utils/fs/native-fs-addon.js"
+import * as addonModule from "../../src/utils/fs/native-fs-addon.js"
+import * as windowsModule from "../../src/utils/process/windows.js"
+import * as windowsJobModule from "../../src/utils/process/windows-job.js"
 import {
   attachWindowsJob,
   discardWindowsJob,
@@ -17,10 +17,10 @@ import {
   windowsJobEnvironment,
   WINDOWS_JOB_NAME_ENV,
   type WindowsJobAddon
-} from "../../src/utils/windows-job.js"
-import { killProcessTree } from "../../src/utils/process-tree.js"
-import { spawnKernelProcess } from "../../src/services/kernel-process.js"
-import { runPython } from "../../src/services/execution-one-shot.js"
+} from "../../src/utils/process/windows-job.js"
+import { killProcessTree } from "../../src/utils/process/process-tree.js"
+import { spawnKernelProcess } from "../../src/services/kernel/kernel-process.js"
+import { runPython } from "../../src/services/execution/execution-one-shot.js"
 import { makeWarningSink, type Warning } from "../../src/utils/warnings.js"
 
 interface FakeProc extends EventEmitter {

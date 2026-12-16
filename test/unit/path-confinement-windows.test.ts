@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import * as os from "node:os"
 import { Effect } from "effect"
-import { makePathService } from "../../src/services/PathService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { absoluteDriveRoot } from "../../src/utils/paths.js"
 
 describe("absoluteDriveRoot", () => {

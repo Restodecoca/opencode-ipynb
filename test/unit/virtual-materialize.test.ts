@@ -12,10 +12,10 @@ import {
   materializeVirtualDocument,
   materializedPath,
   refreshMaterializedDocument
-} from "../../src/virtual-materialize.js"
+} from "../../src/virtual-materialize/index.js"
 import { setPinnedDirHooks } from "../native-fs-hooks.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
-import { contentHash } from "../../src/virtual-materialize-sidecar.js"
+import { contentHash } from "../../src/virtual-materialize/sidecar.js"
 import { samePhysicalPath } from "../helpers.js"
 
 const notebook = {
@@ -797,7 +797,7 @@ describe("virtual notebook materialization", () => {
 
   const repoRoot = path.resolve(import.meta.dir, "..", "..")
   const materializeScript = (dir: string, file: string): string => {
-    const virtualModule = path.join(repoRoot, "src", "virtual-materialize.ts")
+    const virtualModule = path.join(repoRoot, "src", "virtual-materialize", "index.ts")
     const lspModule = path.join(repoRoot, "src", "lsp.ts")
     return `
 import { materializeVirtualDocument } from ${JSON.stringify(virtualModule)}
