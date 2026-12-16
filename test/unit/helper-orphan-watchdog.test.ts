@@ -1,11 +1,11 @@
 import { expect, it } from "bun:test"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, resolvePythonExecutable } from "../helpers.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 
 const helper = path.resolve("python", "ipynb_runner.py")
-const python = "python"
+const python = resolvePythonExecutable() ?? "python"
 
 const notebook = (source: string): string =>
   JSON.stringify({
@@ -61,17 +61,22 @@ describeIf(realHelperEnabled(), "parent death watchdog", () => {
     // The parent is a small shell that spawns the helper and then sleeps; killing
     // it reproduces a plugin crash while a cell is running.
     const driver = path.join(dir, "driver.sh")
+    const fifo = path.join(dir, "requests.fifo")
+    const requests = path.join(dir, "requests.ndjson")
     fs.writeFileSync(
       driver,
       `#!/bin/sh
-${JSON.stringify(python)} ${JSON.stringify(helper)} < ${JSON.stringify(path.join(dir, "requests.ndjson"))} > ${JSON.stringify(path.join(dir, "out.ndjson"))} 2>/dev/null &
+mkfifo ${JSON.stringify(fifo)}
+${JSON.stringify(python)} ${JSON.stringify(helper)} < ${JSON.stringify(fifo)} > ${JSON.stringify(path.join(dir, "out.ndjson"))} 2>/dev/null &
 echo $! > ${JSON.stringify(path.join(dir, "child.pid"))}
+exec 3> ${JSON.stringify(fifo)}
+cat ${JSON.stringify(requests)} >&3
 sleep 300
 `
     )
     fs.chmodSync(driver, 0o755)
     fs.writeFileSync(
-      path.join(dir, "requests.ndjson"),
+      requests,
       `${JSON.stringify({ mode: "serve", filePath: file, timeoutMs: 60_000 })}\n${JSON.stringify({
         id: 1,
         mode: "cell",
