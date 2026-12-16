@@ -68,6 +68,14 @@ const normalizeNativePath = (value: string): string => {
   return value
 }
 
+const assertNoNul = (value: string, label: string): void => {
+  if (value.includes("\u0000")) {
+    throw Object.assign(new Error(`${label} must not contain NUL bytes`), {
+      code: "EINVAL"
+    })
+  }
+}
+
 const relativeWithinRootMaybe = (
   rootPath: string,
   targetPath: string,
@@ -105,12 +113,25 @@ const relativeWithinRoot = (
 const relativeTarget = (rootPath: string, targetPath: string): string =>
   relativeWithinRoot(rootPath, targetPath, false)
 
-const tempNameFor = (base: string): string =>
-  `.${base}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`
+const tempNameFor = (base: string): string => {
+  const suffix = `.${process.pid}.${randomBytes(8).toString("hex")}.tmp`
+  const budget = 255 - 1 - Buffer.byteLength(suffix, "utf8")
+  let prefix = ""
+  let used = 0
+  for (const character of base) {
+    const size = Buffer.byteLength(character, "utf8")
+    if (used + size > budget) break
+    prefix += character
+    used += size
+  }
+  return `.${prefix}${suffix}`
+}
 
 export const writeFileAtRootNative = async (
   options: NativeWriteOptions
 ): Promise<NativeWriteResult> => {
+  assertNoNul(options.rootPath, "root path")
+  assertNoNul(options.targetPath, "target path")
   const nativeApi = nativeFileSystem()
   const lexicalRoot = normalizeNativePath(path.resolve(options.rootPath))
   const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
@@ -352,6 +373,8 @@ export const openPinnedDirectoryNative = async (
     readonly notify?: ((context: string, error: unknown) => void) | undefined
   }
 ): Promise<NativePinnedDirectory> => {
+  assertNoNul(rootPath, "root path")
+  assertNoNul(directoryPath, "directory path")
   const nativeApi = nativeFileSystem()
   const lexicalRoot = normalizeNativePath(path.resolve(rootPath))
   const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
@@ -378,10 +401,12 @@ export const openPinnedDirectoryNative = async (
     const pinned: NativePinnedDirectory = {
       dirPath: () => checkPinned(),
       stat: (name) => {
+        assertNoNul(name, "file name")
         checkPinned()
         return nativeApi.statAt(dirHandle, name)
       },
       read: (name, maxBytes) => {
+        assertNoNul(name, "file name")
         checkPinned()
         const fileHandle = nativeApi.openExistingAt(dirHandle, name)
         try {
@@ -391,14 +416,18 @@ export const openPinnedDirectoryNative = async (
         }
       },
       rename: (oldName, newName, replace) => {
+        assertNoNul(oldName, "old file name")
+        assertNoNul(newName, "new file name")
         checkPinned()
         nativeApi.renameAt(dirHandle, oldName, newName, replace)
       },
       unlink: (name) => {
+        assertNoNul(name, "file name")
         checkPinned()
         nativeApi.unlinkAt(dirHandle, name)
       },
       removeDir: (name) => {
+        assertNoNul(name, "file name")
         checkPinned()
         nativeApi.removeDirAt(dirHandle, name)
       },
@@ -407,6 +436,7 @@ export const openPinnedDirectoryNative = async (
         return nativeApi.listDir(dirHandle)
       },
       openDir: (name) => {
+        assertNoNul(name, "directory name")
         checkPinned()
         if (
           name.length === 0 ||
@@ -523,6 +553,7 @@ const isMissingError = (error: unknown): boolean => {
 }
 
 export const resolveNativeRoot = async (targetPath: string): Promise<string> => {
+  assertNoNul(targetPath, "target path")
   let cursor = path.dirname(path.resolve(targetPath))
   while (true) {
     const real = await fsp.realpath(cursor).catch((error: unknown) => {
@@ -541,6 +572,8 @@ export const resolveNativeTarget = async (
   targetPath: string,
   resolveFinal = true
 ): Promise<string> => {
+  assertNoNul(rootPath, "root path")
+  assertNoNul(targetPath, "target path")
   const realRoot = await fsp.realpath(rootPath)
   const candidate = path.resolve(targetPath)
   const resolved = await resolveWithAncestor(candidate, resolveFinal)

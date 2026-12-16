@@ -184,6 +184,18 @@ static napi_value make_handle(napi_env env, intptr_t handle) {
   return value;
 }
 
+static napi_value js_throw(napi_env env, const char *code, const char *message) {
+  napi_value code_value;
+  napi_value message_value;
+  napi_value error;
+  napi_create_string_utf8(env, code, NAPI_AUTO_LENGTH, &code_value);
+  napi_create_string_utf8(env, message, NAPI_AUTO_LENGTH, &message_value);
+  napi_create_error(env, code_value, message_value, &error);
+  napi_set_named_property(env, error, "code", code_value);
+  napi_throw(env, error);
+  return NULL;
+}
+
 static int get_string(napi_env env, napi_value value, char **out) {
   size_t length = 0;
   if (napi_get_value_string_utf8(env, value, NULL, 0, &length) != napi_ok) {
@@ -201,20 +213,14 @@ static int get_string(napi_env env, napi_value value, char **out) {
     napi_throw_type_error(env, NULL, "path must be a string");
     return 0;
   }
+  if (copied != length || memchr(buffer, '\0', copied) != NULL) {
+    free(buffer);
+    js_throw(env, "EINVAL", "strings must not contain NUL bytes");
+    return 0;
+  }
+  buffer[copied] = '\0';
   *out = buffer;
   return 1;
-}
-
-static napi_value js_throw(napi_env env, const char *code, const char *message) {
-  napi_value code_value;
-  napi_value message_value;
-  napi_value error;
-  napi_create_string_utf8(env, code, NAPI_AUTO_LENGTH, &code_value);
-  napi_create_string_utf8(env, message, NAPI_AUTO_LENGTH, &message_value);
-  napi_create_error(env, code_value, message_value, &error);
-  napi_set_named_property(env, error, "code", code_value);
-  napi_throw(env, error);
-  return NULL;
 }
 
 static void set_stat_property(napi_env env, napi_value object, const char *name, double value) {

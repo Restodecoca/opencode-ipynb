@@ -8,6 +8,7 @@ import {
   resolveNativeTarget,
   writeFileAtRootNative
 } from "../../src/utils/fs/native-fs.js"
+import { nativeFileSystem } from "../../src/utils/fs/native-fs-addon.js"
 import { MAX_NOTEBOOK_BYTES } from "../../src/utils/limits.js"
 
 const withTemp = async (fn: (dir: string) => Promise<void>): Promise<void> => {
@@ -204,6 +205,147 @@ describe("native filesystem writes", () => {
       expect(failure).toBeInstanceOf(Error)
       expect((failure as Error).message).toContain("stop before rename")
       expect(notified).toContain("removing the failed temp file")
+    })
+  })
+})
+
+const captureError = (action: () => unknown): unknown => {
+  try {
+    action()
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
+const captureAsyncError = async (
+  action: () => Promise<unknown>
+): Promise<unknown> => {
+  try {
+    await action()
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
+describe("native filesystem NUL rejection", () => {
+  it("rejects embedded NUL in writeFileAtRootNative paths before touching files", async () => {
+    await withTemp(async (dir) => {
+      const victim = path.join(dir, "victim.ipynb")
+      fs.writeFileSync(victim, "ORIGINAL")
+      const targetError = await captureAsyncError(() =>
+        writeFileAtRootNative({
+          rootPath: dir,
+          targetPath: `${victim}\u0000-other.ipynb`,
+          content: "REPLACED"
+        })
+      )
+      expect(isNativeErrorCode(targetError, "EINVAL")).toBe(true)
+      const rootError = await captureAsyncError(() =>
+        writeFileAtRootNative({
+          rootPath: `${dir}\u0000-other`,
+          targetPath: path.join(dir, "new.ipynb"),
+          content: "NEW"
+        })
+      )
+      expect(isNativeErrorCode(rootError, "EINVAL")).toBe(true)
+      expect(fs.readFileSync(victim, "utf8")).toBe("ORIGINAL")
+      expect(fs.readdirSync(dir)).toEqual(["victim.ipynb"])
+    })
+  })
+
+  it("rejects embedded NUL in pinned directory operations", async () => {
+    await withTemp(async (dir) => {
+      fs.writeFileSync(path.join(dir, "victim.txt"), "KEEP")
+      fs.mkdirSync(path.join(dir, "sub"))
+      const openRootError = await captureAsyncError(() =>
+        openPinnedDirectoryNative(`${dir}\u0000-other`, dir)
+      )
+      expect(isNativeErrorCode(openRootError, "EINVAL")).toBe(true)
+      const openDirError = await captureAsyncError(() =>
+        openPinnedDirectoryNative(dir, `${dir}\u0000-other`)
+      )
+      expect(isNativeErrorCode(openDirError, "EINVAL")).toBe(true)
+      const pinned = await openPinnedDirectoryNative(dir, dir)
+      try {
+        const operations: ReadonlyArray<() => unknown> = [
+          () => pinned.stat("victim.txt\u0000-other"),
+          () => pinned.read("victim.txt\u0000-other"),
+          () => pinned.rename("victim.txt\u0000-other", "moved.txt", true),
+          () => pinned.rename("victim.txt", "moved\u0000-other.txt", true),
+          () => pinned.unlink("victim.txt\u0000-other"),
+          () => pinned.removeDir("sub\u0000-other"),
+          () => pinned.openDir("sub\u0000-other")
+        ]
+        for (const operation of operations) {
+          expect(isNativeErrorCode(captureError(operation), "EINVAL")).toBe(true)
+        }
+      } finally {
+        pinned.close()
+      }
+      expect(fs.readFileSync(path.join(dir, "victim.txt"), "utf8")).toBe("KEEP")
+      expect(fs.readdirSync(dir).sort()).toEqual(["sub", "victim.txt"])
+    })
+  })
+
+  it.skipIf(process.platform === "win32")("rejects embedded NUL in every POSIX addon path operation", async () => {
+    await withTemp(async (dir) => {
+      const addon = nativeFileSystem()
+      const victimName = "victim.txt"
+      fs.writeFileSync(path.join(dir, victimName), "KEEP")
+      fs.mkdirSync(path.join(dir, "sub"))
+      const root = addon.openDir(dir)
+      try {
+        const operations: ReadonlyArray<() => unknown> = [
+          () => addon.openDir(`${dir}\u0000-other`),
+          () => addon.openDirAt(root, "sub\u0000-other", true),
+          () => addon.openTemp(root, `${victimName}\u0000-other`, 0o600),
+          () => addon.openExistingAt(root, `${victimName}\u0000-other`),
+          () => addon.statAt(root, `${victimName}\u0000-other`),
+          () => addon.renameAt(root, `${victimName}\u0000-other`, "moved.txt", true),
+          () => addon.renameAt(root, victimName, "moved\u0000-other.txt", true),
+          () => addon.unlinkAt(root, `${victimName}\u0000-other`),
+          () => addon.removeDirAt(root, "sub\u0000-other")
+        ]
+        for (const operation of operations) {
+          expect(isNativeErrorCode(captureError(operation), "EINVAL")).toBe(true)
+        }
+      } finally {
+        addon.closeHandle(root)
+      }
+      expect(fs.readFileSync(path.join(dir, victimName), "utf8")).toBe("KEEP")
+      expect(fs.readdirSync(dir).sort()).toEqual(["sub", victimName])
+      expect(fs.readdirSync(path.join(dir, "sub"))).toEqual([])
+    })
+  })
+
+  it.skipIf(process.platform !== "win32")("rejects embedded NUL in Windows job names", () => {
+    const addon = nativeFileSystem()
+    const operations: ReadonlyArray<() => unknown> = [
+      () => addon.createJobObject("Local\\job\u0000-other"),
+      () => addon.openJobObject("Local\\job\u0000-other")
+    ]
+    for (const operation of operations) {
+      expect(isNativeErrorCode(captureError(operation), "EINVAL")).toBe(true)
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("writes basenames at the filesystem component limit with a bounded temp name", async () => {
+    await withTemp(async (dir) => {
+      const names = [`${"a".repeat(249)}.ipynb`, `${"é".repeat(124)}.ipynb`]
+      for (const name of names) {
+        expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(255)
+        const target = path.join(dir, name)
+        const result = await writeFileAtRootNative({
+          rootPath: dir,
+          targetPath: target,
+          content: "ok"
+        })
+        expect(result.size).toBe(2)
+        expect(fs.readFileSync(target, "utf8")).toBe("ok")
+      }
+      expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([])
     })
   })
 })
