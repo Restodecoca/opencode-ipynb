@@ -207,6 +207,8 @@ jobs:
         run: python -m pytest python/tests -q
 
       - name: Test
+        env:
+          SKIP_LOCK_BENCH: "1"
         run: bun test
 
   platform-macos:
@@ -256,6 +258,8 @@ jobs:
         run: python -m pytest python/tests -q
 
       - name: Test
+        env:
+          SKIP_LOCK_BENCH: "1"
         run: bun test
 
   platform-linux-310:
@@ -302,6 +306,8 @@ jobs:
         run: bun run typecheck:tests
 
       - name: Test
+        env:
+          SKIP_LOCK_BENCH: "1"
         run: bun test
 
   platform-linux-313:
@@ -348,4 +354,6 @@ jobs:
         run: bun run typecheck:tests
 
       - name: Test
+        env:
+          SKIP_LOCK_BENCH: "1"
         run: bun test

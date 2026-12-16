@@ -1,5 +1,5 @@
-// SLOW BENCHMARK — run explicitly with: bun test test/unit/lock-bench.test.ts
-// Set SKIP_LOCK_BENCH=1 in CI to skip.
+// Benchmark: runs under `bun test` locally; CI jobs set SKIP_LOCK_BENCH=1.
+// Run explicitly with: bun test test/unit/lock-bench.test.ts
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
 import * as os from "node:os"

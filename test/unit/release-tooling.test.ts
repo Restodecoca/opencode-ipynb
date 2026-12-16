@@ -16,6 +16,61 @@ const yaml = (file: string): Record<string, any> =>
 
 const temporaryRoot = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-tooling-"))
 
+type GateCoverageRow = {
+  readonly file: string
+  readonly fnf?: number
+  readonly fnh?: number
+  readonly lf?: number
+  readonly lh?: number
+}
+
+const collectSourceFiles = (): string[] => {
+  const files: string[] = []
+  const walk = (directory: string): void => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) walk(absolute)
+      else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        files.push(path.relative(root, absolute).replace(/\\/g, "/"))
+      }
+    }
+  }
+  walk(path.join(root, "src"))
+  return files.sort()
+}
+
+const formatLcov = (rows: ReadonlyArray<GateCoverageRow>): string =>
+  rows
+    .map((row) =>
+      [
+        `SF:${row.file}`,
+        `FNF:${row.fnf ?? 10}`,
+        `FNH:${row.fnh ?? row.fnf ?? 10}`,
+        `LF:${row.lf ?? 100}`,
+        `LH:${row.lh ?? row.lf ?? 100}`,
+        "end_of_record"
+      ].join("\n")
+    )
+    .join("\n") + "\n"
+
+const runCoverageCheck = (
+  contents: string,
+  env: NodeJS.ProcessEnv
+): ReturnType<typeof spawnSync> => {
+  const dir = temporaryRoot()
+  try {
+    const report = path.join(dir, "lcov.info")
+    fs.writeFileSync(report, contents)
+    return spawnSync(bun, [path.join(root, "scripts", "check-coverage.ts"), report], {
+      cwd: root,
+      encoding: "utf8",
+      env
+    })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 describe("release dependency policy", () => {
   it("pins a zod release with the constrained-collection fix", () => {
     const pkg = JSON.parse(read("package.json")) as {
@@ -408,9 +463,69 @@ describe("CI release gates", () => {
 
   it("gates functions as well as lines", () => {
     const ci = yaml(".github/workflows/ci.yml")
-    const steps = ci.jobs.test.steps as Array<{ name?: string; run?: string }>
+    const steps = ci.jobs.test.steps as Array<{
+      name?: string
+      run?: string
+      env?: Record<string, string>
+    }>
     const coverage = steps.find((step) => step.name === "Check coverage thresholds")
-    expect(coverage?.run).toContain("scripts/check-coverage.ts")
+    expect(coverage?.run).toContain("bun run scripts/check-coverage.ts coverage/lcov.info")
+    expect(coverage?.env?.COVERAGE_THRESHOLD).toBeUndefined()
+    expect(coverage?.env?.COVERAGE_FILE_THRESHOLD).toBeUndefined()
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env.COVERAGE_THRESHOLD
+    delete env.COVERAGE_FILE_THRESHOLD
+    const files = collectSourceFiles()
+    expect(files.length).toBeGreaterThan(0)
+    const rows = (overrides?: (file: string) => Partial<GateCoverageRow>): GateCoverageRow[] =>
+      files.map((file) => ({ file, ...(overrides?.(file) ?? {}) }))
+    const failedFunctions = runCoverageCheck(
+      formatLcov(rows(() => ({ fnf: 1000, fnh: 899, lf: 1000, lh: 1000 }))),
+      env
+    )
+    expect(failedFunctions.status).not.toBe(0)
+    expect(String(failedFunctions.stderr) + String(failedFunctions.stdout)).toContain(
+      "function coverage"
+    )
+    const failedLines = runCoverageCheck(
+      formatLcov(rows(() => ({ fnf: 1000, fnh: 1000, lf: 1000, lh: 899 }))),
+      env
+    )
+    expect(failedLines.status).not.toBe(0)
+    expect(String(failedLines.stderr) + String(failedLines.stdout)).toContain(
+      "line coverage"
+    )
+    const passed = runCoverageCheck(formatLcov(rows()), env)
+    expect(passed.status).toBe(0)
+    expect(String(passed.stdout)).toContain("threshold 90%; per-file lines 70%")
+  })
+
+  it("skips the slow lock benchmark in every job that runs bun test", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    const jobs = ci.jobs as Record<
+      string,
+      {
+        env?: Record<string, string>
+        steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }>
+      }
+    >
+    let checked = 0
+    for (const [jobName, job] of Object.entries(jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.run?.includes("bun test")) continue
+        checked += 1
+        const value = step.env?.SKIP_LOCK_BENCH ?? job.env?.SKIP_LOCK_BENCH
+        expect(value, `${jobName}/${step.name}`).toBe("1")
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(5)
+    const publish = yaml(".github/workflows/publish.yml")
+    const publishStep = (publish.jobs.publish.steps as Array<{
+      name?: string
+      run?: string
+      env?: Record<string, string>
+    }>).find((step) => step.run?.includes("bun test"))
+    expect(publishStep?.env?.SKIP_LOCK_BENCH).toBe("1")
   })
 
   it("installs Python and pyright on every Windows/macOS job", () => {
