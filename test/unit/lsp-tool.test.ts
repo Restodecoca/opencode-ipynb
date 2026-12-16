@@ -473,7 +473,7 @@ describe("ipynb_lsp tool", () => {
     const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
     process.env[ENV] = JSON.stringify({ pyrightPath: script })
     const controller = new AbortController()
-    const asks: Array<{ permission: string; operation?: string }> = []
+    const asks: Array<{ permission: string; operation?: string | undefined }> = []
     const context = {
       ...makeContext(dir),
       abort: controller.signal,
@@ -499,7 +499,7 @@ describe("ipynb_lsp tool", () => {
     const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
     process.env[ENV] = JSON.stringify({ pyrightPath: script })
     const controller = new AbortController()
-    const asks: Array<{ permission: string; operation?: string }> = []
+    const asks: Array<{ permission: string; operation?: string | undefined }> = []
     const context = {
       ...makeContext(dir),
       abort: controller.signal,
@@ -528,7 +528,7 @@ describe("ipynb_lsp tool", () => {
     const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
     process.env[ENV] = JSON.stringify({ pyrightPath: script })
     const controller = new AbortController()
-    const asks: Array<{ permission: string; operation?: string }> = []
+    const asks: Array<{ permission: string; operation?: string | undefined }> = []
     const context = {
       ...makeContext(dir),
       abort: controller.signal,
@@ -558,7 +558,7 @@ describe("ipynb_lsp tool", () => {
     const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
     process.env[ENV] = JSON.stringify({ pyrightPath: script })
     const controller = new AbortController()
-    const asks: Array<{ permission: string; operation?: string }> = []
+    const asks: Array<{ permission: string; operation?: string | undefined }> = []
     const context = {
       ...makeContext(dir),
       abort: controller.signal,
@@ -595,7 +595,7 @@ describe("ipynb_lsp tool", () => {
     const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
     process.env[ENV] = JSON.stringify({ pyrightPath: script })
     const controller = new AbortController()
-    const asks: Array<{ permission: string; operation?: string }> = []
+    const asks: Array<{ permission: string; operation?: string | undefined }> = []
     const context = {
       ...makeContext(dir),
       abort: controller.signal,
