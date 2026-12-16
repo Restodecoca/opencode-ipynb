@@ -65,6 +65,102 @@ describe("ipynb_repro permission ordering", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("ipynb_doctor asks for containment helpers even without Python", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-contain-"))
+    const bin = path.join(dir, "bin")
+    fs.mkdirSync(bin)
+    const log = path.join(dir, "containment.log")
+    for (const name of ["setpriv", "unshare", "true"]) {
+      const script = path.join(bin, name)
+      fs.writeFileSync(
+        script,
+        `#!/bin/sh\necho ${name} >> ${JSON.stringify(log)}\nexit 0\n`,
+        "utf8"
+      )
+      fs.chmodSync(script, 0o755)
+    }
+    const previousPath = process.env.PATH
+    process.env.PATH = bin
+    const patterns: string[] = []
+    const context = {
+      sessionID: "test",
+      messageID: "test",
+      agent: "test",
+      directory: dir,
+      worktree: dir,
+      abort: new AbortController().signal,
+      pluginOptions: { preferUv: false },
+      metadata: () => {},
+      ask: async (request: { permission: string; patterns?: string[] }) => {
+        if (request.permission === "shell") {
+          patterns.push(...(request.patterns ?? []))
+          throw new Error("shell denied by host")
+        }
+      }
+    } as unknown as ToolContext
+    try {
+      await expect(
+        ipynbDoctorTool.execute({ includeSuggestions: true }, context)
+      ).rejects.toThrow()
+      expect(patterns).toContain(path.join(bin, "setpriv"))
+      expect(patterns).toContain(path.join(bin, "unshare"))
+      expect(patterns).toContain(path.join(bin, "true"))
+      expect(fs.existsSync(log)).toBe(false)
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("ipynb_doctor stops without spawning containment after probe cancellation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-cancel-"))
+    const bin = path.join(dir, "bin")
+    fs.mkdirSync(bin)
+    const log = path.join(dir, "containment.log")
+    for (const name of ["setpriv", "unshare", "true"]) {
+      const script = path.join(bin, name)
+      fs.writeFileSync(
+        script,
+        `#!/bin/sh\necho ${name} >> ${JSON.stringify(log)}\nexit 0\n`,
+        "utf8"
+      )
+      fs.chmodSync(script, 0o755)
+    }
+    const slowPython = path.join(dir, "slow-python")
+    fs.writeFileSync(slowPython, "#!/bin/sh\nexec /bin/sleep 5\n", "utf8")
+    fs.chmodSync(slowPython, 0o755)
+    const previousPath = process.env.PATH
+    process.env.PATH = bin
+    const controller = new AbortController()
+    const context = {
+      sessionID: "test",
+      messageID: "test",
+      agent: "test",
+      directory: dir,
+      worktree: dir,
+      abort: controller.signal,
+      pluginOptions: { pythonPath: slowPython, preferUv: false },
+      metadata: () => {},
+      ask: async () => {}
+    } as unknown as ToolContext
+    const timer = setTimeout(() => controller.abort(), 50)
+    try {
+      const result = (await ipynbDoctorTool.execute(
+        { includeSuggestions: true },
+        context
+      )) as { output: string; metadata?: Record<string, unknown> }
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(fs.existsSync(log)).toBe(false)
+    } finally {
+      clearTimeout(timer)
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+
   it("ipynb_doctor also refuses to probe when shell is denied", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-perm-"))
     const log = path.join(dir, "python-called.log")

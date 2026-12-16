@@ -6,13 +6,15 @@ import { buildServices } from "../services/index.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { pythonInterpreterResources } from "../services/python/PythonService.js"
 import {
+  containmentPermissionResources,
+  resolveContainmentMode
+} from "../utils/process/process-containment.js"
+import {
   sanitizeErrorText,
   sanitizeInline,
   truncateMarkdown
 } from "../utils/markdown-safe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
-import { resolveContainmentMode } from "../utils/process/process-containment.js"
-
 const args = {
   includeSuggestions: z
     .boolean()
@@ -36,7 +38,10 @@ export const ipynbDoctorTool = tool({
           metadata: { error: true, message }
         }
       }
-      const patterns = [...pythonInterpreterResources(services.pythonPath)]
+      const patterns = [
+        ...pythonInterpreterResources(services.pythonPath),
+        ...containmentPermissionResources()
+      ]
       try {
         if (patterns.length > 0) {
           await context.ask({
@@ -70,7 +75,9 @@ export const ipynbDoctorTool = tool({
           { warningSink: context.warningSink, signal: context.abort }
         )
       )
-      const containment = await resolveContainmentMode()
+      context.abort.throwIfAborted()
+      const containment = await resolveContainmentMode(context.abort)
+      context.abort.throwIfAborted()
       const lines: string[] = []
       lines.push("# opencode-ipynb doctor")
       lines.push("")

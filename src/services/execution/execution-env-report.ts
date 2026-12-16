@@ -13,6 +13,7 @@ import {
   pythonInterpreterResources,
   type PythonServiceShape
 } from "../python/PythonService.js"
+import { containmentPermissionResources } from "../../utils/process/process-containment.js"
 import type { WarningSink } from "../../utils/warnings.js"
 import { warningFrom } from "../../utils/warnings.js"
 import { isCancelled } from "../../utils/abort.js"
@@ -67,6 +68,7 @@ export const makeReportEnv = (params: {
       const shellPatterns = [
         ...(configuredPython === undefined ? [] : [configuredPython]),
         ...pythonInterpreterResources(configuredPython),
+        ...containmentPermissionResources(),
         helperPath,
         ...absAliases
       ]
@@ -106,7 +108,11 @@ export const makeReportEnv = (params: {
         yield* params.permSvc.ask({
           kind: "shell",
           action: "ipynb_repro_python",
-          patterns: [probe.pythonPath, ...absAliases],
+          patterns: [
+            probe.pythonPath,
+            ...containmentPermissionResources(),
+            ...absAliases
+          ],
           always: absAliases,
           metadata: { filePath: abs, pythonPath: probe.pythonPath }
         })

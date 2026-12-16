@@ -16,6 +16,7 @@ import {
   pythonInterpreterResources,
   type PythonServiceShape
 } from "../python/PythonService.js"
+import { containmentPermissionResources } from "../../utils/process/process-containment.js"
 import type { CellRaw } from "../../domain/cell.js"
 import type { EnvReport, RunRequest, RunResponse } from "../../domain/execution.js"
 import { RunRequestSchema } from "../../domain/execution.js"
@@ -250,6 +251,7 @@ const makeExecutionImpl = (
         const shellPatterns = [
           ...(configuredPython === undefined ? [] : [configuredPython]),
           ...pythonInterpreterResources(configuredPython),
+          ...containmentPermissionResources(),
           helperPath,
           ...absAliases,
           ...cwdAliases
@@ -309,7 +311,11 @@ const makeExecutionImpl = (
           yield* permSvc.ask({
             kind: "shell",
             action: "ipynb_run_python",
-            patterns: [probe.pythonPath, ...absAliases],
+            patterns: [
+              probe.pythonPath,
+              ...containmentPermissionResources(),
+              ...absAliases
+            ],
             always: absAliases,
             metadata: {
               filePath: abs,

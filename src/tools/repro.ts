@@ -28,6 +28,7 @@ import type { NotebookRaw } from "../domain/notebook.js"
 import type { EnvReport } from "../domain/execution.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { pythonInterpreterResources } from "../services/python/PythonService.js"
+import { containmentPermissionResources } from "../utils/process/process-containment.js"
 import {
   MAX_ANALYSIS_WARNINGS,
   MAX_READ_RESPONSE_CHARS
@@ -255,6 +256,7 @@ const run = (
       action: "ipynb_repro_probe",
       patterns: [
         ...pythonInterpreterResources(services.pythonPath),
+        ...containmentPermissionResources(),
         ...(helperPath === undefined ? [] : [helperPath]),
         ...absAliases
       ],
@@ -276,7 +278,7 @@ const run = (
         yield* services.permission.ask({
           kind: "shell",
           action: "ipynb_repro_python",
-          patterns: [probe.pythonPath],
+          patterns: [probe.pythonPath, ...containmentPermissionResources()],
           always: [probe.pythonPath],
           metadata: { filePath: abs, pythonPath: probe.pythonPath }
         })
@@ -316,7 +318,7 @@ const run = (
         yield* services.permission.ask({
           kind: "shell",
           action: "ipynb_repro_imports",
-          patterns: [env.pythonExecutable],
+          patterns: [env.pythonExecutable, ...containmentPermissionResources()],
           always: [env.pythonExecutable],
           metadata: { filePath: abs, pythonPath: env.pythonExecutable }
         })
