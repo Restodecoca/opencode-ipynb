@@ -1,17 +1,21 @@
 import { describe, expect, it } from "bun:test"
 import { Cause, Effect } from "effect"
-import { spawnSync } from "node:child_process"
 import * as os from "node:os"
 import * as path from "node:path"
 import * as fs from "node:fs"
+import { PythonRunnerError } from "../../src/domain/errors.js"
+import type { NotebookRaw } from "../../src/domain/notebook.js"
 import {
   buildPersistedOutputs,
   makeExecutionImpl,
   truncateText
 } from "../../src/services/execution/NotebookExecutionService.js"
-import { makePathService, type PathServiceShape } from "../../src/services/path/PathService.js"
+import { makePathService } from "../../src/services/path/PathService.js"
 import { makePermissionService } from "../../src/services/PermissionService.js"
-import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import {
+  makeNotebookFileService,
+  type NotebookFileServiceShape
+} from "../../src/services/notebook-file/NotebookFileService.js"
 import {
   makePythonService,
   type PythonServiceShape
@@ -25,17 +29,7 @@ import { runRepro } from "../../src/tools/repro.js"
 import { run as runKernel } from "../../src/tools/kernel.js"
 import { buildServices } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
-
-const pythonHas = (module: string): boolean => {
-  const code = `import sys, importlib.util; sys.exit(0 if importlib.util.find_spec("${module}") else 1)`
-  const r = spawnSync("python", ["-c", code], { encoding: "utf8" })
-  return r.status === 0
-}
-
-const describeIf = (cond: boolean, name: string, fn: () => void): void => {
-  if (cond) describe(name, fn)
-  else describe.skip(name, fn)
-}
+import { describeIf, pythonHas, resolvePythonExecutable } from "../helpers.js"
 
 const makeContext = (dir: string): ToolContext =>
   (({
@@ -68,34 +62,169 @@ describe("buildPersistedOutputs > documented order comment", () => {
 })
 
 describe("NotebookExecutionService.execute > save=true does not mutate the parsed notebook", () => {
-  it("buildPersistedOutputs returns a fresh array on every call (pure function)", () => {
-    const summary = {
-      cellIndex: 0,
-      status: "ok" as const,
-      stdout: "a"
+  it("keeps parsed notebooks unchanged while persisting outputs", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-pure-"))
+    const file = path.join(dir, "rich.ipynb")
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", name: "python3", language: "python" },
+          language_info: { name: "python" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: "x = 1"
+          }
+        ]
+      })
+    )
+    const realFileSvc = makeNotebookFileService()
+    const parsedRecords: Array<{ notebook: NotebookRaw; snapshot: string }> = []
+    let writtenNotebook: NotebookRaw | undefined
+    const record = (notebook: NotebookRaw): void => {
+      parsedRecords.push({ notebook, snapshot: JSON.stringify(notebook) })
     }
-    const a = buildPersistedOutputs(summary)
-    const b = buildPersistedOutputs(summary)
-    expect(a).not.toBe(b)
-    expect(a).toEqual(b)
+    const assertUnchanged = (): void => {
+      for (const entry of parsedRecords) {
+        expect(JSON.stringify(entry.notebook)).toBe(entry.snapshot)
+      }
+    }
+    const fileSvc: NotebookFileServiceShape = {
+      ...realFileSvc,
+      read: (target) =>
+        Effect.map(realFileSvc.read(target), (notebook) => {
+          record(notebook)
+          return notebook
+        }),
+      readWithText: (target) =>
+        Effect.map(realFileSvc.readWithText(target), (snapshot) => {
+          record(snapshot.notebook)
+          return snapshot
+        }),
+      writeAtomic: (target, notebook, writeOptions) => {
+        assertUnchanged()
+        writtenNotebook = notebook
+        return realFileSvc.writeAtomic(target, notebook, writeOptions)
+      }
+    }
+    const pathSvc = makePathService({
+      directory: dir,
+      worktree: dir,
+      platform: process.platform
+    })
+    const permSvc = makePermissionService(makeContext(dir))
+    const runtimePython = resolvePythonExecutable() ?? "python"
+    const pythonSvc: PythonServiceShape = {
+      probe: () =>
+        Effect.succeed({
+          pythonPath: runtimePython,
+          version: "3.11.0",
+          executable: runtimePython,
+          from: "path-python" as const
+        }),
+      candidates: () => Effect.succeed([]),
+      checkDependencies: () => Effect.succeed([]),
+      checkImport: (_pythonPath, module) =>
+        Effect.succeed({ name: module, available: true, detail: "ok" }),
+      findHelper: () => Effect.succeed(path.join(dir, "ipynb_runner.py")),
+      doctor: () =>
+        Effect.succeed({
+          selected: undefined,
+          candidates: [],
+          dependencies: [],
+          helperPath: undefined,
+          preferUv: true,
+          suggestions: []
+        })
+    }
+    const kernelMgr: KernelManagerShape = {
+      execute: () =>
+        Effect.succeed({
+          success: true,
+          executedCells: [0],
+          durationMs: 1,
+          outputs: [
+            {
+              cellIndex: 0,
+              status: "ok" as const,
+              stdout: "done\n",
+              executionCount: 4
+            }
+          ]
+        }),
+      isRunning: () => false,
+      list: () => [],
+      restart: () => Effect.void,
+      shutdown: () => Effect.void,
+      disposeAll: () => Effect.void,
+      stats: () => ({ liveKernels: 0, totalRequests: 0 })
+    }
+    try {
+      const exec = makeExecutionImpl(pathSvc, fileSvc, permSvc, pythonSvc, {
+        kernelManager: kernelMgr,
+        warmKernel: true,
+        defaultTimeoutMs: 60_000
+      })
+      const result = await Effect.runPromise(
+        exec.execute(file, {
+          mode: "all",
+          cellIndex: undefined,
+          start: undefined,
+          end: undefined,
+          kernel: undefined,
+          timeoutMs: 60_000,
+          save: true,
+          workingDirectory: undefined,
+          maxOutputChars: 4_000
+        })
+      )
+      expect(result.saved).toBe(true)
+      assertUnchanged()
+      expect(parsedRecords.length).toBeGreaterThanOrEqual(2)
+      expect(writtenNotebook).toBeDefined()
+      const originalCell = parsedRecords[0]!.notebook.cells[0] as {
+        execution_count?: unknown
+        outputs?: unknown
+      }
+      expect(originalCell.execution_count ?? null).toBeNull()
+      expect(originalCell.outputs ?? []).toEqual([])
+      const writtenCell = writtenNotebook!.cells[0] as {
+        execution_count?: unknown
+        outputs?: unknown
+      }
+      expect(writtenCell.execution_count).toBe(4)
+      expect(writtenCell).not.toBe(originalCell)
+      expect(writtenCell.outputs).toEqual([
+        { output_type: "stream", name: "stdout", text: "done\n" }
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
 describe("OPENCODE_IPYNB_OPTIONS > allowOutsideWorktree reaches PathService end-to-end", () => {
-  it("PathService is no-op when the env-resolved option is true (buildServices wiring)", async () => {
+  it("buildServices wires allowOutsideWorktree=true from the env so outside paths are accepted", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-envopts-"))
+    const previous = process.env.OPENCODE_IPYNB_OPTIONS
+    process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ allowOutsideWorktree: true })
     try {
-      const pathSvc: PathServiceShape = makePathService({
-        directory: dir,
-        worktree: dir,
-        platform: process.platform,
-        allowOutsideWorktree: true
-      })
-      const result = await Effect.runPromiseExit(
-        pathSvc.ensureInsideWorktree(path.join(dir, "..", "..", "evil.ipynb"))
+      const services = buildServices(makeContext(dir))
+      expect(services.envOptionsError).toBeUndefined()
+      const outcome = await Effect.runPromiseExit(
+        services.path.ensureInsideWorktree(path.join(dir, "..", "..", "evil.ipynb"))
       )
-      expect(result._tag).toBe("Success")
+      expect(outcome._tag).toBe("Success")
     } finally {
+      if (previous === undefined) delete process.env.OPENCODE_IPYNB_OPTIONS
+      else process.env.OPENCODE_IPYNB_OPTIONS = previous
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -381,8 +510,12 @@ describeIf(pythonHas("pip"), "NotebookExecutionService.reportEnv > honors defaul
     const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
     const permSvc = makePermissionService(makeContext(dir))
     const fileSvc = makeNotebookFileService()
+    const pythonPath = resolvePythonExecutable()
+    if (pythonPath === undefined) {
+      throw new Error("expected a Python interpreter for the reportEnv test")
+    }
     const pythonSvc = makePythonService({
-      pythonPath: "python",
+      pythonPath,
       preferUv: true,
       helperRelativePath: "python/ipynb_runner.py"
     })
@@ -569,7 +702,7 @@ describe("NotebookExecutionService.execute > save=true preserves raw outputs", (
     const fileSvc = makeNotebookFileService()
     const permSvc = makePermissionService(makeContext(dir))
     const pythonSvc: PythonServiceShape = {
-      probe: () => Effect.succeed({ pythonPath: "python", version: "3.11.0", executable: "python", from: "path-python" as const }),
+      probe: () => Effect.succeed({ pythonPath: resolvePythonExecutable() ?? "python", version: "3.11.0", executable: resolvePythonExecutable() ?? "python", from: "path-python" as const }),
       candidates: () => Effect.succeed([]),
       checkDependencies: () => Effect.succeed([]),
       checkImport: (_pythonPath, module) => Effect.succeed({ name: module, available: true, detail: "ok" }),
@@ -640,10 +773,11 @@ describeIf(
   () => {
   const HELPER = path.resolve("python", "ipynb_runner.py")
   it("rejects an in-flight cell request with PythonRunnerError when the kernel is killed while busy", async () => {
-    // Create a slow fixture (a cell that sleeps for ~3s) so we can race
-    // a SIGKILL against the in-flight request.
+    // Create a fixture whose cell sleeps until we kill the kernel, and
+    // write a marker once execution starts so the kill cannot race startup.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-kernel-bug3-"))
     const file = path.join(dir, "slow.ipynb")
+    const started = path.join(dir, "cell-started")
     fs.writeFileSync(
       file,
       JSON.stringify({
@@ -659,22 +793,25 @@ describeIf(
             execution_count: null,
             metadata: {},
             outputs: [],
-            source: "import time\ntime.sleep(3)\nx = 1"
+            source: `import pathlib, time\npathlib.Path(${JSON.stringify(started)}).write_text("started")\ntime.sleep(30)\nx = 1`
           }
         ]
       })
     )
+    const pythonPath = resolvePythonExecutable()
+    if (pythonPath === undefined) {
+      throw new Error("expected a Python interpreter for the warm kernel test")
+    }
     const mgr = makeKernelManager({
-      pythonPath: "python",
+      pythonPath,
       helperPath: HELPER,
       workingDirectory: dir,
       defaultTimeoutMs: 30_000
     })
     try {
-      // Fire the request but do not await it. Attach a no-op catch
-      // immediately so the inevitable rejection isn't reported as
-      // unhandled when the kernel is killed below.
-      const pending = Effect.runPromise(
+      // Run the request without awaiting it; runPromiseExit attaches
+      // rejection handling right away so the killed request is not unhandled.
+      const pendingExit = Effect.runPromiseExit(
         mgr.execute(file, {
           filePath: file,
           mode: "cell",
@@ -684,26 +821,36 @@ describeIf(
           maxOutputChars: 4_000
         })
       )
-      pending.catch(() => {})
-      // Give the kernel time to actually start and begin executing the cell.
-      // Under a loaded full-suite run, Jupyter startup can take several seconds.
+      // Wait until the kernel is executing the cell, not merely spawned.
       const deadline = Date.now() + 15_000
-      while (Date.now() < deadline && (mgr.list()[0]?.pid ?? -1) <= 0) {
+      while (
+        Date.now() < deadline &&
+        ((mgr.list()[0]?.pid ?? -1) <= 0 || !fs.existsSync(started))
+      ) {
         await new Promise<void>((resolve) => setTimeout(resolve, 100))
       }
       const pid = mgr.list()[0]?.pid ?? -1
       expect(pid).toBeGreaterThan(0)
+      expect(fs.existsSync(started)).toBe(true)
       // SIGKILL: the proc exits with a non-zero code, but the in-flight
       // request must still be rejected with a structured PythonRunnerError
       // (the close handler's failAllPending path).
       process.kill(pid, "SIGKILL")
-      const exit = await Effect.runPromiseExit(
-        Effect.tryPromise({
-          try: () => pending,
-          catch: (err) => err
-        })
-      )
+      const exit = await pendingExit
       expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") {
+        const failure = Cause.findErrorOption(exit.cause)
+        expect(failure._tag).toBe("Some")
+        if (failure._tag === "Some") {
+          expect(failure.value).toBeInstanceOf(PythonRunnerError)
+          const error = failure.value as PythonRunnerError
+          expect(error._tag).toBe("PythonRunner")
+          expect(error.message).toBe("kernel subprocess exited")
+          expect(error.detail).toMatch(/^code=.+ signal=.+ \(id=\d+\)$/)
+        }
+      }
+      expect(mgr.list()).toEqual([])
+      expect(mgr.isRunning(file)).toBe(false)
     } finally {
       await Effect.runPromise(mgr.disposeAll())
       fs.rmSync(dir, { recursive: true, force: true })
