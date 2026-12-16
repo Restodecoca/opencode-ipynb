@@ -2,8 +2,11 @@
 source_paths = ["python"]
 also_copy = ["python/tests"]
 only_mutate = [
+  "python/ipynb_helper/env.py",
+  "python/ipynb_helper/one_shot.py",
   "python/ipynb_helper/outputs.py",
   "python/ipynb_helper/protocol.py",
+  "python/ipynb_helper/serve_request.py",
   "python/ipynb_helper/validation.py",
 ]
 pytest_add_cli_args = ["-q"]

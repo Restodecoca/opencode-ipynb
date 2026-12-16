@@ -1,18 +1,29 @@
-import ctypes
-import errno
 import io
 import json
-import struct
-import subprocess
 import sys
-import types
+import ctypes
+import errno
+import struct
 
 import pytest
 
 import os
+import subprocess
 import threading
+import time
+import types
+from types import SimpleNamespace
 
-from python.ipynb_helper import outputs, processes, protocol, runtime, validation
+from python.ipynb_helper import (
+    env,
+    one_shot,
+    outputs,
+    processes,
+    protocol,
+    runtime,
+    serve_request,
+    validation,
+)
 
 
 def test_is_int_rejects_bool():
@@ -500,6 +511,1361 @@ def test_watch_parent_tracks_host_parent_when_pid_namespace_parent_is_zero(monke
         sleep_fn=sleeps.append,
     )
     assert sleeps == [0.25]
+
+
+def _fake_nbclient_module(monkeypatch, client_cls):
+    module = types.ModuleType("nbclient")
+    module.NotebookClient = client_cls
+    monkeypatch.setitem(sys.modules, "nbclient", module)
+    return module
+
+
+def _fake_nbformat_module(monkeypatch, cells, metadata=None, read_error=None):
+    module = types.ModuleType("nbformat")
+    calls = []
+
+    def read(file_path, as_version):
+        calls.append((file_path, as_version))
+        if read_error is not None:
+            raise read_error
+        return SimpleNamespace(
+            cells=cells,
+            metadata={} if metadata is None else metadata,
+        )
+
+    module.read = read
+    monkeypatch.setitem(sys.modules, "nbformat", module)
+    return calls
+
+
+class _SetupContext:
+    def __init__(self, client):
+        self.client = client
+
+    def __enter__(self):
+        return self.client
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _summary_recorder():
+    calls = []
+
+    def build(**kwargs):
+        calls.append(kwargs)
+        return {
+            "cellIndex": kwargs["cell_index"],
+            "status": kwargs["status"],
+            "durationMs": kwargs["duration_ms"],
+            "maxOutputChars": kwargs["max_output_chars"],
+            "includeRaw": kwargs["include_raw"],
+        }
+
+    return calls, build
+
+
+def test_env_read_notebook_raw_and_errors(tmp_path):
+    good = tmp_path / "good.ipynb"
+    good.write_text(json.dumps({"cells": [], "metadata": {}}), encoding="utf-8")
+    assert env.read_notebook_raw(str(good)) == {"cells": [], "metadata": {}}
+
+    root_array = tmp_path / "array.ipynb"
+    root_array.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="notebook root must be a JSON object"):
+        env.read_notebook_raw(str(root_array))
+
+    invalid = tmp_path / "invalid.ipynb"
+    invalid.write_text("{bad", encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):
+        env.read_notebook_raw(str(invalid))
+
+    with pytest.raises(FileNotFoundError):
+        env.read_notebook_raw(str(tmp_path / "missing.ipynb"))
+
+
+def test_env_run_pip_freeze_uses_isolated_environment_and_filters(monkeypatch, capsys):
+    monkeypatch.setenv("PYTHONPATH", "/should/be/removed")
+    monkeypatch.setenv("PYTHONHOME", "/also/removed")
+    monkeypatch.setenv("OPENCODE_TEST_KEEP", "keep")
+    captured = {}
+
+    def fake_check_output(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured.update(kwargs)
+        assert os.path.isdir(kwargs["cwd"])
+        assert os.path.basename(kwargs["cwd"]).startswith("opencode-ipynb-pip-")
+        return b" package==1 \n\n   \nsecond==2\n\xff\n"
+
+    monkeypatch.setattr(env.subprocess, "check_output", fake_check_output)
+    lines = env.run_pip_freeze("/usr/bin/python3", timeout_s=7, code="print('x')")
+    assert lines == ["package==1", "second==2", "\ufffd"]
+    assert captured["cmd"] == ["/usr/bin/python3", "-E", "-c", "print('x')"]
+    assert captured["timeout"] == 7
+    assert captured["stderr"] is env.subprocess.PIPE
+    assert captured["env"]["OPENCODE_TEST_KEEP"] == "keep"
+    assert "PYTHONPATH" not in captured["env"]
+    assert "PYTHONHOME" not in captured["env"]
+    assert not os.path.isdir(captured["cwd"])
+
+    def fake_default(cmd, **kwargs):
+        captured["default_cmd"] = cmd
+        captured["default_timeout"] = kwargs["timeout"]
+        return b"ok==1\n"
+
+    monkeypatch.setattr(env.subprocess, "check_output", fake_default)
+    assert env.run_pip_freeze("python") == ["ok==1"]
+    assert captured["default_cmd"] == ["python", "-E", "-c", env.PIP_FREEZE_CODE]
+    assert "freeze" in captured["default_cmd"][3]
+    assert "--local" in captured["default_cmd"][3]
+    assert captured["default_timeout"] == 30
+
+    def raise_called_process_error(*args, **kwargs):
+        raise subprocess.CalledProcessError(2, ["python"])
+
+    monkeypatch.setattr(env.subprocess, "check_output", raise_called_process_error)
+    assert env.run_pip_freeze("python") == []
+    assert (
+        "opencode-ipynb helper: running pip freeze: CalledProcessError"
+        in capsys.readouterr().err
+    )
+
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["python"], 2)
+
+    monkeypatch.setattr(env.subprocess, "check_output", raise_timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        env.run_pip_freeze("python", timeout_s=2)
+
+
+def test_env_kernel_env_filters_extra_entries(monkeypatch):
+    monkeypatch.setenv("OPENCODE_TEST_BASE", "base")
+    result = env.kernel_env(
+        {
+            "kernelEnv": {
+                "NEW": "value",
+                "OPENCODE_TEST_BASE": "override",
+                "NUM": 1,
+                2: "x",
+                "LIST": ["v"],
+            }
+        }
+    )
+    assert result["NEW"] == "value"
+    assert result["OPENCODE_TEST_BASE"] == "override"
+    assert "NUM" not in result and "LIST" not in result and 2 not in result
+    result["ONLY_IN_COPY"] = "x"
+    assert "ONLY_IN_COPY" not in os.environ
+    for extra in (None, [], "x", 5):
+        current = env.kernel_env({"kernelEnv": extra})
+        assert current["OPENCODE_TEST_BASE"] == "base"
+    assert env.kernel_env({})["OPENCODE_TEST_BASE"] == "base"
+
+
+@pytest.mark.parametrize(
+    ("notebook", "expected"),
+    [
+        ({}, (None, None, None)),
+        ({"metadata": None}, (None, None, None)),
+        ({"metadata": []}, (None, None, None)),
+        ({"metadata": "text"}, (None, None, None)),
+        ({"metadata": {"kernelspec": None, "language_info": None}}, (None, None, None)),
+        ({"metadata": {"kernelspec": "x", "language_info": "y"}}, (None, None, None)),
+        (
+            {
+                "metadata": {
+                    "kernelspec": {"display_name": 1, "name": None},
+                    "language_info": {"name": 2},
+                }
+            },
+            (None, None, None),
+        ),
+        (
+            {
+                "metadata": {
+                    "kernelspec": {"display_name": "Python 3", "name": "python3"},
+                    "language_info": {"name": "python"},
+                }
+            },
+            ("Python 3", "python3", "python"),
+        ),
+        (
+            {
+                "metadata": {
+                    "kernelspec": {"name": "k"},
+                    "language_info": {"name": "py"},
+                }
+            },
+            (None, "k", "py"),
+        ),
+        (
+            {"metadata": {"kernelspec": {"display_name": "d"}, "language_info": {}}},
+            ("d", None, None),
+        ),
+    ],
+)
+def test_env_build_env_report_metadata(monkeypatch, notebook, expected):
+    seen = []
+    monkeypatch.setattr(env.time, "time", lambda: 5.25)
+    report = env.build_env_report(
+        "nb.ipynb",
+        5.0,
+        read_notebook_raw_fn=lambda path: notebook,
+        run_pip_freeze_fn=lambda executable: seen.append(executable) or ["pkg==1"],
+    )
+    assert seen == [sys.executable]
+    assert report["success"] is True
+    assert report["executedCells"] == []
+    assert report["outputs"] == []
+    assert report["durationMs"] == 250
+    assert report["env"] == {
+        "kernelDisplayName": expected[0],
+        "kernelName": expected[1],
+        "language": expected[2],
+        "pythonVersion": sys.version.split()[0],
+        "pythonExecutable": sys.executable,
+        "platform": sys.platform,
+        "pipFreeze": ["pkg==1"],
+    }
+
+
+def test_env_build_env_report_read_errors(monkeypatch):
+    monkeypatch.setattr(env.time, "time", lambda: 10.0)
+
+    def raise_missing(path):
+        raise FileNotFoundError(path)
+
+    missing = env.build_env_report(
+        "missing.ipynb",
+        9.5,
+        read_notebook_raw_fn=raise_missing,
+        run_pip_freeze_fn=lambda executable: [],
+    )
+    assert missing["success"] is False
+    assert "id" not in missing
+    assert missing["error"]["kind"] == "PythonRunnerError"
+    assert missing["error"]["ename"] == "FileNotFoundError"
+    assert missing["error"]["evalue"] == "Notebook not found: missing.ipynb"
+    assert missing["error"]["cellIndex"] == -1
+
+    def raise_json(path):
+        raise json.JSONDecodeError("bad token", "{", 1)
+
+    bad_json = env.build_env_report(
+        "bad.ipynb",
+        9.5,
+        read_notebook_raw_fn=raise_json,
+        run_pip_freeze_fn=lambda executable: [],
+    )
+    assert bad_json["error"]["ename"] == "JSONDecodeError"
+    assert bad_json["error"]["evalue"] == (
+        "Notebook is not valid JSON (bad.ipynb): bad token at line 1 col 2"
+    )
+    assert bad_json["error"]["cellIndex"] == -1
+
+    def raise_value(path):
+        raise ValueError("boom")
+
+    generic = env.build_env_report(
+        "broken.ipynb",
+        9.5,
+        read_notebook_raw_fn=raise_value,
+        run_pip_freeze_fn=lambda executable: [],
+    )
+    assert generic["error"]["ename"] == "ValueError"
+    assert generic["error"]["evalue"] == "Failed to read notebook broken.ipynb: boom"
+    assert any("ValueError: boom" in line for line in generic["error"]["traceback"])
+
+
+def test_env_build_env_report_pip_errors():
+    def raise_timeout(executable):
+        raise subprocess.TimeoutExpired(["pip"], 12)
+
+    timed_out = env.build_env_report(
+        "nb.ipynb",
+        time.time(),
+        read_notebook_raw_fn=lambda path: {"metadata": {}},
+        run_pip_freeze_fn=raise_timeout,
+    )
+    assert timed_out["success"] is False
+    assert timed_out["error"]["ename"] == "TimeoutExpired"
+    assert timed_out["error"]["evalue"] == "`pip freeze --local` timed out after 12s"
+    assert timed_out["error"]["cellIndex"] == -1
+
+    def raise_runtime(executable):
+        raise RuntimeError("no pip")
+
+    failed = env.build_env_report(
+        "nb.ipynb",
+        time.time(),
+        read_notebook_raw_fn=lambda path: {"metadata": {}},
+        run_pip_freeze_fn=raise_runtime,
+    )
+    assert failed["error"]["ename"] == "RuntimeError"
+    assert failed["error"]["evalue"] == "Failed to run `pip freeze --local`: no pip"
+    assert any("RuntimeError: no pip" in line for line in failed["error"]["traceback"])
+
+
+def test_serve_request_mismatch_validation_and_env_branches(monkeypatch):
+    nb = SimpleNamespace(cells=[], metadata={})
+    client = SimpleNamespace()
+    monkeypatch.setattr(serve_request.time, "time", lambda: 20.0)
+
+    mismatch = serve_request.run_serve_request(
+        {"id": 5, "filePath": "/tmp/other.ipynb", "mode": "all"},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+    )
+    assert mismatch["id"] == 5
+    assert mismatch["success"] is False
+    assert mismatch["error"]["ename"] == "NotebookMismatch"
+    assert mismatch["error"]["evalue"] == (
+        "request names /tmp/other.ipynb, but this kernel serves /tmp/actual.ipynb"
+    )
+    assert mismatch["error"]["cellIndex"] == -1
+
+    validated = []
+
+    def fail_validation(req):
+        validated.append(req)
+        raise ValueError("bad request")
+
+    invalid = serve_request.run_serve_request(
+        {"id": "not-int", "mode": "all"},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+        validate_request_fn=fail_validation,
+    )
+    assert validated and validated[0]["filePath"] == "/tmp/actual.ipynb"
+    assert "id" not in invalid
+    assert invalid["error"]["ename"] == "ValueError"
+    assert invalid["error"]["evalue"] == "bad request"
+    assert invalid["error"]["cellIndex"] == -1
+
+    env_calls = []
+
+    def fake_env_report(path, started):
+        env_calls.append((path, started))
+        return {"success": True, "env": {}}
+
+    env_response = serve_request.run_serve_request(
+        {"id": 9, "filePath": "/tmp/actual.ipynb", "mode": "env"},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+        build_env_report_fn=fake_env_report,
+    )
+    assert env_response == {"success": True, "env": {}, "id": 9}
+    assert env_calls == [("/tmp/actual.ipynb", 20.0)]
+
+    env_no_id = serve_request.run_serve_request(
+        {"id": True, "filePath": "/tmp/actual.ipynb", "mode": "env"},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+        build_env_report_fn=fake_env_report,
+    )
+    assert "id" not in env_no_id
+
+
+def test_serve_request_reload_errors_and_serve_mode(monkeypatch):
+    nb = SimpleNamespace(cells=[], metadata={})
+    client = SimpleNamespace()
+    monkeypatch.setattr(serve_request.time, "time", lambda: 30.0)
+
+    monkeypatch.setitem(sys.modules, "nbformat", None)
+    missing = serve_request.run_serve_request(
+        {"id": 4, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+    )
+    assert missing["id"] == 4
+    assert missing["error"]["ename"] == "ModuleNotFoundError"
+    assert "Failed to reload notebook n.ipynb:" in missing["error"]["evalue"]
+    assert missing["error"]["cellIndex"] == -1
+    assert missing["error"]["traceback"]
+
+    calls = _fake_nbformat_module(
+        monkeypatch, cells=[], metadata={"k": "v"}, read_error=RuntimeError("broken")
+    )
+    failed = serve_request.run_serve_request(
+        {"id": "x", "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+    )
+    assert calls == [("n.ipynb", 4)]
+    assert "id" not in failed
+    assert failed["error"]["ename"] == "RuntimeError"
+    assert failed["error"]["evalue"] == "Failed to reload notebook n.ipynb: broken"
+    assert any("RuntimeError: broken" in line for line in failed["error"]["traceback"])
+
+    fresh_cells = [{"cell_type": "markdown", "source": "hi"}]
+    fresh_metadata = {"meta": 1}
+    calls = _fake_nbformat_module(
+        monkeypatch, cells=fresh_cells, metadata=fresh_metadata
+    )
+    serve_mode = serve_request.run_serve_request(
+        {"id": 8, "filePath": "n.ipynb", "mode": "serve"},
+        client,
+        nb,
+        "n.ipynb",
+    )
+    assert calls == [("n.ipynb", 4)]
+    assert nb.cells == fresh_cells and nb.metadata == fresh_metadata
+    assert serve_mode["id"] == 8
+    assert serve_mode["error"]["ename"] == "InvalidRequest"
+    assert "only valid as the first request" in serve_mode["error"]["evalue"]
+
+    zero = serve_request.run_serve_request(
+        {"id": "bad", "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [],
+    )
+    assert "id" not in zero
+    assert zero["success"] is True
+    assert zero["executedCells"] == [] and zero["outputs"] == []
+    monkeypatch.setattr(serve_request.time, "time", iter([31.5, 33.0]).__next__)
+    zero_timed = serve_request.run_serve_request(
+        {"id": 12, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [],
+    )
+    assert zero_timed["id"] == 12
+    assert zero_timed["durationMs"] == 1500
+
+
+def test_serve_request_selection_and_non_code_early_responses(monkeypatch):
+    nb = SimpleNamespace(cells=[], metadata={})
+    client = SimpleNamespace()
+    _fake_nbformat_module(
+        monkeypatch, cells=[{"cell_type": "markdown", "source": "text"}]
+    )
+
+    def raise_selection(req, total):
+        raise ValueError("bad selection")
+
+    bad = serve_request.run_serve_request(
+        {"id": 3, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=raise_selection,
+    )
+    assert bad["id"] == 3
+    assert bad["error"]["ename"] == "ValueError"
+    assert bad["error"]["evalue"] == "bad selection"
+    assert bad["error"]["cellIndex"] == -1
+
+    non_code = serve_request.run_serve_request(
+        {"id": 6, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0],
+    )
+    assert non_code == {
+        "success": True,
+        "executedCells": [],
+        "durationMs": non_code["durationMs"],
+        "outputs": [],
+        "id": 6,
+    }
+    assert isinstance(non_code["durationMs"], int)
+    non_code_no_id = serve_request.run_serve_request(
+        {"id": "x", "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0],
+    )
+    assert "id" not in non_code_no_id
+
+
+@pytest.mark.parametrize(
+    ("extra_req", "expected_include_raw"),
+    [
+        ({}, False),
+        ({"save": True}, True),
+        ({"includeRawOutputs": True}, True),
+        ({"save": False, "includeRawOutputs": True}, True),
+    ],
+)
+def test_serve_request_all_skipped_cells_builds_summaries(
+    monkeypatch, extra_req, expected_include_raw
+):
+    cells = [
+        {"cell_type": "code", "source": " ", "metadata": {}},
+        {"cell_type": "markdown", "source": "# title"},
+        {
+            "cell_type": "code",
+            "source": "x = 1",
+            "metadata": {"tags": ["skip-execution"]},
+        },
+    ]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+    client = SimpleNamespace()
+    summary_calls, build_summary = _summary_recorder()
+    cap_calls = []
+    monkeypatch.setattr(
+        serve_request.time, "time", iter([10.0, 10.25, 20.0, 20.5, 30.0, 30.5]).__next__
+    )
+
+    response = serve_request.run_serve_request(
+        {
+            "id": 2,
+            "filePath": "n.ipynb",
+            "mode": "all",
+            "maxOutputChars": 555,
+            **extra_req,
+        },
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+    )
+    assert response["success"] is True
+    assert response["executedCells"] == []
+    assert response["id"] == 2
+    assert response["durationMs"] == 250
+    assert [call["cell_index"] for call in summary_calls] == [0, 2]
+    assert [call["status"] for call in summary_calls] == ["skipped", "skipped"]
+    assert [call["duration_ms"] for call in summary_calls] == [0, 0]
+    assert [call["max_output_chars"] for call in summary_calls] == [555, 555]
+    assert [call["include_raw"] for call in summary_calls] == [expected_include_raw] * 2
+    assert cap_calls == [response["outputs"]]
+
+    summary_calls.clear()
+    cap_calls.clear()
+    no_code = serve_request.run_serve_request(
+        {"id": 2, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [1],
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+    )
+    assert summary_calls == [] and cap_calls == []
+    assert no_code["outputs"] == []
+    skipped_no_id = serve_request.run_serve_request(
+        {"id": "x", "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 2],
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+    )
+    assert "id" not in skipped_no_id
+    assert len(skipped_no_id["outputs"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("extra_req", "expected_include_raw"),
+    [
+        ({}, False),
+        ({"save": True}, True),
+        ({"includeRawOutputs": True}, True),
+        ({"save": False, "includeRawOutputs": False}, False),
+    ],
+)
+def test_serve_request_executes_executable_cells(
+    monkeypatch, extra_req, expected_include_raw
+):
+    cells = [
+        {"cell_type": "code", "source": "a = 1", "metadata": {}},
+        {"cell_type": "markdown", "source": "text"},
+        {"cell_type": "code", "source": " ", "metadata": {}},
+        {"cell_type": "code", "source": "b = 2", "metadata": {}},
+    ]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+    executed = []
+    timeouts = []
+
+    class Client:
+        def __init__(self):
+            self._timeout = None
+
+        @property
+        def timeout(self):
+            return self._timeout
+
+        @timeout.setter
+        def timeout(self, value):
+            self._timeout = value
+            timeouts.append(value)
+
+        def execute_cell(self, cell, idx):
+            executed.append((idx, cell))
+
+    client = Client()
+    summary_calls, build_summary = _summary_recorder()
+    cap_calls = []
+    kill_calls = []
+    teardown_calls = []
+    monkeypatch.setattr(serve_request.time, "time", iter([100.0, 101.5]).__next__)
+    monkeypatch.setattr(
+        serve_request.time, "monotonic", iter([5.0, 5.25, 6.0, 6.5]).__next__
+    )
+
+    response = serve_request.run_serve_request(
+        {
+            "id": 11,
+            "filePath": "n.ipynb",
+            "mode": "all",
+            "timeoutMs": 2500,
+            **extra_req,
+        },
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2, 3],
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+        teardown_client_fn=lambda target: teardown_calls.append(target),
+    )
+    assert executed == [(0, cells[0]), (3, cells[3])]
+    assert timeouts == [3]
+    assert response["success"] is True
+    assert response["executedCells"] == [0, 3]
+    assert response["durationMs"] == 1500
+    assert response["id"] == 11
+    assert [call["cell_index"] for call in summary_calls] == [0, 2, 3]
+    assert [call["status"] for call in summary_calls] == ["ok", "skipped", "ok"]
+    assert [call["duration_ms"] for call in summary_calls] == [250, 0, 500]
+    assert [call["max_output_chars"] for call in summary_calls] == [
+        12_000,
+        12_000,
+        12_000,
+    ]
+    assert [call["include_raw"] for call in summary_calls] == [expected_include_raw] * 3
+    assert cap_calls == [response["outputs"]]
+    assert kill_calls == [] and teardown_calls == []
+
+
+def test_serve_request_reports_timeout_seconds_and_timeout_setter_failures(
+    monkeypatch, capsys
+):
+    cells = [{"cell_type": "code", "source": "x", "metadata": {}}]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+    executed = []
+
+    class Client:
+        def execute_cell(self, cell, idx):
+            executed.append(idx)
+
+        @property
+        def timeout(self):
+            return None
+
+        @timeout.setter
+        def timeout(self, value):
+            raise RuntimeError("cannot set timeout")
+
+    timeout_calls = []
+    response = serve_request.run_serve_request(
+        {"filePath": "n.ipynb", "mode": "all"},
+        Client(),
+        nb,
+        "n.ipynb",
+        timeout_seconds_fn=lambda ms: timeout_calls.append(ms) or 77,
+        select_cell_indexes_fn=lambda req, total: [0],
+    )
+    assert executed == [0]
+    assert timeout_calls == [120_000]
+    assert (
+        "opencode-ipynb helper: setting kernel timeout: RuntimeError: cannot set timeout"
+        in capsys.readouterr().err
+    )
+    assert response["success"] is True
+    assert "id" not in response
+
+
+def test_serve_request_cell_failure_index_and_kernel_teardown(monkeypatch):
+    cells = [
+        {"cell_type": "code", "source": "first", "metadata": {}},
+        {"cell_type": "code", "source": ["sec", "ond"], "metadata": {}},
+        {"cell_type": "code", "source": "third", "metadata": {}},
+    ]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+    kill_calls = []
+    teardown_calls = []
+    monkeypatch.setattr(serve_request.time, "time", lambda: 50.0)
+
+    class Boom(Exception):
+        pass
+
+    class ListSourceClient:
+        def __init__(self):
+            self.timeout = None
+
+        def execute_cell(self, cell, idx):
+            raise Boom("failed during second cell")
+
+    client = ListSourceClient()
+    response = serve_request.run_serve_request(
+        {"id": 21, "filePath": "n.ipynb", "mode": "all"},
+        client,
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+        teardown_client_fn=lambda target: teardown_calls.append(target),
+    )
+    assert response["error"]["ename"] == "Boom"
+    assert response["error"]["cellIndex"] == 1
+    assert response["id"] == 21
+    assert kill_calls == [] and teardown_calls == []
+
+    class NegativeIndexClient:
+        def __init__(self):
+            self.timeout = None
+
+        def execute_cell(self, cell, idx):
+            error = Boom("boom in third source")
+            error.cell_index = -2
+            raise error
+
+    response = serve_request.run_serve_request(
+        {"id": 22, "filePath": "n.ipynb", "mode": "all"},
+        NegativeIndexClient(),
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+        teardown_client_fn=lambda target: teardown_calls.append(target),
+    )
+    assert response["error"]["cellIndex"] == 2
+    assert response["id"] == 22
+    assert kill_calls == [] and teardown_calls == []
+
+    class ValidIndexError(Exception):
+        pass
+
+    class IndexedClient:
+        def __init__(self):
+            self.timeout = None
+
+        def execute_cell(self, cell, idx):
+            error = ValidIndexError("explicit cell")
+            error.cell_index = 2
+            raise error
+
+    response = serve_request.run_serve_request(
+        {"id": 23, "filePath": "n.ipynb", "mode": "all"},
+        IndexedClient(),
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert response["error"]["cellIndex"] == 2
+    assert response["id"] == 23
+
+    fallback_nb = SimpleNamespace(
+        cells=[
+            {"cell_type": "code", "source": "alpha", "metadata": {}},
+            {"cell_type": "code", "source": "beta", "metadata": {}},
+        ],
+        metadata={},
+    )
+    _fake_nbformat_module(monkeypatch, cells=fallback_nb.cells)
+
+    class UnrelatedFailureClient:
+        def __init__(self):
+            self.timeout = None
+
+        def execute_cell(self, cell, idx):
+            raise Boom("nothing matches")
+
+    response = serve_request.run_serve_request(
+        {"id": 24, "filePath": "n.ipynb", "mode": "all"},
+        UnrelatedFailureClient(),
+        fallback_nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [1, 0],
+    )
+    assert response["error"]["ename"] == "Boom"
+    assert response["error"]["cellIndex"] == 1
+    assert response["id"] == 24
+
+
+def test_serve_request_kernel_broken_and_timeout_exceptions(monkeypatch):
+    cells = [{"cell_type": "code", "source": "x = 1", "metadata": {}}]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+
+    class DeadKernelError(Exception):
+        pass
+
+    class KernelRestartRequired(Exception):
+        pass
+
+    class CellTimeoutError(Exception):
+        pass
+
+    for exc_type, message in (
+        (DeadKernelError, "kernel died during execution"),
+        (KernelRestartRequired, "kernel died during execution"),
+        (CellTimeoutError, "kernel stopped after a cell timeout"),
+    ):
+
+        class Client:
+            def __init__(self):
+                self.timeout = None
+
+            def execute_cell(self, cell, idx):
+                raise exc_type("cell exploded")
+
+        client = Client()
+        kill_calls = []
+        teardown_calls = []
+        with pytest.raises(serve_request.KernelBroken, match=message) as info:
+            serve_request.run_serve_request(
+                {"id": 31, "filePath": "n.ipynb", "mode": "all"},
+                client,
+                nb,
+                "n.ipynb",
+                select_cell_indexes_fn=lambda req, total: [0],
+                kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+                teardown_client_fn=lambda target: teardown_calls.append(target),
+            )
+        assert str(info.value) == message
+        assert kill_calls == [(client,)]
+        assert teardown_calls == [client]
+
+
+def test_serve_request_timeout_argument_defaults(monkeypatch):
+    cells = [{"cell_type": "code", "source": "x", "metadata": {}}]
+    _fake_nbformat_module(monkeypatch, cells=cells)
+    nb = SimpleNamespace(cells=[], metadata={})
+    calls = []
+
+    class Client:
+        def __init__(self):
+            self._timeout = None
+
+        @property
+        def timeout(self):
+            return self._timeout
+
+        @timeout.setter
+        def timeout(self, value):
+            self._timeout = value
+            calls.append(value)
+
+        def execute_cell(self, cell, idx):
+            if idx == 0:
+                raise ValueError("first")
+            raise AssertionError("unexpected")
+
+    response = serve_request.run_serve_request(
+        {"filePath": "n.ipynb", "mode": "all"},
+        Client(),
+        nb,
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0],
+        timeout_seconds_fn=lambda ms: calls.append(ms) or 9,
+    )
+    assert calls == [120_000, 9]
+    assert response["error"]["cellIndex"] == 0
+
+
+def test_one_shot_selection_and_empty_responses(monkeypatch):
+    _fake_nbclient_module(monkeypatch, object)
+    nb = SimpleNamespace(cells=[{"cell_type": "code", "source": "x", "metadata": {}}])
+
+    def raise_selection(req, total):
+        raise ValueError("cannot select")
+
+    failed = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=raise_selection,
+    )
+    assert failed["success"] is False
+    assert failed["error"]["kind"] == "PythonRunnerError"
+    assert failed["error"]["ename"] == "ValueError"
+    assert failed["error"]["evalue"] == "cannot select"
+    assert failed["error"]["cellIndex"] == -1
+
+    monkeypatch.setattr(one_shot.time, "time", lambda: 10.5)
+    empty = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        10.0,
+        select_cell_indexes_fn=lambda req, total: [],
+    )
+    assert empty == {
+        "success": True,
+        "executedCells": [],
+        "durationMs": 500,
+        "saved": False,
+        "outputs": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("extra_req", "expected_include_raw"),
+    [
+        ({}, False),
+        ({"save": True}, True),
+        ({"includeRawOutputs": True}, True),
+        ({"save": False, "includeRawOutputs": True}, True),
+    ],
+)
+def test_one_shot_executes_cells_and_builds_summaries(
+    monkeypatch, extra_req, expected_include_raw
+):
+    cells = [
+        {"cell_type": "code", "source": "a = 1", "metadata": {}},
+        {"cell_type": "markdown", "source": "text"},
+        {"cell_type": "code", "source": " ", "metadata": {}},
+        {"cell_type": "code", "source": "b = 2", "metadata": {}},
+    ]
+    nb = SimpleNamespace(cells=cells, metadata={})
+    created = []
+    executed = []
+    setups = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+            created.append(self)
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            setups.append((self, env))
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            executed.append((idx, cell))
+
+    _fake_nbclient_module(monkeypatch, Client)
+    summary_calls, build_summary = _summary_recorder()
+    cap_calls = []
+    kill_calls = []
+    active_calls = []
+    timeout_calls = []
+    kernel_name_calls = []
+    env_calls = []
+    clock = iter([100.0, 108.0, 108.0, 108.25, 108.5, 109.0, 109.5])
+    monkeypatch.setattr(one_shot.time, "time", lambda: 200.75)
+    monkeypatch.setattr(one_shot.time, "monotonic", clock.__next__)
+
+    response = one_shot.run_nbclient(
+        {
+            "mode": "all",
+            "timeoutMs": 2000,
+            "maxOutputChars": 321,
+            "kernelEnv": {"K": "V"},
+            **extra_req,
+        },
+        nb,
+        "dir/n.ipynb",
+        200.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2, 3],
+        timeout_seconds_fn=lambda ms: timeout_calls.append(ms) or 2,
+        resolve_kernel_name_fn=lambda req, notebook: (
+            kernel_name_calls.append((req, notebook)) or "python"
+        ),
+        kernel_env_fn=lambda req: env_calls.append(req) or {"KERNEL": "ENV"},
+        get_kernel_pid_fn=lambda client: 4321,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+        set_active_client_fn=lambda client: active_calls.append(client),
+    )
+    # monotonic values: deadline calc 100; cell0 check 108 (== deadline), start108, end108.25; cell3 check108.5, start109, end109.5
+    assert response["success"] is True
+    assert response["executedCells"] == [0, 3]
+    assert response["durationMs"] == 750
+    assert response["saved"] is False
+    assert response["outputs"] == [
+        {
+            "cellIndex": 0,
+            "status": "ok",
+            "durationMs": 250,
+            "maxOutputChars": 321,
+            "includeRaw": expected_include_raw,
+        },
+        {
+            "cellIndex": 2,
+            "status": "skipped",
+            "durationMs": 0,
+            "maxOutputChars": 321,
+            "includeRaw": expected_include_raw,
+        },
+        {
+            "cellIndex": 3,
+            "status": "ok",
+            "durationMs": 500,
+            "maxOutputChars": 321,
+            "includeRaw": expected_include_raw,
+        },
+    ]
+    assert timeout_calls == [2000]
+    assert kernel_name_calls and kernel_name_calls[0][1] is nb
+    assert env_calls == [
+        {
+            "mode": "all",
+            "timeoutMs": 2000,
+            "maxOutputChars": 321,
+            "kernelEnv": {"K": "V"},
+            **extra_req,
+        }
+    ]
+    assert len(created) == 1
+    client = created[0]
+    assert client.args == (nb,)
+    assert client.kwargs == {
+        "timeout": 2,
+        "kernel_name": "python",
+        "resources": {
+            "metadata": {"path": os.path.dirname(os.path.abspath("dir/n.ipynb"))}
+        },
+    }
+    assert setups == [(client, {"KERNEL": "ENV"})]
+    assert active_calls == [client]
+    assert executed == [(0, cells[0]), (3, cells[3])]
+    assert kill_calls == [(client, 4321)]
+    assert [call["cell_index"] for call in summary_calls] == [0, 2, 3]
+    assert [call["status"] for call in summary_calls] == ["ok", "skipped", "ok"]
+    assert [call["duration_ms"] for call in summary_calls] == [250, 0, 500]
+    assert [call["max_output_chars"] for call in summary_calls] == [321, 321, 321]
+    assert [call["include_raw"] for call in summary_calls] == [expected_include_raw] * 3
+    assert cap_calls == [response["outputs"]]
+
+
+def test_one_shot_deadline_equality_is_not_a_timeout(monkeypatch):
+    cells = [{"cell_type": "code", "source": "x", "metadata": {}}]
+    nb = SimpleNamespace(cells=cells, metadata={})
+    executed = []
+    kill_calls = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            executed.append(idx)
+
+    _fake_nbclient_module(monkeypatch, Client)
+    # timeoutMs=0 -> budget 5.003; base 100 => deadline 105.003; check equal proceeds.
+    monkeypatch.setattr(
+        one_shot.time, "monotonic", iter([100.0, 105.003, 105.003, 105.503]).__next__
+    )
+    response = one_shot.run_nbclient(
+        {"mode": "all", "timeoutMs": 0},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0],
+        timeout_seconds_fn=lambda ms: 1,
+        get_kernel_pid_fn=lambda client: 555,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert executed == [0]
+    assert response["success"] is True
+    assert response["executedCells"] == [0]
+    assert kill_calls[0][1] == 555
+
+
+def test_one_shot_defaults_kernel_name_resource_path_and_no_executable(monkeypatch):
+    cells = [
+        {"cell_type": "code", "source": " ", "metadata": {}},
+        {"cell_type": "markdown", "source": "md"},
+    ]
+    nb = SimpleNamespace(cells=cells, metadata={})
+    created = []
+    kill_calls = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            created.append((args, kwargs))
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            raise AssertionError("no executable cells")
+
+    _fake_nbclient_module(monkeypatch, Client)
+    summary_calls, build_summary = _summary_recorder()
+    cap_calls = []
+    monkeypatch.setattr(one_shot.time, "time", lambda: 12.5)
+    monkeypatch.setattr(one_shot.time, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(one_shot.os.path, "abspath", lambda path: "file.ipynb")
+
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "file.ipynb",
+        12.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1],
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+    )
+    assert created == []
+    assert kill_calls == []
+    assert response["success"] is True
+    assert response["executedCells"] == []
+    assert response["durationMs"] == 500
+    assert response["outputs"] == [
+        {
+            "cellIndex": 0,
+            "status": "skipped",
+            "durationMs": 0,
+            "maxOutputChars": 12_000,
+            "includeRaw": False,
+        }
+    ]
+    assert len(summary_calls) == 1
+    assert summary_calls[0]["status"] == "skipped"
+    assert summary_calls[0]["duration_ms"] == 0
+    assert cap_calls == [response["outputs"]]
+
+    executable_cells = [{"cell_type": "code", "source": "x", "metadata": {}}]
+    nb.cells = executable_cells
+    created_clients = []
+    created_instances = []
+    envs = []
+
+    class ExecClient:
+        def __init__(self, *args, **kwargs):
+            created_clients.append((args, kwargs))
+            created_instances.append(self)
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            envs.append(env)
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            pass
+
+    _fake_nbclient_module(monkeypatch, ExecClient)
+    monkeypatch.setattr(one_shot.time, "monotonic", iter([0.0, 1.0, 1.0, 1.5]).__next__)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "file.ipynb",
+        12.0,
+        select_cell_indexes_fn=lambda req, total: [0],
+        resolve_kernel_name_fn=lambda req, notebook: None,
+        kernel_env_fn=lambda req: {"FROM": "REQ"},
+        get_kernel_pid_fn=lambda client: None,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+        build_cell_summary_fn=build_summary,
+        cap_raw_outputs_fn=cap_calls.append,
+    )
+    assert len(created_clients) == 1
+    assert created_clients[0][1] == {
+        "timeout": 120,
+        "kernel_name": "python3",
+        "resources": {"metadata": {"path": "."}},
+    }
+    assert envs == [{"FROM": "REQ"}]
+    assert kill_calls == [(created_instances[0], None)]
+    assert response["success"] is True and response["durationMs"] == 500
+
+
+def test_one_shot_deadline_timeout_kills_kernel(monkeypatch):
+    cells = [
+        {"cell_type": "code", "source": "a", "metadata": {}},
+        {"cell_type": "code", "source": "b", "metadata": {}},
+    ]
+    nb = SimpleNamespace(cells=cells, metadata={})
+    executed = []
+    kill_calls = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            executed.append(idx)
+
+    _fake_nbclient_module(monkeypatch, Client)
+    # timeoutMs=0 -> max(0.001, 0)*3 + 5 = 5.003; base 100 => deadline 105.003
+    # cell 0: check 100.5 (ok), start 100.5, end 101.0; cell 1: check 106 (> deadline)
+    clock = iter([100.0, 100.5, 100.5, 101.0, 106.0])
+    monkeypatch.setattr(one_shot.time, "monotonic", clock.__next__)
+    response = one_shot.run_nbclient(
+        {"mode": "all", "timeoutMs": 0},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1],
+        timeout_seconds_fn=lambda ms: 1,
+        get_kernel_pid_fn=lambda client: 777,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert executed == [0]
+    assert len(kill_calls) == 1
+    assert len(kill_calls[0]) == 2 and kill_calls[0][1] == 777
+    assert response["error"]["kind"] == "CellExecutionError"
+    assert response["error"]["ename"] == "CellTimeoutError"
+    assert (
+        response["error"]["evalue"]
+        == "the one-shot request exceeded its total deadline"
+    )
+    assert response["error"]["cellIndex"] == 1
+
+
+def test_one_shot_error_index_resolution_and_kill_paths(monkeypatch):
+    cells = [
+        {"cell_type": "code", "source": "first", "metadata": {}},
+        {"cell_type": "code", "source": ["sec", "ond"], "metadata": {}},
+        {"cell_type": "code", "source": "   ", "metadata": {}},
+    ]
+    nb = SimpleNamespace(cells=cells, metadata={})
+    kill_calls = []
+    created = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            created.append(self)
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            raise RuntimeError("boom second unit failed")
+
+    _fake_nbclient_module(monkeypatch, Client)
+    monkeypatch.setattr(one_shot.time, "monotonic", lambda: 0.0)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        get_kernel_pid_fn=lambda client: 888,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    # whitespace source must not match empty zone; "second" matches cell 1
+    assert response["error"]["ename"] == "RuntimeError"
+    assert response["error"]["cellIndex"] == 1
+    assert response["error"]["traceback"]
+    client = created[0]
+    assert kill_calls == [(client, 888), (client,)]
+    assert "id" not in response
+
+    class IndexedError(Exception):
+        pass
+
+    class IndexedClient(Client):
+        def execute_cell(self, cell, idx):
+            error = IndexedError("explicit")
+            error.cell_index = 2
+            raise error
+
+    kill_calls.clear()
+    _fake_nbclient_module(monkeypatch, IndexedClient)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1, 2],
+        get_kernel_pid_fn=lambda client: 999,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert response["error"]["cellIndex"] == 2
+    assert kill_calls[-1][0] is not None and len(kill_calls) == 2
+
+    class FallbackClient(Client):
+        def execute_cell(self, cell, idx):
+            raise RuntimeError("no source matches")
+
+    fallback_nb = SimpleNamespace(
+        cells=[
+            {"cell_type": "code", "source": "alpha", "metadata": {}},
+            {"cell_type": "code", "source": "beta", "metadata": {}},
+        ],
+        metadata={},
+    )
+    kill_calls.clear()
+    _fake_nbclient_module(monkeypatch, FallbackClient)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        fallback_nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [1, 0],
+        get_kernel_pid_fn=lambda client: None,
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert response["error"]["cellIndex"] == 1
+
+    class SetupFailureClient(Client):
+        def setup_kernel(self, env=None):
+            raise RuntimeError("setup failed")
+
+    kill_calls.clear()
+    _fake_nbclient_module(monkeypatch, SetupFailureClient)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0],
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert response["error"]["ename"] == "RuntimeError"
+    assert response["error"]["cellIndex"] == 0
+    assert (
+        len(kill_calls) == 1
+        and kill_calls[0][0] is not None
+        and len(kill_calls[0]) == 1
+    )
+
+    kill_calls.clear()
+
+    class ConstructorFailureClient(Client):
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("constructor failed")
+
+    _fake_nbclient_module(monkeypatch, ConstructorFailureClient)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0],
+        kill_kernel_process_group_fn=lambda *args: kill_calls.append(args),
+    )
+    assert response["error"]["ename"] == "RuntimeError"
+    assert response["error"]["cellIndex"] == 0
+    assert kill_calls == [(None,)]
 
 
 class _FakeLibproc:
