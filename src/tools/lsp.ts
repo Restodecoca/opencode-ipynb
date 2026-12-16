@@ -11,6 +11,7 @@ import {
 } from "../tool.js"
 import {
   checkPyrightAvailability,
+  confineRootForWorktree,
   diagnoseNotebook,
   diagnosticFallbackTempPath,
   diagnosticTempPath,
@@ -61,6 +62,10 @@ export const ipynbLspTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     context.abort.throwIfAborted()
     const pluginOpts = resolveToolOptions(context)
+    const confineRoot = await confineRootForWorktree(
+      context.worktree,
+      context.warningSink
+    )
     try {
       const approvedPath = await assertReadPermission(context, input.filePath)
       context.abort.throwIfAborted()
@@ -337,6 +342,7 @@ export const ipynbLspTool = tool({
         displayPath: input.filePath,
         tempFilePath: tempFile,
         ownedTempFile: true,
+        confineRoot,
         ...(context.warningSink === undefined
           ? {}
           : { warningSink: context.warningSink }),

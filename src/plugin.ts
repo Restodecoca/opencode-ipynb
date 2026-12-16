@@ -4,6 +4,7 @@ import { disposeSharedKernelManager, resolveOptionsFromEnv } from "./services/in
 import { registerV2Tools, resolveSessionLocation } from "./plugin-v2.js"
 import { parsePluginOptions } from "./plugin-options.js"
 import {
+  confineRootForWorktree,
   diagnoseNotebook,
   diagnosticFallbackTempPath,
   diagnosticTempPath,
@@ -215,6 +216,7 @@ const plugin: Plugin.Plugin = {
         return
       }
       rememberSessionLocation(location)
+      const confineRoot = await confineRootForWorktree(location.worktree, sink)
       await rpcRegistration.events.emit("changed", { filePath }).catch((error) => {
         sink.add(warningFrom("cleanup", error, "emitting the changed event"))
       })
@@ -403,6 +405,7 @@ const plugin: Plugin.Plugin = {
         const diagnostics = await diagnoseNotebook({
           tempFilePath: tempFile,
           ownedTempFile: true,
+          confineRoot,
           requestFallbackPermission: async () => {
             try {
               await context.permission.assert({

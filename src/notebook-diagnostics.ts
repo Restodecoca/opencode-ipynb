@@ -8,10 +8,12 @@ import { ShellCommandError } from "./notebook-pyright.js"
 import {
   diagnosticFallbackTempPath,
   diagnosticNameFor,
+  pinnedDirectoryRoot,
   scavengeStaleDiagnosticTemps,
   withDiagnosticLock
 } from "./diagnostic-temp.js"
 import { runPyrightDiagnostics } from "./diagnostic-pyright.js"
+import { pathInside } from "./utils/paths.js"
 import {
   isNativeErrorCode,
   openPinnedDirectoryNative,
@@ -32,7 +34,7 @@ export {
   type PyrightUnavailableReason
 } from "./notebook-pyright.js"
 export { sanitizeNotebookText } from "./notebook-sanitize.js"
-export { diagnosticFallbackTempPath, diagnosticTempPath } from "./diagnostic-temp.js"
+export { diagnosticFallbackTempPath, diagnosticTempPath, confineRootForWorktree } from "./diagnostic-temp.js"
 
 export interface NotebookDiagnostic {
   readonly cellIndex: number
@@ -53,6 +55,7 @@ export interface NotebookDiagnosticsOptions {
   readonly where?: string
   readonly tempFilePath?: string
   readonly ownedTempFile?: boolean
+  readonly confineRoot?: string | undefined
   readonly requestFallbackPermission?: () => Promise<void>
   readonly pythonPath?: string
   readonly pyrightPath?: string
@@ -104,11 +107,17 @@ export const diagnoseNotebook = async (
     collected.push(warning)
     options.warningSink?.add(warning)
   }
-  let resolvedFile = path.resolve(filePath)
-  try {
-    resolvedFile = realpathSync(filePath)
-  } catch (error) {
-    record(warningFrom("path-resolution", error, `resolving ${filePath}`))
+  const lexicalFile = path.resolve(filePath)
+  const useLexical =
+    options.confineRoot !== undefined &&
+    pathInside(options.confineRoot, lexicalFile)
+  let resolvedFile = lexicalFile
+  if (!useLexical) {
+    try {
+      resolvedFile = realpathSync(filePath)
+    } catch (error) {
+      record(warningFrom("path-resolution", error, `resolving ${filePath}`))
+    }
   }
   const directory = path.dirname(resolvedFile)
   const explicitTemp = options.tempFilePath
@@ -117,7 +126,10 @@ export const diagnoseNotebook = async (
     explicitTemp ?? path.join(path.dirname(resolvedFile), diagnosticNameFor(resolvedFile))
   if (owned) {
     await scavengeStaleDiagnosticTemps(directory, {
-      warningSink: { add: record, drain: () => [] }
+      warningSink: { add: record, drain: () => [] },
+      ...(options.confineRoot === undefined
+        ? {}
+        : { confineRoot: options.confineRoot })
     })
   }
   const result: NotebookDiagnosticsResult = await withDiagnosticLock(tempFile, async () => {
@@ -135,37 +147,31 @@ export const diagnoseNotebook = async (
         notify(`closing diagnostics temp directory ${label}`, error)
       }
     }
+    const normalizeDirectory = (value: string): string => {
+      const resolved = path.resolve(value)
+      return process.platform === "win32" ? resolved.toLowerCase() : resolved
+    }
+    let pinnedTempDirectory: string | undefined
     const openTemp = async (
       file: string,
       expectedText: string
     ): Promise<NativePinnedDirectory | undefined> => {
       const directory = path.dirname(path.resolve(file))
-      const rootDirectory = path.dirname(directory)
-      let expectedDirectory: string
+      const rootDirectory = pinnedDirectoryRoot(directory, options.confineRoot)
+      let pinned: NativePinnedDirectory | undefined
+      let expectedDirectory: string | undefined
       try {
-        expectedDirectory = realpathSync(directory)
-      } catch (error) {
-        throw new TempFileError(
-          `cannot resolve diagnostics temp directory ${directory}: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        )
-      }
-      const normalizeDirectory = (value: string): string => {
-        const resolved = path.resolve(value)
-        return process.platform === "win32" ? resolved.toLowerCase() : resolved
-      }
-      const pinned = await openPinnedDirectoryNative(rootDirectory, directory, {
-        notify: (context, error) => notify(context, error)
-      })
-      try {
+        pinned = await openPinnedDirectoryNative(rootDirectory, directory, {
+          notify: (context, error) => notify(context, error)
+        })
+        expectedDirectory = pinned.dirPath()
         await writeFileAtRootNative({
           rootPath: rootDirectory,
           targetPath: path.resolve(file),
           verifyPinnedDirectory: (pinnedDirectory) => {
             if (
               normalizeDirectory(pinnedDirectory) !==
-              normalizeDirectory(expectedDirectory)
+              normalizeDirectory(expectedDirectory!)
             ) {
               throw Object.assign(
                 new Error(
@@ -208,7 +214,7 @@ export const diagnoseNotebook = async (
           notify: (context, error) => notify(context, error)
         })
       } catch (error) {
-        closePinned(pinned, directory)
+        if (pinned !== undefined) closePinned(pinned, directory)
         if (error instanceof TempFileError) throw error
         if (!owned && isNativeErrorCode(error, "EEXIST")) {
           throw new TempFileError(
@@ -230,8 +236,11 @@ export const diagnoseNotebook = async (
         }
         throw error
       }
-      if (owned) return pinned
-      closePinned(pinned, directory)
+      if (owned && pinned !== undefined && expectedDirectory !== undefined) {
+        pinnedTempDirectory = expectedDirectory
+        return pinned
+      }
+      if (pinned !== undefined) closePinned(pinned, directory)
       return undefined
     }
 
@@ -276,6 +285,26 @@ export const diagnoseNotebook = async (
                 ? fallbackError.message
                 : String(fallbackError)
             }`
+          )
+        }
+      }
+      if (tempDirectory !== undefined && pinnedTempDirectory !== undefined) {
+        let currentPinned: string
+        try {
+          currentPinned = tempDirectory.dirPath()
+        } catch (error) {
+          throw new TempFileError(
+            `cannot verify diagnostics temp directory: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          )
+        }
+        if (
+          normalizeDirectory(currentPinned) !==
+          normalizeDirectory(pinnedTempDirectory)
+        ) {
+          throw new TempFileError(
+            `diagnostics temp directory changed: ${currentPinned}`
           )
         }
       }

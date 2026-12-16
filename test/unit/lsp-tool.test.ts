@@ -697,6 +697,77 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("refuses diagnostics temp when an ancestor of the notebook directory is swapped", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-ancestor-"))
+    const work = path.join(base, "work")
+    const rootA = path.join(work, "a")
+    const ab = path.join(rootA, "b")
+    fs.mkdirSync(ab, { recursive: true })
+    const file = path.join(ab, "notebook.ipynb")
+    const outside = path.join(base, "out")
+    fs.mkdirSync(path.join(outside, "b"), { recursive: true })
+    const tools = path.join(base, "tools")
+    fs.mkdirSync(tools)
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: 'SECRET_NOTEBOOK_SOURCE = "ANCESTOR_SWAP_OUTSIDE"'
+          }
+        ]
+      })
+    )
+    const capture = path.join(outside, "captured.py")
+    const fake = path.join(tools, "fake-pyright")
+    fs.writeFileSync(
+      fake,
+      `#!/bin/sh\nfor last; do :; done\ncp "$last" ${JSON.stringify(capture)}\necho '{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}'\n`,
+      "utf8"
+    )
+    fs.chmodSync(fake, 0o755)
+    process.env[ENV] = JSON.stringify({ pyrightPath: fake })
+    let swapped = false
+    const context = {
+      ...makeContext(work),
+      directory: work,
+      worktree: work,
+      ask: async (request: {
+        permission: string
+        metadata?: { operation?: string }
+      }) => {
+        if (
+          !swapped &&
+          request.permission === "edit" &&
+          request.metadata?.operation === "diagnostics-temp"
+        ) {
+          swapped = true
+          fs.renameSync(rootA, path.join(work, "a-parked"))
+          fs.symlinkSync(outside, rootA)
+        }
+      }
+    } as unknown as ToolContext
+    try {
+      const result = await runTool(file, context)
+      expect(swapped).toBe(true)
+      expect(result.metadata?.skipped).toBe("temp-unwritable")
+      expect(fs.existsSync(capture)).toBe(false)
+      expect(fs.readdirSync(outside)).toEqual(["b"])
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it("stops after the read prompt when diagnostics is cancelled there", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-read-"))
     const file = path.join(dir, "notebook.ipynb")

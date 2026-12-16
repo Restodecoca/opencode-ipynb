@@ -571,6 +571,30 @@ sys.stdout.buffer.flush()
     }
   })
 
+  it.skipIf(process.platform === "win32")("does not scavenge outside when an ancestor of a nested directory is swapped", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-scav-ancestor-"))
+    const work = path.join(base, "work")
+    const rootA = path.join(work, "a")
+    const ab = path.join(rootA, "b")
+    fs.mkdirSync(ab, { recursive: true })
+    const outside = path.join(base, "out")
+    fs.mkdirSync(path.join(outside, "b"), { recursive: true })
+    const stale = path.join(outside, "b", "opencode-ipynb-diag-0123456789abcdef.py")
+    fs.writeFileSync(stale, "OUTSIDE_STALE")
+    fs.chmodSync(stale, 0o600)
+    const old = new Date(Date.now() - MAX_DIAGNOSTIC_TEMP_AGE_MS - 60_000)
+    fs.utimesSync(stale, old, old)
+    fs.renameSync(rootA, path.join(work, "a-parked"))
+    fs.symlinkSync(outside, rootA)
+    const sink = makeWarningSink()
+    try {
+      await scavengeStaleDiagnosticTemps(ab, { warningSink: sink })
+      expect(fs.existsSync(stale)).toBe(true)
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("does not scavenge a stale-pattern caller-supplied temp file it does not own", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-caller-stale-"))
     const file = path.join(dir, "notebook.ipynb")

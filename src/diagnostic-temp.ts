@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { promises as fsp } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { isMissingPathError } from "./utils/fs/fs-errors.js"
@@ -7,17 +8,50 @@ import {
   openPinnedDirectoryNative,
   type NativeStat
 } from "./utils/fs/native-fs.js"
+import { pathInside } from "./utils/paths.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
 export const DIAGNOSTIC_TEMP_PATTERN =
   /^opencode-ipynb-diag-[0-9a-f]{16}\.py$/
 export const MAX_DIAGNOSTIC_TEMP_AGE_MS = 60 * 60 * 1000
 
+export const pinnedDirectoryRoot = (
+  directory: string,
+  confineRoot?: string | undefined
+): string => {
+  const resolved = path.resolve(directory)
+  if (confineRoot !== undefined) {
+    const root = path.resolve(confineRoot)
+    if (pathInside(root, resolved)) return root
+  }
+  return path.dirname(path.dirname(resolved))
+}
+
+export const confineRootForWorktree = async (
+  worktree: string,
+  warningSink?: WarningSink
+): Promise<string> => {
+  const resolved = path.resolve(worktree)
+  try {
+    return path.dirname(await fsp.realpath(resolved))
+  } catch (error) {
+    warningSink?.add(
+      warningFrom(
+        "path-resolution",
+        error,
+        `resolving confinement root for ${worktree}`
+      )
+    )
+    return path.dirname(resolved)
+  }
+}
+
 export const scavengeStaleDiagnosticTemps = async (
   directory: string,
   options?: {
     readonly warningSink?: WarningSink | undefined
     readonly now?: number | undefined
+    readonly confineRoot?: string | undefined
   }
 ): Promise<void> => {
   const sink = options?.warningSink
@@ -26,7 +60,7 @@ export const scavengeStaleDiagnosticTemps = async (
   }
   let dir
   const resolvedDirectory = path.resolve(directory)
-  const rootPath = path.dirname(resolvedDirectory)
+  const rootPath = pinnedDirectoryRoot(resolvedDirectory, options?.confineRoot)
   try {
     dir = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {
