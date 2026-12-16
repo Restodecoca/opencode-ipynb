@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -6,6 +6,13 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import { NATIVE_PLATFORMS, hostNativeTag } from "./native-binary.mjs"
+
+if (process.versions.bun === undefined) {
+  console.error(
+    "tarball-smoke: must run under Bun; the published bundle is Bun-targeted and not Node-compatible"
+  )
+  process.exit(1)
+}
 
 const tarball = process.argv[2]
 if (tarball === undefined || !fs.existsSync(tarball)) {
@@ -45,7 +52,9 @@ try {
     "dist/index.js",
     "dist/index.d.ts",
     "dist/lsp.js",
+    "dist/lsp.d.ts",
     "dist/rpc.js",
+    "dist/rpc.d.ts",
     "server.js",
     "server.d.ts",
     "python/ipynb_runner.py",
@@ -60,6 +69,23 @@ try {
   ]) {
     assert.ok(fs.existsSync(path.join(installed, required)), `installed tarball is missing ${required}`)
   }
+  const installedNotices = fs.readFileSync(
+    path.join(installed, "THIRD_PARTY_NOTICES.md"),
+    "utf8"
+  )
+  const repositoryNotices = fs.readFileSync(
+    path.join(root, "THIRD_PARTY_NOTICES.md"),
+    "utf8"
+  )
+  assert.equal(
+    installedNotices.replace(/\r\n/g, "\n"),
+    repositoryNotices.replace(/\r\n/g, "\n"),
+    "installed THIRD_PARTY_NOTICES.md does not match the checked-in notices"
+  )
+  assert.match(installedNotices, /^## Bundled packages \(\d+\)$/m)
+  assert.match(installedNotices, /^### Copyright /m)
+  assert.match(installedNotices, /Permission is hereby granted, free of charge/)
+  assert.match(installedNotices, /THE SOFTWARE IS PROVIDED/)
   for (const forbidden of [".github", "scripts", "test", "docs", "src"]) {
     assert.ok(!fs.existsSync(path.join(installed, forbidden)), `installed tarball contains ${forbidden}`)
   }
