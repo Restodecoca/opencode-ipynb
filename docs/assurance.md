@@ -83,8 +83,12 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
   apply; it is not a general disable for output limits.
 - Linux/macOS/Windows export, notebook, sidecar, lease, and diagnostics-temp writes use the native pinned-directory primitives above; post-open directory movement is checked through the pinned handle path and fails when it leaves the worktree. Sidecar ownership uses per-scope lease files serialized per lease file with PID/start identity and startup scavenging; lease-registry reads/removals, quarantine removal, and legacy `.opencode/ipynb-lsp` cleanup use native pinned-directory handles for listing/stat/read/rename/unlink/rmdir. Diagnostics temp creation validates existing owner/mode/link-count under the pinned directory before atomic replacement, cleanup unlinks through the pinned directory handle, and stale temp scavenging uses pinned list/stat/unlink.
 - Cancellation is rechecked after each permission prompt and before Python
-  probes/spawns in export, LSP materialize, run, inspect, and repro; cancelled
-  export output-path and sidecar writes perform no filesystem changes.
+  probes/spawns in export, LSP materialize, run, inspect, and repro; aborted
+  export output-path writes perform no filesystem changes. LSP materialize
+  checks abort at entry, after permission prompts, and before lease/sidecar
+  commit; if abort occurs during the lease rename after sidecar placement, the
+  sidecar may remain without an owner lease (pinned by
+  `test/unit/virtual-materialize.test.ts`).
   `ipynb_inspect checkMissingPackages=true` fails explicitly when Python is
   unavailable, Markdown fences follow the notebook language, reproducibility
   detects standalone `random.seed()` alongside NumPy seeding, doctor reports

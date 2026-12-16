@@ -176,7 +176,10 @@
   namespace via `unshare --map-current-user`.
 - Cancellation is rechecked after permission prompts and before Python probes
   or spawns in export, LSP materialize, run, inspect, and repro; aborted export
-  output-path and sidecar writes perform no filesystem changes.
+  output-path writes perform no filesystem changes. LSP materialize checks abort
+  at entry, after permission prompts, and before lease/sidecar commit; if abort
+  occurs during the lease rename after sidecar placement, the sidecar may
+  remain without an owner lease.
 - `ipynb_inspect checkMissingPackages=true` reports an explicit error when no
   Python interpreter is available (and distinguishes checked versus unchecked
   state in output/metadata); Markdown read/export fences follow the notebook
