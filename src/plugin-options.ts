@@ -45,7 +45,7 @@ export const PluginOptionsSchema = z.object({
     .optional()
     .default(6_000)
     .describe(
-      "Default maximum number of output characters per cell for ipynb_read, ipynb_outputs read, and ipynb_run. Callers can still pass an explicit maxOutputChars to override."
+      "Default maximum number of output characters per cell for ipynb_read, ipynb_outputs read, ipynb_outputs read_error, and ipynb_run. Callers can still pass an explicit maxOutputChars to override."
     ),
   warmKernel: z
     .boolean()

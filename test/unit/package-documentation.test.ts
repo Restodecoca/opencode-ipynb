@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { z } from "zod"
 import { ipynbOutputsTool } from "../../src/tools/outputs.js"
+import { PluginOptionsSchema } from "../../src/plugin-options.js"
 
 const root = path.resolve(__dirname, "..", "..")
 const read = (file: string): string => fs.readFileSync(path.join(root, file), "utf8")
@@ -74,5 +75,19 @@ describe("package and runtime documentation contract", () => {
     const includeImages = schema.properties?.includeImages?.description ?? ""
     expect(includeImages).toContain("read")
     expect(includeImages).toMatch(/ignored for other operations/i)
+  })
+
+  it("documents the defaultMaxOutputChars plugin option across read_error too", () => {
+    const schema = z.toJSONSchema(PluginOptionsSchema, {
+      io: "input"
+    }) as {
+      properties?: Record<string, { readonly description?: string }>
+    }
+    const description =
+      schema.properties?.defaultMaxOutputChars?.description ?? ""
+    expect(description).toContain("ipynb_read")
+    expect(description).toContain("ipynb_outputs read")
+    expect(description).toContain("read_error")
+    expect(description).toContain("ipynb_run")
   })
 })
