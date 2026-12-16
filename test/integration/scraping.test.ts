@@ -76,6 +76,11 @@ describeIf(realHelperEnabled(), "integration > scraping", () => {
     expect(fetchSummary).toBeDefined()
     const stdout = fetchSummary?.stdout ?? ""
     expect(stdout.length).toBeGreaterThan(0)
+    if (stdout.startsWith("fetch failed: ")) {
+      expect(stdout.trim().length).toBeGreaterThan("fetch failed: ".length)
+    } else {
+      expect(stdout).toBe("status=200, title='Example Domain'\n")
+    }
   }, 120_000)
 
   it("ipynb_inspect on the example reports the expected cell counts", async () => {
