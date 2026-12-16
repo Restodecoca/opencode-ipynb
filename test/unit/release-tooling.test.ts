@@ -8,6 +8,7 @@ import {
   NATIVE_ADDON_EXPORTS,
   verifyNativeAddonExports
 } from "../../scripts/native-exports.mjs"
+import { npmInvocation } from "../../scripts/npm-command.mjs"
 
 const root = path.resolve(__dirname, "..", "..")
 const bun = process.execPath
@@ -92,6 +93,28 @@ describe("release dependency policy", () => {
     expect(read("scripts/prepack-check.ts")).toContain("tarball-smoke.mjs")
     expect(read("scripts/prepack-check.ts")).not.toContain("staleMarkers")
     expect(read("scripts/build-native.mjs")).not.toMatch(/npm_config_nodedir\s*:/)
+  })
+
+  it("invokes npm portably in prepack and tarball smoke", () => {
+    expect(npmInvocation(["pack", "--json"], "linux", undefined)).toEqual({
+      command: "npm",
+      args: ["pack", "--json"]
+    })
+    expect(
+      npmInvocation(["install", "pkg.tgz"], "win32", "C:\\Windows\\System32\\cmd.exe")
+    ).toEqual({
+      command: "C:\\Windows\\System32\\cmd.exe",
+      args: ["/d", "/s", "/c", "npm.cmd", "install", "pkg.tgz"]
+    })
+    expect(npmInvocation(["pack"], "win32", undefined)).toEqual({
+      command: "cmd.exe",
+      args: ["/d", "/s", "/c", "npm.cmd", "pack"]
+    })
+    for (const script of ["scripts/prepack-check.ts", "scripts/tarball-smoke.mjs"]) {
+      const source = read(script)
+      expect(source).toContain("npmInvocation")
+      expect(source).not.toMatch(/execFileSync\(\s*"npm"/)
+    }
   })
 
   it("clears stale Python mutation cache without swallowing deletion failures", () => {

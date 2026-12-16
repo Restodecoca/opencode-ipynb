@@ -7,6 +7,7 @@ import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import { NATIVE_PLATFORMS, hostNativeTag } from "./native-binary.mjs"
 import { NATIVE_ADDON_EXPORTS } from "./native-exports.mjs"
+import { npmInvocation } from "./npm-command.mjs"
 
 if (process.versions.bun === undefined) {
   console.error(
@@ -27,11 +28,18 @@ try {
     path.join(consumer, "package.json"),
     JSON.stringify({ private: true, type: "module" }, null, 2) + "\n"
   )
-  execFileSync(
-    "npm",
-    ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", tarball],
-    { cwd: consumer, stdio: "inherit" }
-  )
+  const install = npmInvocation([
+    "install",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    "--package-lock=false",
+    tarball
+  ])
+  execFileSync(install.command, install.args, {
+    cwd: consumer,
+    stdio: "inherit"
+  })
 
   const root = path.resolve(import.meta.dir, "..")
   const hostTag = hostNativeTag()

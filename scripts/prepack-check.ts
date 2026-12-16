@@ -9,6 +9,7 @@ import {
   verifyNativeFile
 } from "./native-binary.mjs"
 import { verifyThirdPartyNotices } from "./third-party-notices.mjs"
+import { npmInvocation } from "./npm-command.mjs"
 
 const root = path.resolve(import.meta.dir, "..")
 
@@ -188,9 +189,16 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-prepack-"))
 try {
   let packed: string[] = []
   try {
+    const pack = npmInvocation([
+      "pack",
+      "--json",
+      "--ignore-scripts",
+      "--pack-destination",
+      temporary
+    ])
     const output = execFileSync(
-      "npm",
-      ["pack", "--json", "--ignore-scripts", "--pack-destination", temporary],
+      pack.command,
+      pack.args,
       {
         cwd: root,
         encoding: "utf8",
