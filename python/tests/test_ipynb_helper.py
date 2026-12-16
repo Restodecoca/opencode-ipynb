@@ -494,6 +494,11 @@ def test_pid_namespace_mapping_for_descendants_and_reported_kernel_pid(monkeypat
     assert processes.reported_kernel_pid_for(700) == 700
 
 
+def test_descendants_from_map_handles_parent_cycles():
+    assert processes._descendants_from_map(1, {1: 2, 2: 1}) == [2]
+    assert set(processes._descendants_from_map(1, {1: 3, 2: 1, 3: 2})) == {2, 3}
+
+
 def test_report_pid_returns_none_when_namespace_mapping_unavailable(monkeypatch):
     monkeypatch.setattr(processes, "_host_self_pid", lambda: 500)
     monkeypatch.setattr(processes, "_read_proc_nspid", lambda host_pid: None)

@@ -374,9 +374,13 @@ def _descendants_from_map(root_pid: int, parent_of: Dict[int, int]) -> List[int]
     for pid, parent in parent_of.items():
         children.setdefault(parent, []).append(pid)
     found: List[int] = []
+    seen = {root_pid}
     stack = list(children.get(root_pid, []))
     while stack:
         pid = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
         found.append(pid)
         stack.extend(children.get(pid, []))
     return found
