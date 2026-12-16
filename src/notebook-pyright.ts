@@ -252,12 +252,18 @@ export const resolvePyrightCommand = (
   return { command: probe.command, shell: probe.shell }
 }
 
-const pyrightAvailability = new Map<string, { at: number; ok: boolean }>()
+const pyrightAvailability = new Map<
+  string,
+  { at: number; result: PyrightAvailabilityResult }
+>()
 const PYRIGHT_AVAILABILITY_TTL_MS = 60_000
 const PYRIGHT_AVAILABILITY_MAX = 32
 
-const rememberPyrightAvailability = (key: string, ok: boolean): void => {
-  pyrightAvailability.set(key, { at: Date.now(), ok })
+const rememberPyrightAvailability = (
+  key: string,
+  result: PyrightAvailabilityResult
+): void => {
+  pyrightAvailability.set(key, { at: Date.now(), result })
   if (pyrightAvailability.size > PYRIGHT_AVAILABILITY_MAX) {
     let oldestKey: string | undefined
     let oldestAt = Number.POSITIVE_INFINITY
@@ -278,6 +284,8 @@ export interface PyrightAvailabilityOptions {
 export type PyrightUnavailableReason =
   | "pyright-not-found"
   | "pyright-not-executable"
+  | "timeout"
+  | "aborted"
 
 export type PyrightAvailabilityResult =
   | { readonly ok: true }
@@ -339,11 +347,9 @@ export const checkPyrightAvailability = async (
   const key = `${command}:${shell ? "shell" : "direct"}`
   const cached = pyrightAvailability.get(key)
   if (cached !== undefined && Date.now() - cached.at < PYRIGHT_AVAILABILITY_TTL_MS) {
-    return cached.ok
-      ? { ok: true }
-      : { ok: false, skipped: "pyright-not-found" }
+    return cached.result
   }
-  let ok = false
+  let result: PyrightAvailabilityResult
   let cacheable = true
   try {
     const outcome = await runPyright(
@@ -355,16 +361,43 @@ export const checkPyrightAvailability = async (
       shell,
       sink
     )
-    ok = outcome.code === 0 && !outcome.timedOut && !outcome.aborted
-    if (outcome.timedOut || outcome.aborted) cacheable = false
+    if (outcome.aborted) {
+      result = { ok: false, skipped: "aborted" }
+      cacheable = false
+    } else if (outcome.timedOut) {
+      result = { ok: false, skipped: "timeout" }
+      cacheable = false
+      sink?.add(
+        warningFrom(
+          "python-probe",
+          new Error(
+            `pyright availability check timed out after ${timeoutMs}ms`
+          ),
+          `pyrightPath=${configured}`
+        )
+      )
+    } else if (outcome.code === 0) {
+      result = { ok: true }
+    } else {
+      result = { ok: false, skipped: "pyright-not-executable" }
+      sink?.add(
+        warningFrom(
+          "python-probe",
+          new Error(
+            `pyright --version exited with code ${outcome.code ?? "null"}${outcome.stderr.trim().length === 0 ? "" : `: ${outcome.stderr.trim().slice(0, 500)}`}`
+          ),
+          `pyrightPath=${configured}`
+        )
+      )
+      cacheable = false
+    }
   } catch (error) {
-    ok = false
+    result = { ok: false, skipped: "pyright-not-executable" }
+    cacheable = false
     sink?.add(warningFrom("python-probe", error, "checking pyright availability"))
   }
-  if (cacheable) rememberPyrightAvailability(key, ok)
-  return ok
-    ? { ok: true }
-    : { ok: false, skipped: "pyright-not-found" }
+  if (cacheable) rememberPyrightAvailability(key, result)
+  return result
 }
 
 export const isPyrightAvailable = async (

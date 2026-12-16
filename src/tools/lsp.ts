@@ -291,7 +291,11 @@ export const ipynbLspTool = tool({
           output:
             skipped === "pyright-not-found"
               ? PYRIGHT_NOT_FOUND_MESSAGE
-              : PYRIGHT_NOT_EXECUTABLE_MESSAGE,
+              : skipped === "pyright-not-executable"
+                ? PYRIGHT_NOT_EXECUTABLE_MESSAGE
+                : skipped === "timeout"
+                  ? `Diagnostics timed out after ${pluginOpts.diagnosticsTimeoutMs}ms; no conclusion was reached.`
+                  : "Diagnostics were aborted; no conclusion was reached.",
           metadata: {
             filePath: absolute,
             notebookDiagnostics: [],

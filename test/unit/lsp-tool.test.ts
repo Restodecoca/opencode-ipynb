@@ -78,6 +78,65 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("reports a bare pyright probe timeout as timeout instead of not found", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-bare-timeout-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const fake = path.join(dir, "pyright")
+    fs.writeFileSync(fake, "#!/bin/sh\nsleep 30\n", "utf8")
+    fs.chmodSync(fake, 0o755)
+    const previousPath = process.env.PATH
+    process.env.PATH = `${dir}${path.delimiter}${previousPath ?? ""}`
+    process.env[ENV] = JSON.stringify({
+      pyrightPath: "pyright",
+      diagnosticsTimeoutMs: 150
+    })
+    const sink = makeWarningSink()
+    try {
+      const result = await runTool(file, makeContext(dir, sink))
+      expect(result.output).toContain("timed out")
+      expect(result.output).not.toContain("Install it")
+      expect(result.metadata?.skipped).toBe("timeout")
+      expect(result.metadata?.error).toBe(true)
+      const warnings = sink.drain()
+      expect(
+        warnings.some((warning) => (warning.detail ?? "").includes("timed out"))
+      ).toBe(true)
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32")("reports a failing bare pyright --version as not executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-bare-fail-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const fake = path.join(dir, "pyright")
+    fs.writeFileSync(fake, "#!/bin/sh\necho broken >&2\nexit 1\n", "utf8")
+    fs.chmodSync(fake, 0o755)
+    const previousPath = process.env.PATH
+    process.env.PATH = `${dir}${path.delimiter}${previousPath ?? ""}`
+    process.env[ENV] = JSON.stringify({ pyrightPath: "pyright" })
+    const sink = makeWarningSink()
+    try {
+      const result = await runTool(file, makeContext(dir, sink))
+      expect(result.output).toContain("could not be executed")
+      expect(result.output).not.toContain("Install it")
+      expect(result.metadata?.skipped).toBe("pyright-not-executable")
+      expect(result.metadata?.error).toBe(true)
+      const warnings = sink.drain()
+      expect(
+        warnings.some((warning) => (warning.detail ?? "").includes("broken"))
+      ).toBe(true)
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("reports invalid output instead of claiming a clean notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-invalid-"))
     const file = path.join(dir, "notebook.ipynb")
