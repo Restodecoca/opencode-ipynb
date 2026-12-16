@@ -203,6 +203,9 @@ jobs:
       - name: Typecheck tests
         run: bun run typecheck:tests
 
+      - name: Python helper tests
+        run: python -m pytest python/tests -q
+
       - name: Test
         run: bun test
 
@@ -248,6 +251,9 @@ jobs:
 
       - name: Typecheck tests
         run: bun run typecheck:tests
+
+      - name: Python helper tests
+        run: python -m pytest python/tests -q
 
       - name: Test
         run: bun test

@@ -136,11 +136,14 @@ const disposeWindowsJob = (
       )
     }
   }
-  try {
-    job.addon.closeJobObject(job.handle)
-    job.closed = true
-  } catch (error) {
-    reportFailure(report, "closing the Windows job object for the helper process", error)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      job.addon.closeJobObject(job.handle)
+      job.closed = true
+      return
+    } catch (error) {
+      reportFailure(report, "closing the Windows job object for the helper process", error)
+    }
   }
 }
 

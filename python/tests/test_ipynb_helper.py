@@ -2042,6 +2042,7 @@ def test_proc_parent_map_dispatches_darwin_to_libproc(monkeypatch):
     assert processes._proc_parent_map() == {1: 0, 2: 1}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX ps/select only")
 def test_bounded_ps_output_limits_bytes_and_timeout():
     with pytest.raises(ValueError, match="ps output exceeded"):
         processes._bounded_ps_output(timeout_s=5, limit_bytes=1)

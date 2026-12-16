@@ -20,12 +20,15 @@
   Job Object through the native N-API addon before spawning the helper, passes
   its name through the environment, and has the helper join and assign itself
   before serving so the host retains the sole handle; there is no post-spawn
-  PID assignment or PID-reuse kill race, kill/exit/error paths terminate and
-  close (retrying unsuccessful closes), and failures are reported through
-  warning callbacks. The helper retains its own Job Object as a fallback when
+  PID assignment race (raw-PID `taskkill` remains as a fallback for
+  job-unattached/pre-join cleanup), kill/exit/error paths terminate and close
+  with a bounded immediate retry for failed closes, and failures are reported
+  through warning callbacks. The helper retains its own Job Object as a fallback when
   the parent job is absent/unavailable/restricted; an outer job that forbids
   nesting can defeat both assignments and remains an OS job boundary.
-  macOS now enumerates descendants via libproc `PROC_PIDT_SHORTBSDINFO` with
+  CI platform jobs now run the Python helper pytest suite as well, including
+  conditional real macOS libproc/kqueue smoke coverage. macOS now enumerates
+  descendants via libproc `PROC_PIDT_SHORTBSDINFO` with
   cross-UID permission errors aggregated into one warning and a bounded `/bin/ps`
   fallback (5 s and 1 MB output cap), and watches the parent via kqueue
   `EVFILT_PROC`/`NOTE_EXIT` with a short timeout and polling fallback; macOS

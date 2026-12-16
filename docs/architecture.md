@@ -151,11 +151,14 @@ with cell URI strings from nbformat cell ids (`#cell-id=<encoded>`), falling
 back to `#cell-index=<index>` for cells without ids and disambiguating duplicate
 ids; legacy virtual documents keep `#cell=<index>` URIs. `diffNotebookDocuments`
 emits `cells.structure.array` with string cell URIs and `didOpen`/`didClose` only
-for added/removed cell documents, `cells.data` for changed cell kind/language
-properties, and versioned `cells.textContent` updates only for changed cells;
-cell document versions are validated and must increase on content/language
-changes. The RPC exposes open params as `notebookDocument` without building the
-concatenated virtual text.
+for added/removed cell documents, `cells.data` for changed cell kind
+properties, and versioned `cells.textContent` updates for changed cells
+(language-only changes, which LSP 3.17 cannot express in place, also include a
+`cells.data` update plus a versioned full-text replacement and require the
+consumer to reopen the cell document if it needs the new `languageId`); cell
+document versions are validated as LSP integers and must increase on
+content/language changes. The RPC exposes open params as `notebookDocument`
+without building the concatenated virtual text.
 
 There are two virtual-document consumers:
 

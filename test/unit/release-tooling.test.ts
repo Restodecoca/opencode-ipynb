@@ -362,6 +362,12 @@ describe("CI release gates", () => {
         job.steps.some((step) => step.run?.includes("requirements-test.txt"))
       ).toBe(true)
       expect(job.steps.some((step) => step.run?.includes("pyright@"))).toBe(true)
+      expect(
+        job.steps.some(
+          (step) =>
+            step.run?.includes("python -m pytest python/tests") === true
+        )
+      ).toBe(true)
     }
   })
 

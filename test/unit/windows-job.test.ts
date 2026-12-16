@@ -196,6 +196,26 @@ describe("Windows parent-owned job containment", () => {
     expect(warnings).toEqual([])
   })
 
+  it("retries an unsuccessful close during discard", () => {
+    const { addon, calls } = makeAddon({
+      closeAttempts: [new Error("close failed"), undefined]
+    })
+    const warnings: unknown[] = []
+    const job = prepareWindowsJob({
+      platform: "win32",
+      addon,
+      notify: (error) => warnings.push(error)
+    })
+    discardWindowsJob(job)
+    expect(calls.map((call) => call[0])).toEqual([
+      "create",
+      "terminate",
+      "close",
+      "close"
+    ])
+    expect(warnings).toHaveLength(1)
+  })
+
   it("closes the job even when termination fails and reports it", () => {
     const proc = makeProc(4321)
     const { addon, calls } = makeAddon({
@@ -231,10 +251,6 @@ describe("Windows parent-owned job containment", () => {
     })
     attachWindowsJob(asChild(proc), job)
     terminateWindowsJob(asChild(proc), (error) => warnings.push(error))
-    expect(calls.map((call) => call[0])).toEqual(["create", "terminate", "close"])
-    expect(warnings).toHaveLength(1)
-    expect((warnings[0] as Error).message).toContain("closing the Windows job object")
-    terminateWindowsJob(asChild(proc), (error) => warnings.push(error))
     expect(calls.map((call) => call[0])).toEqual([
       "create",
       "terminate",
@@ -242,8 +258,10 @@ describe("Windows parent-owned job containment", () => {
       "close"
     ])
     expect(warnings).toHaveLength(1)
+    expect((warnings[0] as Error).message).toContain("closing the Windows job object")
     terminateWindowsJob(asChild(proc), (error) => warnings.push(error))
     expect(calls).toHaveLength(4)
+    expect(warnings).toHaveLength(1)
   })
 
   it("terminates the job and still kills explicit helper and kernel pids", () => {

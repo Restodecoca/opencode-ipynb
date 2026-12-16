@@ -1315,10 +1315,10 @@ static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
     }
   }
   HANDLE job = CreateJobObjectW(NULL, job_name);
+  DWORD create_err = job == NULL ? GetLastError() : 0;
   free(job_name);
   if (job == NULL) {
-    DWORD err = GetLastError();
-    throw_errno(env, (int)err);
+    throw_errno(env, (int)create_err);
     return NULL;
   }
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
@@ -1351,10 +1351,10 @@ static napi_value js_open_job_object(napi_env env, napi_callback_info info) {
     return js_throw(env, "ENOMEM", "could not encode the job name");
   }
   HANDLE job = OpenJobObjectW(0x001F001F, FALSE, job_name);
+  DWORD open_err = job == NULL ? GetLastError() : 0;
   free(job_name);
   if (job == NULL) {
-    DWORD err = GetLastError();
-    throw_errno(env, (int)err);
+    throw_errno(env, (int)open_err);
     return NULL;
   }
   return make_handle(env, (intptr_t)job);
