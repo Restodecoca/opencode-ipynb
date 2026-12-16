@@ -89,7 +89,10 @@ describe("position mapping scale", () => {
     expect(change.change.cells?.structure).toBeUndefined()
     expect(change.change.cells?.textContent).toEqual([
       {
-        document: { uri: "file:///notebook.ipynb#cell=cell-2500" },
+        document: {
+          uri: "file:///notebook.ipynb#cell-id=cell-2500",
+          version: 2
+        },
         changes: [{ text: "value_2500 = changed" }]
       }
     ])

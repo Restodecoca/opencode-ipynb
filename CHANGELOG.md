@@ -92,14 +92,19 @@
 
 ### LSP notebook synchronization
 
-- Added LSP 3.17 `notebookDocument` support: `buildNotebookDocument` builds
-  snapshots with stable cell URIs from nbformat cell ids (fallback index),
-  `diffNotebookDocuments` emits structural `didOpen`/`didClose` changes only for
-  added/removed cell documents and full `textContent` updates only for changed
-  cells, and the RPC exposes `notebookDocument({ filePath })` with monotonic
-  per-plugin versions while `document`/`changed` remain compatible. Built-in
-  pyright CLI diagnostics and external file materialization remain whole-file
-  fallbacks; notebook-aware servers can consume the cell-level sync path.
+- Added LSP 3.17 `notebookDocument` support with spec-shaped open params and
+  diffs: `buildNotebookDocument`/`buildNotebookDocumentOpenParams` use string
+  cell-document URIs from nbformat cell ids (`#cell-id=...`) with
+  `#cell-index=...` fallbacks and duplicate-id disambiguation,
+  `diffNotebookDocuments` emits `cells.structure` array/didOpen/didClose only
+  for added/removed cell documents, `cells.data` for changed kind/language
+  properties, and versioned `cells.textContent` only for changed cells while
+  validating cell-document versions. The RPC exposes
+  `notebookDocument({ filePath })` with monotonic per-plugin versions without
+  concatenating the virtual text; legacy `document`/`changed` shapes and
+  index-fragment cell URIs remain compatible. Built-in pyright CLI diagnostics
+  and external file materialization remain whole-file fallbacks; notebook-aware
+  servers can consume the cell-level sync path.
 
 ### Tooling and assurance
 

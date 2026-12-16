@@ -15,7 +15,7 @@ import {
   documentFromNotebookModel,
   loadNotebookModel
 } from "./load-document.js"
-import { buildNotebookDocument } from "./lsp.js"
+import { buildNotebookDocumentOpenParams } from "./lsp.js"
 import {
   clearPermissionAliases,
   permissionAliases
@@ -143,17 +143,17 @@ const plugin: Plugin.Plugin = {
         try {
           const model = await loadModel((input as { filePath: string }).filePath)
           const version = (notebookVersions.get(model.filePath) ?? 0) + 1
-          notebookVersions.set(model.filePath, version)
-          const snapshot = buildNotebookDocument(model.notebook, {
+          const open = buildNotebookDocumentOpenParams(model.notebook, {
             filePath: model.filePath,
             notebookUri: model.notebookUri,
             version,
             ...(model.pythonPath === undefined ? {} : { pythonPath: model.pythonPath })
           })
+          notebookVersions.set(model.filePath, version)
           return {
             filePath: model.filePath,
-            notebookDocument: snapshot.notebookDocument,
-            cellTextDocuments: snapshot.cellTextDocuments
+            notebookDocument: open.notebookDocument,
+            cellTextDocuments: open.cellTextDocuments
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)

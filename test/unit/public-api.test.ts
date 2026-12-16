@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import plugin, {
   buildNotebookDocument,
+  buildNotebookDocumentOpenParams,
   buildNotebookVirtualDocument,
   defaultNotebookCellUri,
   diffNotebookDocuments,
@@ -14,6 +15,7 @@ describe("public API entrypoint", () => {
     expect(plugin).toBeDefined()
     expect(typeof buildNotebookVirtualDocument).toBe("function")
     expect(typeof buildNotebookDocument).toBe("function")
+    expect(typeof buildNotebookDocumentOpenParams).toBe("function")
     expect(typeof defaultNotebookCellUri).toBe("function")
     expect(typeof diffNotebookDocuments).toBe("function")
     expect(typeof makePositionMapper).toBe("function")

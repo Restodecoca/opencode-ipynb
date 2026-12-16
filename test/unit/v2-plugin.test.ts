@@ -807,7 +807,7 @@ describe("LSP integration", () => {
           uri: string
           notebookType: string
           version: number
-          cells: Array<{ kind: number; document: { uri: string } }>
+          cells: Array<{ kind: number; document: string }>
         }
         cellTextDocuments: Array<{
           uri: string
@@ -822,26 +822,26 @@ describe("LSP integration", () => {
         notebookType: "jupyter-notebook",
         version: 1,
         cells: [
-          { kind: 1, document: { uri: `${notebookUri}#cell=0` } },
-          { kind: 2, document: { uri: `${notebookUri}#cell=1` } },
-          { kind: 2, document: { uri: `${notebookUri}#cell=2` } }
+          { kind: 1, document: `${notebookUri}#cell-index=0` },
+          { kind: 2, document: `${notebookUri}#cell-index=1` },
+          { kind: 2, document: `${notebookUri}#cell-index=2` }
         ]
       })
       expect(firstNotebook.cellTextDocuments).toEqual([
         {
-          uri: `${notebookUri}#cell=0`,
+          uri: `${notebookUri}#cell-index=0`,
           languageId: "markdown",
           version: 1,
           text: "# Title"
         },
         {
-          uri: `${notebookUri}#cell=1`,
+          uri: `${notebookUri}#cell-index=1`,
           languageId: "python",
           version: 1,
           text: "x = 1\nprint(x)"
         },
         {
-          uri: `${notebookUri}#cell=2`,
+          uri: `${notebookUri}#cell-index=2`,
           languageId: "python",
           version: 1,
           text: "y = 2"

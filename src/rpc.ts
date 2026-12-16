@@ -7,7 +7,6 @@ const cellSchema = {
     cellType: { type: "string", enum: ["code", "markdown", "raw"] },
     languageId: { type: "string" },
     text: { type: "string" },
-    id: { type: "string" },
     uri: { type: "string" },
     startLine: { type: "integer", minimum: 0 },
     endLine: { type: "integer", minimum: 0 },
@@ -50,12 +49,7 @@ const notebookDocumentOutputSchema = {
             type: "object",
             properties: {
               kind: { type: "integer", enum: [1, 2] },
-              document: {
-                type: "object",
-                properties: { uri: { type: "string" } },
-                required: ["uri"],
-                additionalProperties: false
-              }
+              document: { type: "string" }
             },
             required: ["kind", "document"],
             additionalProperties: false

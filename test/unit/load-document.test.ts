@@ -92,7 +92,7 @@ describe("loadNotebookDocument pythonPath", () => {
     }
   })
 
-  it("uses stable cell ids in virtual cell URIs when present", async () => {
+  it("keeps legacy index cell URIs in document output even when cells have ids", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-cellid-"))
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(
@@ -105,8 +105,8 @@ describe("loadNotebookDocument pythonPath", () => {
     try {
       const doc = await loadNotebookDocument(context(dir, {}), file)
       const notebookUri = pathToFileURL(fs.realpathSync(file)).href
-      expect(doc.cells[0]?.id).toBe("cell id")
-      expect(doc.cells[0]?.uri).toBe(`${notebookUri}#cell=cell%20id`)
+      expect("id" in (doc.cells[0] ?? {})).toBe(false)
+      expect(doc.cells[0]?.uri).toBe(`${notebookUri}#cell=0`)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

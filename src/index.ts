@@ -1,6 +1,7 @@
 export { default } from "./plugin.js"
 export {
   buildNotebookDocument,
+  buildNotebookDocumentOpenParams,
   buildNotebookVirtualDocument,
   defaultNotebookCellUri,
   diffNotebookDocuments,

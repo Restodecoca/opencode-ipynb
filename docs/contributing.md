@@ -99,11 +99,14 @@ read `process.env` for options inside tools/services.
 
 - The virtual document is built by `src/lsp.ts`; keep position mapping
   zero-based internally and one-based in user-facing diagnostic text.
-- `buildNotebookDocument`/`diffNotebookDocuments` implement the LSP 3.17
-  notebook snapshot/diff contract: keep cell URIs stable through nbformat cell
-  ids (fallback index), preserve version validation, and never emit unchanged
-  cell text or reopen unchanged cell documents. Keep `test/unit/lsp.test.ts`
-  and the RPC coverage in `test/unit/v2-plugin.test.ts` green.
+- `buildNotebookDocument`/`buildNotebookDocumentOpenParams`/`diffNotebookDocuments`
+  implement the LSP 3.17 notebook snapshot/diff contract: cells carry string
+  document URIs, `cells.data` carries kind/language changes, `textContent`
+  documents include a version, and cell document versions must increase on
+  content/language changes; never emit unchanged cell text or reopen unchanged
+  cell documents. Legacy `document` output keeps index-fragment URIs. Keep
+  `test/unit/lsp.test.ts` and the RPC coverage in `test/unit/v2-plugin.test.ts`
+  green.
 - Diagnostics must keep the wrapper shape used by `opencode-v2-lsp-support`:
   `LSP errors detected in ...` and `<diagnostics file="...">`. The inner lines
   add `ERROR [cell N, line L:C]`; the external plugin does not parse blocks

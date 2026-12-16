@@ -17,7 +17,6 @@ export interface NotebookCellDocument {
   readonly cellType: "code" | "markdown" | "raw"
   readonly languageId: string
   readonly text: string
-  readonly id?: string
   readonly uri?: string
   readonly startLine: number
   readonly endLine: number
@@ -67,9 +66,8 @@ export type NotebookCellKind = 1 | 2
 
 export interface LspNotebookCell {
   readonly kind: NotebookCellKind
-  readonly document: {
-    readonly uri: string
-  }
+  readonly document: string
+  readonly metadata?: Record<string, unknown>
 }
 
 export interface LspNotebookDocument {
@@ -77,6 +75,7 @@ export interface LspNotebookDocument {
   readonly notebookType: string
   readonly version: number
   readonly cells: ReadonlyArray<LspNotebookCell>
+  readonly metadata?: Record<string, unknown>
 }
 
 export interface LspTextDocumentItem {
@@ -112,13 +111,17 @@ export interface NotebookDocumentCellStructureChange {
 }
 
 export interface NotebookDocumentTextContentChange {
-  readonly document: { readonly uri: string }
+  readonly document: {
+    readonly uri: string
+    readonly version: number
+  }
   readonly changes: ReadonlyArray<{ readonly text: string }>
 }
 
 export interface NotebookDocumentChangeEvent {
   readonly cells?: {
     readonly structure?: NotebookDocumentCellStructureChange
+    readonly data?: ReadonlyArray<LspNotebookCell>
     readonly textContent?: ReadonlyArray<NotebookDocumentTextContentChange>
   }
 }
@@ -222,7 +225,9 @@ export const defaultNotebookCellUri = (
   cellIndex: number
 ): string => {
   const id = cellDocumentId(cell)
-  return `${notebookUri}#cell=${id === undefined ? cellIndex : encodeURIComponent(id)}`
+  return id === undefined
+    ? `${notebookUri}#cell-index=${cellIndex}`
+    : `${notebookUri}#cell-id=${encodeURIComponent(id)}`
 }
 
 const languageIdForCell = (
@@ -234,40 +239,60 @@ const languageIdForCell = (
   return notebookLanguage
 }
 
+interface SourceCell {
+  readonly cellIndex: number
+  readonly cellType: NotebookCellDocument["cellType"]
+  readonly languageId: string
+  readonly text: string
+  readonly lineCount: number
+}
+
+const sourceCells = (
+  notebook: NotebookLike,
+  includeMarkdown: boolean
+): ReadonlyArray<SourceCell> => {
+  const languageId = languageIdFor(notebook)
+  const records: SourceCell[] = []
+  notebook.cells.forEach((cell, cellIndex) => {
+    const type = cellType(cell)
+    if (type !== "code" && !includeMarkdown) return
+    const text = sourceOf(cell)
+    records.push({
+      cellIndex,
+      cellType: type,
+      languageId: languageIdForCell(type, languageId),
+      text,
+      lineCount: text.split("\n").length
+    })
+  })
+  return records
+}
+
 export const buildNotebookVirtualDocument = (
   notebook: NotebookLike,
   options: VirtualDocumentOptions = {}
 ): NotebookVirtualDocument => {
-  const blocks: string[] = []
   const cells: NotebookCellDocument[] = []
   const languageId = languageIdFor(notebook)
   const kernelName = kernelNameFor(notebook)
   const fileExtension = fileExtensionFor(notebook)
   let nextLine = 0
-
-  notebook.cells.forEach((cell, cellIndex) => {
-    const type = cellType(cell)
-    if (type !== "code" && options.includeMarkdown !== true) return
-    const source = sourceOf(cell)
-    const lineCount = source.split("\n").length
+  const records = sourceCells(notebook, options.includeMarkdown === true)
+  for (const record of records) {
     const startLine = nextLine
-    const uri = options.cellUri?.(cellIndex)
-    const id = cellDocumentId(cell)
-    blocks.push(source)
+    const uri = options.cellUri?.(record.cellIndex)
     cells.push({
-      cellIndex,
-      cellType: type,
-      languageId: languageIdForCell(type, languageId),
-      text: source,
-      ...(id === undefined ? {} : { id }),
+      cellIndex: record.cellIndex,
+      cellType: record.cellType,
+      languageId: record.languageId,
+      text: record.text,
       ...(uri === undefined ? {} : { uri }),
       startLine,
-      endLine: startLine + lineCount,
-      lineCount
+      endLine: startLine + record.lineCount,
+      lineCount: record.lineCount
     })
-    nextLine = startLine + lineCount
-  })
-
+    nextLine = startLine + record.lineCount
+  }
   return {
     filePath: options.filePath ?? "",
     ...(options.notebookUri === undefined ? {} : { notebookUri: options.notebookUri }),
@@ -275,7 +300,7 @@ export const buildNotebookVirtualDocument = (
     ...(fileExtension === undefined ? {} : { fileExtension }),
     ...(kernelName === undefined ? {} : { kernelName }),
     ...(options.pythonPath === undefined ? {} : { pythonPath: options.pythonPath }),
-    text: blocks.join("\n"),
+    text: records.map((record) => record.text).join("\n"),
     cells
   }
 }
@@ -296,81 +321,169 @@ const notebookUriFor = (options: NotebookDocumentOptions): string => {
   throw new Error("buildNotebookDocument requires notebookUri or filePath")
 }
 
-export const buildNotebookDocument = (
+interface NotebookDocumentParts {
+  readonly open: NotebookDocumentOpenParams
+  readonly records: ReadonlyArray<SourceCell>
+  readonly uris: ReadonlyArray<string>
+  readonly notebookUri: string
+  readonly directory: {
+    readonly languageId: string
+    readonly fileExtension?: string | undefined
+    readonly kernelName?: string | undefined
+    readonly pythonPath?: string | undefined
+  }
+}
+
+const buildNotebookDocumentParts = (
   notebook: NotebookLike,
-  options: NotebookDocumentOptions = {}
-): NotebookDocumentSnapshot => {
+  options: NotebookDocumentOptions
+): NotebookDocumentParts => {
   const notebookUri = notebookUriFor(options)
   const version = options.version ?? 0
   const cellVersion = options.cellVersion ?? version
   validateVersion(version, "notebook version")
   validateVersion(cellVersion, "cell version")
-  const virtualDocument = buildNotebookVirtualDocument(notebook, {
-    ...options,
-    includeMarkdown: options.includeMarkdown ?? true,
-    notebookUri,
-    cellUri: (cellIndex) =>
-      options.cellUri?.(cellIndex) ??
-      defaultNotebookCellUri(notebookUri, notebook.cells[cellIndex]!, cellIndex)
+  const records = sourceCells(notebook, options.includeMarkdown ?? true)
+  const usedUris = new Set<string>()
+  const uris = records.map((record) => {
+    const custom = options.cellUri?.(record.cellIndex)
+    const preferred =
+      custom ??
+      defaultNotebookCellUri(
+        notebookUri,
+        notebook.cells[record.cellIndex]!,
+        record.cellIndex
+      )
+    if (preferred.length === 0) {
+      throw new Error("notebook cell URI must not be empty")
+    }
+    if (!usedUris.has(preferred)) {
+      usedUris.add(preferred)
+      return preferred
+    }
+    if (custom !== undefined) {
+      throw new Error(`duplicate notebook cell URI: ${preferred}`)
+    }
+    const fallback = `${notebookUri}#cell-index=${record.cellIndex}`
+    if (usedUris.has(fallback)) {
+      throw new Error(`duplicate notebook cell URI: ${fallback}`)
+    }
+    usedUris.add(fallback)
+    return fallback
   })
-  const lspCells: LspNotebookCell[] = virtualDocument.cells.map((cell) => ({
-    kind: cell.cellType === "code" ? 2 : 1,
-    document: {
-      uri: cell.uri!
-    }
+  const lspCells: ReadonlyArray<LspNotebookCell> = records.map((record, index) => ({
+    kind: record.cellType === "code" ? 2 : 1,
+    document: uris[index]!
   }))
-  const uris = new Set<string>()
-  for (const cell of lspCells) {
-    if (uris.has(cell.document.uri)) {
-      throw new Error(`duplicate notebook cell URI: ${cell.document.uri}`)
-    }
-    uris.add(cell.document.uri)
-  }
-  const cellTextDocuments: LspTextDocumentItem[] = virtualDocument.cells.map(
-    (cell) => ({
-      uri: cell.uri!,
-      languageId: cell.languageId,
+  const cellTextDocuments: ReadonlyArray<LspTextDocumentItem> = records.map(
+    (record, index) => ({
+      uri: uris[index]!,
+      languageId: record.languageId,
       version: cellVersion,
-      text: cell.text
+      text: record.text
     })
   )
   return {
-    notebookDocument: {
-      uri: notebookUri,
-      notebookType: options.notebookType ?? "jupyter-notebook",
-      version,
-      cells: lspCells
+    open: {
+      notebookDocument: {
+        uri: notebookUri,
+        notebookType: options.notebookType ?? "jupyter-notebook",
+        version,
+        cells: lspCells
+      },
+      cellTextDocuments
     },
-    cellTextDocuments,
-    virtualDocument
+    records,
+    uris,
+    notebookUri,
+    directory: {
+      languageId: languageIdFor(notebook),
+      fileExtension: fileExtensionFor(notebook),
+      kernelName: kernelNameFor(notebook),
+      pythonPath: options.pythonPath
+    }
   }
 }
 
-const sameStructureCell = (
-  previous: LspNotebookCell,
-  next: LspNotebookCell
-): boolean =>
-  previous.kind === next.kind &&
-  previous.document.uri === next.document.uri
+export const buildNotebookDocumentOpenParams = (
+  notebook: NotebookLike,
+  options: NotebookDocumentOptions = {}
+): NotebookDocumentOpenParams => buildNotebookDocumentParts(notebook, options).open
 
-const textDocumentsFor = (
+export const buildNotebookDocument = (
+  notebook: NotebookLike,
+  options: NotebookDocumentOptions = {}
+): NotebookDocumentSnapshot => {
+  const parts = buildNotebookDocumentParts(notebook, options)
+  const cells: NotebookCellDocument[] = []
+  let nextLine = 0
+  parts.records.forEach((record, index) => {
+    const startLine = nextLine
+    cells.push({
+      cellIndex: record.cellIndex,
+      cellType: record.cellType,
+      languageId: record.languageId,
+      text: record.text,
+      uri: parts.uris[index]!,
+      startLine,
+      endLine: startLine + record.lineCount,
+      lineCount: record.lineCount
+    })
+    nextLine = startLine + record.lineCount
+  })
+  return {
+    ...parts.open,
+    virtualDocument: {
+      filePath: options.filePath ?? "",
+      notebookUri: parts.notebookUri,
+      languageId: parts.directory.languageId,
+      ...(parts.directory.fileExtension === undefined
+        ? {}
+        : { fileExtension: parts.directory.fileExtension }),
+      ...(parts.directory.kernelName === undefined
+        ? {}
+        : { kernelName: parts.directory.kernelName }),
+      ...(parts.directory.pythonPath === undefined
+        ? {}
+        : { pythonPath: parts.directory.pythonPath }),
+      text: parts.records.map((record) => record.text).join("\n"),
+      cells
+    }
+  }
+}
+
+interface NotebookTextState {
+  readonly cells: ReadonlyArray<LspNotebookCell>
+  readonly documents: ReadonlyMap<string, LspTextDocumentItem>
+}
+
+const validateNotebookTextState = (
   params: NotebookDocumentOpenParams,
   label: string
-): Map<string, string> => {
-  const cells = params.notebookDocument.cells
+): NotebookTextState => {
+  const uri = params.notebookDocument.uri
+  if (typeof uri !== "string" || uri.length === 0) {
+    throw new Error(`${label} notebook URI must not be empty`)
+  }
   const cellUris = new Set<string>()
-  for (const cell of cells) {
-    if (cell.document.uri.length === 0) {
+  for (const cell of params.notebookDocument.cells) {
+    if (cell.kind !== 1 && cell.kind !== 2) {
+      throw new Error(`${label} contains a cell with an invalid kind`)
+    }
+    if (typeof cell.document !== "string" || cell.document.length === 0) {
       throw new Error(`${label} contains a cell without a URI`)
     }
-    if (cellUris.has(cell.document.uri)) {
-      throw new Error(`${label} contains duplicate cell URI: ${cell.document.uri}`)
+    if (cellUris.has(cell.document)) {
+      throw new Error(`${label} contains duplicate cell URI: ${cell.document}`)
     }
-    cellUris.add(cell.document.uri)
+    cellUris.add(cell.document)
   }
-  const texts = new Map<string, string>()
+  const documents = new Map<string, LspTextDocumentItem>()
   for (const document of params.cellTextDocuments) {
-    if (texts.has(document.uri)) {
+    if (typeof document.uri !== "string" || document.uri.length === 0) {
+      throw new Error(`${label} contains a text document without a URI`)
+    }
+    if (documents.has(document.uri)) {
       throw new Error(`${label} contains duplicate text document URI: ${document.uri}`)
     }
     if (!cellUris.has(document.uri)) {
@@ -378,14 +491,26 @@ const textDocumentsFor = (
         `${label} contains a text document without a notebook cell: ${document.uri}`
       )
     }
-    texts.set(document.uri, document.text)
+    if (
+      typeof document.languageId !== "string" ||
+      document.languageId.length === 0
+    ) {
+      throw new Error(
+        `${label} contains a text document without a languageId: ${document.uri}`
+      )
+    }
+    if (typeof document.text !== "string") {
+      throw new Error(`${label} contains a text document without text: ${document.uri}`)
+    }
+    validateVersion(document.version, `${label} cell document version`)
+    documents.set(document.uri, document)
   }
-  for (const uri of cellUris) {
-    if (!texts.has(uri)) {
-      throw new Error(`${label} is missing a text document for cell ${uri}`)
+  for (const cellUri of cellUris) {
+    if (!documents.has(cellUri)) {
+      throw new Error(`${label} is missing a text document for cell ${cellUri}`)
     }
   }
-  return texts
+  return { cells: params.notebookDocument.cells, documents }
 }
 
 export const diffNotebookDocuments = (
@@ -402,19 +527,34 @@ export const diffNotebookDocuments = (
   if (nextVersion <= previousVersion) {
     throw new RangeError("next notebook version must be greater than the previous version")
   }
-  const previousTexts = textDocumentsFor(previous, "previous notebook document")
-  const nextTexts = textDocumentsFor(next, "next notebook document")
-  const nextDocuments = new Map(
-    next.cellTextDocuments.map((document) => [document.uri, document])
-  )
-  const previousCells = previous.notebookDocument.cells
-  const nextCells = next.notebookDocument.cells
+  const previousState = validateNotebookTextState(previous, "previous notebook document")
+  const nextState = validateNotebookTextState(next, "next notebook document")
+  for (const [uri, nextDocument] of nextState.documents) {
+    const previousDocument = previousState.documents.get(uri)
+    if (previousDocument === undefined) continue
+    if (nextDocument.version < previousDocument.version) {
+      throw new RangeError(
+        `cell text document version for ${uri} must not decrease`
+      )
+    }
+    if (
+      (nextDocument.text !== previousDocument.text ||
+        nextDocument.languageId !== previousDocument.languageId) &&
+      nextDocument.version <= previousDocument.version
+    ) {
+      throw new RangeError(
+        `cell text document version for ${uri} must increase when its content changes`
+      )
+    }
+  }
+  const previousCells = previousState.cells
+  const nextCells = nextState.cells
 
   let prefix = 0
   while (
     prefix < previousCells.length &&
     prefix < nextCells.length &&
-    sameStructureCell(previousCells[prefix]!, nextCells[prefix]!)
+    previousCells[prefix]!.document === nextCells[prefix]!.document
   ) {
     prefix += 1
   }
@@ -422,10 +562,8 @@ export const diffNotebookDocuments = (
   while (
     suffix < previousCells.length - prefix &&
     suffix < nextCells.length - prefix &&
-    sameStructureCell(
-      previousCells[previousCells.length - 1 - suffix]!,
-      nextCells[nextCells.length - 1 - suffix]!
-    )
+    previousCells[previousCells.length - 1 - suffix]!.document ===
+      nextCells[nextCells.length - 1 - suffix]!.document
   ) {
     suffix += 1
   }
@@ -434,42 +572,57 @@ export const diffNotebookDocuments = (
   const structureChanged =
     previousMiddle.length > 0 || nextMiddle.length > 0
 
-  const nextUris = new Set(nextCells.map((cell) => cell.document.uri))
-  const previousUris = new Set(previousCells.map((cell) => cell.document.uri))
+  const nextUris = new Set(nextCells.map((cell) => cell.document))
+  const previousUris = new Set(previousCells.map((cell) => cell.document))
   const didClose = structureChanged
     ? previousMiddle
-        .map((cell) => cell.document.uri)
+        .map((cell) => cell.document)
         .filter((uri) => !nextUris.has(uri))
         .map((uri) => ({ uri }))
     : []
   const didOpen = structureChanged
     ? nextMiddle
-        .map((cell) => cell.document.uri)
+        .map((cell) => cell.document)
         .filter((uri) => !previousUris.has(uri))
-        .map((uri) => {
-          const document = nextDocuments.get(uri)!
-          return {
-            uri,
-            languageId: document.languageId,
-            version: document.version,
-            text: document.text
-          }
-        })
+        .map((uri) => ({ ...nextState.documents.get(uri)! }))
     : []
+  const previousByUri = new Map(
+    previousCells.map((cell) => [cell.document, cell])
+  )
+  const data: LspNotebookCell[] = []
+  for (const cell of nextCells) {
+    const previousCell = previousByUri.get(cell.document)
+    if (previousCell === undefined) continue
+    const previousDocument = previousState.documents.get(cell.document)!
+    const nextDocument = nextState.documents.get(cell.document)!
+    if (
+      previousCell.kind !== cell.kind ||
+      previousDocument.languageId !== nextDocument.languageId
+    ) {
+      data.push(cell)
+    }
+  }
   const textContent: NotebookDocumentTextContentChange[] = []
   for (const cell of nextCells) {
-    const uri = cell.document.uri
-    const oldText = previousTexts.get(uri)
-    const newText = nextTexts.get(uri)!
-    if (oldText !== undefined && oldText !== newText) {
+    const previousDocument = previousState.documents.get(cell.document)
+    if (previousDocument === undefined) continue
+    const nextDocument = nextState.documents.get(cell.document)!
+    if (
+      previousDocument.text !== nextDocument.text ||
+      previousDocument.languageId !== nextDocument.languageId
+    ) {
       textContent.push({
-        document: { uri },
-        changes: [{ text: newText }]
+        document: {
+          uri: cell.document,
+          version: nextDocument.version
+        },
+        changes: [{ text: nextDocument.text }]
       })
     }
   }
   const cellsChange: {
     structure?: NotebookDocumentCellStructureChange
+    data?: ReadonlyArray<LspNotebookCell>
     textContent?: ReadonlyArray<NotebookDocumentTextContentChange>
   } = {}
   if (structureChanged) {
@@ -483,16 +636,15 @@ export const diffNotebookDocuments = (
       ...(didClose.length === 0 ? {} : { didClose })
     }
   }
-  if (textContent.length > 0) {
-    cellsChange.textContent = textContent
-  }
+  if (data.length > 0) cellsChange.data = data
+  if (textContent.length > 0) cellsChange.textContent = textContent
   return {
     notebookDocument: {
       uri: next.notebookDocument.uri,
       version: nextVersion
     },
     change:
-      structureChanged || textContent.length > 0
+      structureChanged || data.length > 0 || textContent.length > 0
         ? { cells: cellsChange }
         : {}
   }

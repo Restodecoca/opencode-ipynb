@@ -3,7 +3,6 @@ import type { PluginOptions } from "./plugin-options.js"
 import { probePythonPath } from "./plugin-options.js"
 import {
   buildNotebookVirtualDocument,
-  defaultNotebookCellUri,
   type NotebookVirtualDocument
 } from "./lsp.js"
 import type { NotebookRaw } from "./domain/notebook.js"
@@ -89,12 +88,7 @@ export const documentFromNotebookModel = (
   buildNotebookVirtualDocument(model.notebook, {
     filePath: model.filePath,
     notebookUri: model.notebookUri,
-    cellUri: (cellIndex) =>
-      defaultNotebookCellUri(
-        model.notebookUri,
-        model.notebook.cells[cellIndex]!,
-        cellIndex
-      ),
+    cellUri: (cellIndex) => `${model.notebookUri}#cell=${cellIndex}`,
     ...(model.pythonPath === undefined ? {} : { pythonPath: model.pythonPath })
   })
 

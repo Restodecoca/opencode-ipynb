@@ -16,7 +16,7 @@ re-exports `dist/index.js`.
 1. Parse and normalize per-instance options (`src/plugin-options.ts`).
 2. Register the 16 tools through `src/plugin-v2.ts` and
    `src/registrations.ts`.
-3. Expose the RPC contract (`src/rpc.ts`): `document` and `changed`.
+3. Expose the RPC contract (`src/rpc.ts`): `document`, `notebookDocument`, and `changed`.
 4. Install the `execute.after` hook.
 5. Dispose hooks, RPC, tools, materialized LSP files, and scoped kernels.
 
@@ -140,13 +140,17 @@ exact OS boundaries are recorded in `docs/assurance.md`.
 
 The notebook is never sent to pyright as JSON. `src/lsp.ts` builds one virtual
 Python document from code cells, and `toCellPosition`/`toVirtualPosition` map
-positions both ways. It also builds LSP 3.17 `notebookDocument` snapshots
-(`buildNotebookDocument`) with stable cell URIs from nbformat cell ids
-(`defaultNotebookCellUri`, falling back to cell index), and computes
-`didChangeNotebookDocument` diffs (`diffNotebookDocuments`) that reopen/close
-only added/removed cell documents and send text changes only for cells whose
-text differs; the RPC exposes that snapshot as `notebookDocument`. Cell ids are
-preserved on virtual cells when present.
+positions both ways. It also builds LSP 3.17 `notebookDocument` open params
+(`buildNotebookDocumentOpenParams`) and full snapshots (`buildNotebookDocument`)
+with cell URI strings from nbformat cell ids (`#cell-id=<encoded>`), falling
+back to `#cell-index=<index>` for cells without ids and disambiguating duplicate
+ids; legacy virtual documents keep `#cell=<index>` URIs. `diffNotebookDocuments`
+emits `cells.structure.array` with string cell URIs and `didOpen`/`didClose` only
+for added/removed cell documents, `cells.data` for changed cell kind/language
+properties, and versioned `cells.textContent` updates only for changed cells;
+cell document versions are validated and must increase on content/language
+changes. The RPC exposes open params as `notebookDocument` without building the
+concatenated virtual text.
 
 There are two virtual-document consumers:
 
@@ -221,7 +225,7 @@ in-flight requests). `range` and `from` executions reuse the warm kernel too;
 - Custom tool names cannot use OpenCode's native edit renderer; the plugin
   keeps edit results concise instead of shipping a renderer patch.
 - Materialization for the external `lsp` tool is file-based; the RPC exposes
-  LSP 3.17 notebook snapshots and cell-level diffs for notebook-aware clients,
+  LSP 3.17 notebook open params and cell-level diffs for notebook-aware clients,
   while the built-in pyright CLI diagnostics still analyze the whole virtual
   file.
 
