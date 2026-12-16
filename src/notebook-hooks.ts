@@ -75,6 +75,7 @@ export const changesCode = (
 ): boolean => {
   switch (name) {
     case "ipynb_edit":
+      return metadata?.cellType === "code" && metadata?.sourceChanged !== false
     case "ipynb_cell_insert":
       return metadata?.cellType === "code"
     case "ipynb_cell_delete":

@@ -44,6 +44,7 @@ export const ipynbEditTool = tool({
           cellType: result.cellType,
           clearedOutputs: result.clearedOutputs,
           changed: result.changed,
+          sourceChanged: result.sourceChanged,
           writeMode: result.writeMode,
           writeModeReason: result.writeModeReason
         }

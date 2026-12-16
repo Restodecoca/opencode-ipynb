@@ -25,6 +25,7 @@ export interface EditResult {
   readonly cellType: "code" | "markdown" | "raw"
   readonly clearedOutputs: boolean
   readonly changed: boolean
+  readonly sourceChanged: boolean
   readonly notebook: NotebookRaw
   readonly writeMode: WriteMode | undefined
   readonly writeModeReason?: PatchFailureReason | undefined

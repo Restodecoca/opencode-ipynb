@@ -980,6 +980,108 @@ describe("LSP integration", () => {
     }
   })
 
+  it("skips sidecar refresh and pyright for output-clearing edits but not source edits", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-source-change-"))
+    const file = path.join(dir, "notebook.ipynb")
+    const notebookText = (source: string): string =>
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+          language_info: { name: "python", file_extension: ".py" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: 1,
+            metadata: {},
+            outputs: [{ output_type: "stream", name: "stdout", text: "1\n" }],
+            source
+          }
+        ]
+      })
+    fs.writeFileSync(file, notebookText("x = 1"))
+    const fake = path.join(dir, "fake-pyright")
+    const log = path.join(dir, "pyright.log")
+    fs.writeFileSync(
+      fake,
+      `#!/bin/sh\nprintf 'called\\n' >> ${JSON.stringify(log)}\necho '{"generalDiagnostics":[]}'\n`,
+      "utf8"
+    )
+    fs.chmodSync(fake, 0o755)
+    const captured: CapturedTool[] = []
+    const permissionCalls: PermissionCall[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: dir }
+    const context = {
+      ...makeContext(
+        captured,
+        permissionCalls,
+        { value: false },
+        { lspDiagnostics: true, pyrightPath: fake },
+        setup
+      ),
+      location: { directory: dir, project: { directory: dir, canonical: dir } }
+    }
+    const cleanup = await plugin.setup(context as never)
+    try {
+      const sidecar = await materializeVirtualDocument(
+        buildNotebookVirtualDocument(
+          JSON.parse(fs.readFileSync(file, "utf8")) as never,
+          { filePath: file }
+        ),
+        dir
+      )
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const outputEdit = {
+        content: "Edited",
+        metadata: {
+          changed: true,
+          cellType: "code",
+          sourceChanged: false,
+          clearedOutputs: true
+        }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result: outputEdit
+      })
+      expect(permissionCalls).toEqual([])
+      expect(fs.existsSync(log)).toBe(false)
+
+      fs.writeFileSync(file, notebookText("y = 2"))
+      const sourceEdit = {
+        content: "Edited",
+        metadata: {
+          changed: true,
+          cellType: "code",
+          sourceChanged: true,
+          clearedOutputs: true
+        }
+      }
+      await hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_1",
+        status: "completed",
+        input: { filePath: file },
+        result: sourceEdit
+      })
+      expect(
+        permissionCalls.some(
+          (call) => call.metadata?.operation === "materialize-refresh"
+        )
+      ).toBe(true)
+      expect(fs.readFileSync(sidecar.path, "utf8")).toContain("y = 2")
+      expect(fs.existsSync(log)).toBe(true)
+    } finally {
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("keeps the changed event when the session lookup fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-session-"))
     const file = path.join(dir, "notebook.ipynb")

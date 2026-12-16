@@ -48,6 +48,9 @@ describe("notebook hooks", () => {
 
   it("reports code changes for code-cell operations only", () => {
     expect(changesCode("ipynb_edit", { cellType: "code" })).toBe(true)
+    expect(changesCode("ipynb_edit", { cellType: "code", sourceChanged: true })).toBe(true)
+    expect(changesCode("ipynb_edit", { cellType: "code", sourceChanged: false })).toBe(false)
+    expect(changesCode("ipynb_edit", { cellType: "markdown", sourceChanged: true })).toBe(false)
     expect(changesCode("ipynb_cell_insert", { cellType: "markdown" })).toBe(false)
     expect(changesCode("ipynb_cell_delete", { deletedType: "code" })).toBe(true)
     expect(changesCode("ipynb_cell_move", { cellType: "code" })).toBe(true)

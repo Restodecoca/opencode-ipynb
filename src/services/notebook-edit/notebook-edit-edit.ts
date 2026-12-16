@@ -61,6 +61,7 @@ import type { EditCellError, EditRequest, EditResult } from "./NotebookEditServi
                 cellType: cell.cell_type,
                 clearedOutputs: false,
                 changed: false,
+                sourceChanged: false,
                 notebook,
                 writeMode: undefined
               }
@@ -123,6 +124,7 @@ trusted: true
               cellType: cell.cell_type,
               clearedOutputs,
               changed: true,
+              sourceChanged,
               notebook: newNotebook,
               writeMode: write.mode,
               writeModeReason: write.reason
