@@ -102,15 +102,16 @@ Keep original module re-exports intact for callers and tests.
 
 Attachment expansion uses one bounded full CommonMark parse. Inputs up to
 2,000,000 characters and 50,000 lines pass the structural guard (16,384 inline
-delimiter characters, 1,024 repeated delimiter characters, 16,384 angle-bracket
-markers, 16,384 container markers, 512 container markers per line, 640
+delimiter characters, 1,024 repeated delimiter characters, 16,384 container
+markers, 512 container markers per line, 640
 indentation columns on a container-marker line, 1,024 inline `](` link/image
 closers, and 2,048 `![` image markers) and are parsed with the exact
 `mdast`/`micromark` pipeline; definitions, code ranges, raw-text state, and
 replacements therefore follow CommonMark semantics without split-boundary
 approximations. Replacements are sorted/applied against the full source with
-BOM/CRLF/CR offsets preserved. Inputs exceeding any character, line, angle, or
-structural limit return the original source unchanged (fail-closed).
+BOM/CRLF/CR offsets preserved. Inputs exceeding any character, line, angle
+(16,384 `<` markers for cells over 300,000 characters), or structural limit
+return the original source unchanged (fail-closed).
 
 Path checks happen before work, and existing-notebook/export/sidecar writes
 use the native N-API addon to pin the target directory (dirfd on POSIX, directory

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { boundedSource } from "../../src/format/attachments-bound.js"
 import { expandMarkdownAttachments } from "../../src/format/attachments.js"
 import { cpuMsSince } from "../helpers.js"
 
@@ -159,5 +160,20 @@ describe("large Markdown cell attachment expansion", () => {
       expect(calls).toBe(0)
       expect(cpuMsSince(started)).toBeLessThan(2_000)
     }
+  })
+  it("enforces large-cell character, line, and angle bounds exactly without rejecting small HTML cells", () => {
+    expect(boundedSource("a".repeat(2_000_000))).toBeDefined()
+    expect(boundedSource("a".repeat(2_000_001))).toBeUndefined()
+    expect(boundedSource(`${"a\n".repeat(49_999)}a`)).toBeDefined()
+    expect(boundedSource(`${"a\n".repeat(50_000)}a`)).toBeUndefined()
+    const acceptedAngles = `${largeText("a", 299_970)}${"<b>x</b>".repeat(8_192)}`
+    expect(boundedSource(acceptedAngles)).toBeDefined()
+    const rejectedAngles = `${largeText("a", 299_970)}${"<b>x</b>".repeat(8_193)}`
+    expect(boundedSource(rejectedAngles)).toBeUndefined()
+    const smallHtml = `${"<b>x</b>".repeat(8_193)}\n\n![x](attachment:x.png)`
+    expect(smallHtml.length).toBeLessThan(300_000)
+    const { rendered, calls } = expandWithCalls(smallHtml)
+    expect(calls).toEqual(["x.png"])
+    expect(rendered).toContain("![x](resolved:x.png)")
   })
 })

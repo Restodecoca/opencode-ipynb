@@ -45,8 +45,8 @@
 - Large Markdown cell attachment expansion now parses up to 2,000,000
   characters and 50,000 lines with the exact CommonMark pipeline instead of
   skipping cells at the old 300,000-character/10,000-line caps, while keeping
-  structural fail-closed guards (inline/angle/container/link/image markers and
-  indentation); added large-cell conformance, reference/offset, raw-text, and
+  structural fail-closed guards (inline/container/link/image markers,
+  indentation, and 16,384 angle brackets for cells over 300,000 characters); added large-cell conformance, reference/offset, raw-text, and
   fail-fast tests. Removed the provisional segmented scanner after independent
   review showed split-boundary edge cases; a single bounded parser preserves
   exact CommonMark semantics with lower complexity.
