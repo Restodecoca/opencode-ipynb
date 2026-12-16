@@ -9,7 +9,7 @@ const wellFormed = (text: string): string => {
 }
 
 const CONTROL_OR_BIDI =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g
 
 export const sanitizeInline = (text: string): string =>
   wellFormed(stripAnsi(text))
@@ -41,7 +41,7 @@ const utf8Length = (text: string): number =>
 export const sanitizeAttachmentFilename = (name: string): string => {
   const basename = wellFormed(name).split(/[\\/]/).pop() ?? ""
   let cleaned = basename
-    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\u2028\u2029\uFEFF]/g, "")
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\u2028\u2029\uFEFF]/g, "")
     .replace(/[<>:"|?*]/g, "_")
     .trim()
   if (cleaned === "" || /^\.+$/.test(cleaned)) return "attachment"

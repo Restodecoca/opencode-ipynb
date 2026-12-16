@@ -1108,4 +1108,33 @@ describe("CommonMark image conformance", () => {
     expect(rendered).not.toContain("resolved:fake.png")
     expect(rendered).toContain('src="resolved:real.png"')
   })
+
+  it("handles raw-text closing boundaries, slash-separated attributes, and abrupt comments", () => {
+    const slash = expandMarkdownAttachments(
+      '<div>\n<img/src="attachment:a.png">\n</div>',
+      (name) => `resolved:${name}`
+    )
+    expect(slash).toContain('src="resolved:a.png"')
+
+    const comment = expandMarkdownAttachments(
+      '<!--><img src="attachment:b.png">',
+      (name) => `resolved:${name}`
+    )
+    expect(comment).toContain('src="resolved:b.png"')
+
+    const boundary = expandMarkdownAttachments(
+      'a <script>x</scriptx> <img src="attachment:no.png"> </script> b <img src="attachment:yes.png">',
+      (name) => `resolved:${name}`
+    )
+    expect(boundary).not.toContain("resolved:no.png")
+    expect(boundary).toContain("resolved:yes.png")
+
+    const closedInstead = expandMarkdownAttachments(
+      '<script>x</scriptx><img src="attachment:later.png"></script>',
+      (name) => `resolved:${name}`
+    )
+    expect(closedInstead).toBe(
+      '<script>x</scriptx><img src="attachment:later.png"></script>'
+    )
+  })
 })

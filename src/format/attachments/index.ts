@@ -7,7 +7,7 @@ import type {
 } from "./types.js"
 import { boundedSource } from "./bound.js"
 import { definitionUrlSpan, resolveImage } from "./markdown.js"
-import { htmlImageReplacements } from "./html.js"
+import { containsRawTextClose, htmlImageReplacements } from "./html.js"
 import {
   astCodeRanges,
   insideCode,
@@ -79,9 +79,8 @@ const collectReplacements = (
     const start = node.position?.start.offset
     if (node.type === "html") {
       const value = (node.value ?? "").trimStart()
-      const lower = value.toLowerCase()
       if (rawTextTag !== undefined) {
-        if (lower.includes(`</${rawTextTag}`)) rawTextTag = undefined
+        if (containsRawTextClose(value, rawTextTag)) rawTextTag = undefined
       } else {
         const open =
           /^<(script|style|textarea|title|xmp|plaintext|template|iframe)\b/i.exec(
@@ -89,7 +88,7 @@ const collectReplacements = (
           )
         if (open !== null) {
           const tag = open[1]!.toLowerCase()
-          if (!lower.includes(`</${tag}`)) rawTextTag = tag
+          if (!containsRawTextClose(value, tag)) rawTextTag = tag
           else replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))
         } else if (!insideCode(start === undefined ? undefined : start + positionOffset, code)) {
           replacements.push(...htmlImageReplacements(node, source, resolve, positionOffset))

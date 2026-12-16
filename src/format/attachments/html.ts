@@ -64,6 +64,10 @@ const parseSrcAttribute = (
 } | undefined => {
   let index = 4
   while (index < tag.length) {
+    if (tag[index] === "/") {
+      index += 1
+      continue
+    }
     const scanned = scanHtmlAttribute(tag, index, false)
     if (scanned === undefined) return undefined
     index = scanned.next
@@ -79,16 +83,63 @@ const parseSrcAttribute = (
   return undefined
 }
 
-const findHtmlImages = (raw: string): HtmlImageTag[] => {
-  const images: HtmlImageTag[] = []
-  const lowerRaw = raw.replace(/[A-Z]/g, (char) =>
+const lowerAscii = (text: string): string =>
+  text.replace(/[A-Z]/g, (char) =>
     String.fromCharCode(char.charCodeAt(0) + 32)
   )
+
+const rawCloseBoundary = (text: string, index: number): boolean => {
+  if (index >= text.length) return true
+  return /[\s/>]/.test(text[index]!)
+}
+
+export const containsRawTextClose = (text: string, tag: string): boolean => {
+  const lower = lowerAscii(text)
+  const needle = `</${tag.toLowerCase()}`
+  let from = 0
+  for (;;) {
+    const found = lower.indexOf(needle, from)
+    if (found < 0) return false
+    if (rawCloseBoundary(lower, found + needle.length)) return true
+    from = found + needle.length
+  }
+}
+
+const findRawTextClose = (
+  raw: string,
+  lowerRaw: string,
+  tag: string,
+  start: number
+): number => {
+  const needle = `</${tag}`
+  let from = start
+  for (;;) {
+    const found = lowerRaw.indexOf(needle, from)
+    if (found < 0) return raw.length
+    if (rawCloseBoundary(lowerRaw, found + needle.length)) {
+      const end = findTagEnd(raw, found + needle.length)
+      return end < 0 ? raw.length : end
+    }
+    from = found + needle.length
+  }
+}
+
+const findHtmlImages = (raw: string): HtmlImageTag[] => {
+  const images: HtmlImageTag[] = []
+  const lowerRaw = lowerAscii(raw)
   let position = 0
   while (position < raw.length) {
     const open = raw.indexOf("<", position)
     if (open < 0) break
     if (raw.startsWith("<!--", open)) {
+      if (raw[open + 4] === ">") {
+        position = open + 5
+        continue
+      }
+      if (raw.startsWith("->", open + 4)) {
+        position = open + 6
+        continue
+      }
       const close = raw.indexOf("-->", open + 4)
       const closeBang = raw.indexOf("--!>", open + 4)
       if (close < 0 && closeBang < 0) position = raw.length
@@ -100,8 +151,12 @@ const findHtmlImages = (raw: string): HtmlImageTag[] => {
     const lower = lowerRaw.slice(open, open + 12)
     const rawElement = /^<(script|style|textarea|title|xmp|plaintext|template|iframe)\b/.exec(lower)
     if (rawElement !== null) {
-      const close = lowerRaw.indexOf(`</${rawElement[1]}>`, open + rawElement[0].length)
-      position = close < 0 ? raw.length : close + rawElement[1]!.length + 3
+      position = findRawTextClose(
+        raw,
+        lowerRaw,
+        rawElement[1]!,
+        open + rawElement[0].length
+      )
       continue
     }
     const after = raw[open + 4]
