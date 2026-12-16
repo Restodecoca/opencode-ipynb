@@ -55,6 +55,49 @@ describe("native filesystem writes", () => {
     })
   })
 
+  it("rejects invalid mode and boolean arguments in native operations", async () => {
+    await withTemp(async (dir) => {
+      const addon = nativeFileSystem()
+      const root = addon.openDir(dir)
+      const openDirAt = addon.openDirAt as unknown as (...args: unknown[]) => bigint
+      const openTemp = addon.openTemp as unknown as (...args: unknown[]) => bigint
+      const renameAt = addon.renameAt as unknown as (...args: unknown[]) => void
+      try {
+        expect(
+          isNativeErrorCode(
+            captureError(() => openDirAt(root, "sub", "true")),
+            "EINVAL"
+          )
+        ).toBe(true)
+        expect(
+          isNativeErrorCode(
+            captureError(() => openTemp(root, "bad-mode.txt", -1)),
+            "EINVAL"
+          )
+        ).toBe(true)
+        expect(
+          isNativeErrorCode(
+            captureError(() => openTemp(root, "bad-mode2.txt", "600")),
+            "EINVAL"
+          )
+        ).toBe(true)
+        expect(
+          isNativeErrorCode(
+            captureError(() => renameAt(root, "missing.txt", "next.txt", "true")),
+            "EINVAL"
+          )
+        ).toBe(true)
+        expect(
+          fs
+            .readdirSync(dir)
+            .filter((name) => name.startsWith("bad-mode"))
+        ).toEqual([])
+      } finally {
+        addon.closeHandle(root)
+      }
+    })
+  })
+
   it("verifies writes larger than the notebook read cap without failing after rename", async () => {
     await withTemp(async (dir) => {
       const target = path.join(dir, "large-export.md")

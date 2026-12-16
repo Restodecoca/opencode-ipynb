@@ -304,7 +304,14 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   char *relative = NULL;
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
-  if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
+  if (argc >= 3) {
+    bool parsed_create = false;
+    if (napi_get_value_bool(env, argv[2], &parsed_create) != napi_ok) {
+      free(relative);
+      return js_throw(env, "EINVAL", "openDirAt create must be a boolean");
+    }
+    create = parsed_create;
+  }
   uint32_t mode = 0755;
   if (argc >= 4 && !get_uint32(env, argv[3], &mode)) {
     free(relative);
@@ -394,8 +401,12 @@ static napi_value js_open_temp(napi_env env, napi_callback_info info) {
   }
   int mode = 0600;
   if (argc >= 3) {
-    int32_t parsed = 0;
-    if (napi_get_value_int32(env, argv[2], &parsed) == napi_ok) mode = parsed;
+    uint32_t parsed = 0;
+    if (!get_uint32(env, argv[2], &parsed)) {
+      free(name);
+      return js_throw(env, "EINVAL", "openTemp mode must be a non-negative integer");
+    }
+    mode = (int)(parsed & 0777u);
   }
   int fd = openat((int)dir, name,
                   O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
@@ -667,7 +678,15 @@ static napi_value js_rename_at(napi_env env, napi_callback_info info) {
     return js_throw(env, "EINVAL", "invalid file name");
   }
   bool replace = false;
-  if (argc >= 4) napi_get_value_bool(env, argv[3], &replace);
+  if (argc >= 4) {
+    bool parsed_replace = false;
+    if (napi_get_value_bool(env, argv[3], &parsed_replace) != napi_ok) {
+      free(old_name);
+      free(new_name);
+      return js_throw(env, "EINVAL", "renameAt replace must be a boolean");
+    }
+    replace = parsed_replace;
+  }
   int rc;
 #ifdef __linux__
   rc = (int)syscall(SYS_renameat2, (int)dir, old_name, (int)dir, new_name,
@@ -810,6 +829,9 @@ static napi_value js_dir_path(napi_env env, napi_callback_info info) {
   if (length < 0) {
     throw_errno(env, errno);
     return NULL;
+  }
+  if ((size_t)length >= sizeof(path_buffer) - 1) {
+    return js_throw(env, "ENAMETOOLONG", "directory path is too long");
   }
   path_buffer[length] = '\0';
 #elif defined(__APPLE__)
@@ -1174,7 +1196,14 @@ static napi_value js_open_dir_at(napi_env env, napi_callback_info info) {
   char *relative = NULL;
   if (!get_string(env, argv[1], &relative)) return NULL;
   bool create = false;
-  if (argc >= 3) napi_get_value_bool(env, argv[2], &create);
+  if (argc >= 3) {
+    bool parsed_create = false;
+    if (napi_get_value_bool(env, argv[2], &parsed_create) != napi_ok) {
+      free(relative);
+      return js_throw(env, "EINVAL", "openDirAt create must be a boolean");
+    }
+    create = parsed_create;
+  }
   uint32_t mode = 0755;
   if (argc >= 4 && !get_uint32(env, argv[3], &mode)) {
     free(relative);
@@ -1269,6 +1298,13 @@ static napi_value js_open_temp(napi_env env, napi_callback_info info) {
   if (!safe_component(name)) {
     free(name);
     return js_throw(env, "EINVAL", "invalid file name");
+  }
+  if (argc >= 3) {
+    uint32_t parsed = 0;
+    if (!get_uint32(env, argv[2], &parsed)) {
+      free(name);
+      return js_throw(env, "EINVAL", "openTemp mode must be a non-negative integer");
+    }
   }
   wchar_t *wide = utf8_to_wide(name);
   free(name);
@@ -1692,7 +1728,15 @@ static napi_value js_rename_at(napi_env env, napi_callback_info info) {
     return js_throw(env, "EINVAL", "invalid file name");
   }
   bool replace = false;
-  if (argc >= 4) napi_get_value_bool(env, argv[3], &replace);
+  if (argc >= 4) {
+    bool parsed_replace = false;
+    if (napi_get_value_bool(env, argv[3], &parsed_replace) != napi_ok) {
+      free(old_name);
+      free(new_name);
+      return js_throw(env, "EINVAL", "renameAt replace must be a boolean");
+    }
+    replace = parsed_replace;
+  }
   wchar_t *old_wide = utf8_to_wide(old_name);
   wchar_t *new_wide = utf8_to_wide(new_name);
   free(old_name);
