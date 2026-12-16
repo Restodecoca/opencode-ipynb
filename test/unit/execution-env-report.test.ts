@@ -22,7 +22,7 @@ const context = {
 
 const stubPython = (overrides: Partial<PythonServiceShape>): PythonServiceShape =>
   ({
-    probe: () => Effect.succeed({ pythonPath: "/usr/bin/python3", version: "3", executable: "/usr/bin/python3", from: "path-python" }),
+    probe: () => Effect.succeed({ pythonPath: path.join(FIXTURES, "stub-python"), version: "3", executable: path.join(FIXTURES, "stub-python"), from: "path-python" }),
     candidates: () => Effect.succeed([]),
     checkDependencies: () => Effect.succeed([]),
     checkImport: () => Effect.succeed({ name: "x", available: true, detail: "" }),
