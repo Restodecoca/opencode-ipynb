@@ -19,11 +19,14 @@
   identities are unavailable; pinned edit/write services read through the
   approved path so a post-prompt symlink swap is rejected. `ipynb_run`
   revalidates the approved path identity after all permission prompts and
-  dependency probes before executing or saving anything.
+  dependency probes before executing or saving anything; environment reports do
+  the same before passing a path to the Python helper.
 - Diagnostics temp writes and stale-temp scavenging anchor at a stable confine
   root above the worktree and traverse relative directory components without
   following symlinks, so ancestor-directory swaps fail closed while missing or
   unreadable notebook directories still fall back to the system temp directory.
+  Direct or startup scavenging without a determinable stable anchor fails closed
+  instead of traversing a swap-sensitive grandparent.
 - Percent export/import tracks Python 3.12 f-string expression nesting, nested
   quote reuse, multiline expressions/comments, and string prefixes so
   marker-looking lines inside f-strings round-trip without splitting cells.
