@@ -350,6 +350,40 @@ describe("notebook file > makeReadImpl returns attachments for includeImages=tru
       require("node:fs").rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it("honors saveImages without forcing explicit includeImages=false", async () => {
+    const tempDir = require("node:fs").mkdtempSync(
+      path.join(os.tmpdir(), "ipynb-attach-svc-save-")
+    )
+    try {
+      const file = path.join(tempDir, "images.ipynb")
+      require("node:fs").copyFileSync(path.join(FIXTURES, "images.ipynb"), file)
+      const pathSvc = makePathService({
+        directory: tempDir,
+        worktree: tempDir,
+        platform: process.platform
+      })
+      const fileSvc = makeNotebookFileService()
+      const { makeReadImpl } = await import("../../src/services/NotebookReadService.js")
+      const read = makeReadImpl(pathSvc, fileSvc)
+      const saved = await Effect.runPromise(
+        read.readCell(file, 0, { includeOutputs: true, saveImages: true })
+      )
+      expect(saved.attachments.length).toBe(1)
+      expect(saved.rendered).toContain("attached as image")
+      const disabled = await Effect.runPromise(
+        read.readCell(file, 0, {
+          includeOutputs: true,
+          includeImages: false,
+          saveImages: true
+        })
+      )
+      expect(disabled.attachments.length).toBe(0)
+      expect(disabled.rendered).toContain("omitted by default")
+    } finally {
+      require("node:fs").rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("regression: opencode image pipeline compatibility (gh#issue)", () => {

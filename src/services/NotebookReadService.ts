@@ -83,7 +83,7 @@ const buildOptions = (
   saveImages: req.saveImages,
   language: notebookFenceLanguage(notebook.metadata),
   output: {
-    includeImages: req.includeImages ?? false,
+    ...(req.includeImages === undefined ? {} : { includeImages: req.includeImages }),
     saveImages: req.saveImages,
     maxOutputChars: req.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS
   }

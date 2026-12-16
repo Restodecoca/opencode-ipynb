@@ -227,13 +227,20 @@ const formatTextCell = (
   return lines.join("\n")
 }
 
+const shouldCollectCellAttachments = (opts: MarkdownReadOptions): boolean => {
+  const includeImages = opts.output.includeImages
+  if (includeImages === true) return true
+  if (includeImages === false) return false
+  return opts.saveImages === true || opts.output.saveImages === true
+}
+
 const collectCellAttachments = (
   cell: MarkdownCellRaw | RawCellRaw,
   opts: MarkdownReadOptions,
   collector: CellCollector
 ): void => {
   if (
-    !(opts.output.includeImages === true || opts.saveImages === true) ||
+    !shouldCollectCellAttachments(opts) ||
     cell.attachments === undefined
   ) {
     return
