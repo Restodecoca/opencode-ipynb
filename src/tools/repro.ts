@@ -30,6 +30,10 @@ import { assertReadPermission } from "./_readPermission.js"
 import { pythonInterpreterResources } from "../services/python/PythonService.js"
 import { containmentPermissionResources } from "../utils/process/process-containment.js"
 import {
+  assertApprovedPathUnchanged,
+  readPathIdentity
+} from "../services/execution/approved-path.js"
+import {
   MAX_ANALYSIS_WARNINGS,
   MAX_READ_RESPONSE_CHARS
 } from "../utils/limits.js"
@@ -243,6 +247,7 @@ const run = (
     const abs = yield* services.path.resolve(input.filePath)
     yield* services.path.ensureInsideWorktree(abs)
     yield* services.path.ensureExists(abs)
+    const approved = yield* readPathIdentity(abs, abs)
     const notebook = yield* services.file.read(abs)
     yield* assertNotCancelled(signal, abs)
     const displayPath = services.path.toDisplay(abs)
@@ -284,8 +289,15 @@ const run = (
         })
         yield* assertNotCancelled(signal, abs)
       }
+      const verifiedReal = yield* assertApprovedPathUnchanged(
+        abs,
+        approved,
+        abs,
+        "notebook changed after the read was approved"
+      )
+      yield* services.path.ensureInsideWorktree(verifiedReal)
       const exit = yield* Effect.exit(
-        services.execution.reportEnv(abs, {
+        services.execution.reportEnv(verifiedReal, {
           signal,
           skipShellPermission: true,
           warningSink

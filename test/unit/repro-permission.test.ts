@@ -65,6 +65,77 @@ describe("ipynb_repro permission ordering", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("rejects a symlink swap during the repro shell prompt without leaking secret metadata", async () => {
+    const python = resolvePythonExecutable()
+    if (python === undefined) return
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-repro-swap-"))
+    const approved = path.join(dir, "approved.ipynb")
+    const secret = path.join(dir, "secret.ipynb")
+    const mk = (displayName: string, source: string) =>
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 5,
+        metadata: {
+          kernelspec: { display_name: displayName, language: "python", name: "python3" },
+          language_info: { name: "python" }
+        },
+        cells: [
+          {
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source
+          }
+        ]
+      })
+    fs.writeFileSync(approved, mk("APPROVED_KERNEL", "approved = 1"))
+    fs.writeFileSync(
+      secret,
+      mk("SECRET_REPRO_METADATA_XYZ", "SECRET_NOTEBOOK_CELL = 1")
+    )
+    let swapped = false
+    const context = {
+      sessionID: "test",
+      messageID: "test",
+      agent: "test",
+      directory: dir,
+      worktree: dir,
+      abort: new AbortController().signal,
+      pluginScope: {},
+      pluginOptions: { pythonPath: python, preferUv: false, lspDiagnostics: false },
+      metadata: () => {},
+      ask: async (request: {
+        permission: string
+        metadata?: { action?: string }
+      }) => {
+        if (
+          !swapped &&
+          request.permission === "shell" &&
+          request.metadata?.action === "ipynb_repro_probe"
+        ) {
+          swapped = true
+          fs.rmSync(approved)
+          fs.symlinkSync(secret, approved)
+        }
+      }
+    } as unknown as ToolContext
+    try {
+      const result = (await ipynbReproTool.execute(
+        { filePath: approved },
+        context
+      )) as { output?: string; metadata?: Record<string, unknown> }
+      const text = result.output ?? JSON.stringify(result)
+      expect(swapped).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(text).not.toContain("SECRET_REPRO_METADATA_XYZ")
+      expect(text).not.toContain("SECRET_NOTEBOOK_CELL")
+      expect(text).toContain("changed after the read was approved")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(process.platform === "win32")("ipynb_doctor asks for containment helpers even without Python", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-contain-"))
     const bin = path.join(dir, "bin")

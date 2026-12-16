@@ -1,5 +1,4 @@
 import { Effect } from "effect"
-import { promises as fsp } from "node:fs"
 import {
   NotebookNotImplementedError,
   NotebookValidationError,
@@ -15,9 +14,12 @@ import {
 } from "../python/PythonService.js"
 import { containmentPermissionResources } from "../../utils/process/process-containment.js"
 import type { WarningSink } from "../../utils/warnings.js"
-import { warningFrom } from "../../utils/warnings.js"
 import { isCancelled } from "../../utils/abort.js"
 import { runPython } from "./execution-one-shot.js"
+import {
+  assertApprovedPathUnchanged,
+  readPathIdentity
+} from "./approved-path.js"
 import type { NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
 
 const cancelledError = (filePath: string): NotebookValidationError =>
@@ -51,6 +53,7 @@ export const makeReportEnv = (params: {
       const abs = yield* params.pathSvc.resolve(filePath)
       yield* params.pathSvc.ensureInsideWorktree(abs)
       yield* params.pathSvc.ensureExists(abs)
+      const approved = yield* readPathIdentity(abs, abs)
       yield* params.fileSvc.read(abs)
       yield* assertNotCancelled(signal, abs)
 
@@ -134,16 +137,12 @@ export const makeReportEnv = (params: {
           )
         })
       }
-      const envRealPath = yield* Effect.promise(async () => {
-        try {
-          return await fsp.realpath(abs)
-        } catch (error) {
-          reportEnvSink?.add(
-            warningFrom("path-resolution", error, `env report path for ${abs}`)
-          )
-          return abs
-        }
-      })
+      const envRealPath = yield* assertApprovedPathUnchanged(
+        abs,
+        approved,
+        abs,
+        "notebook changed after the read was approved"
+      )
       yield* params.pathSvc.ensureInsideWorktree(envRealPath)
       yield* assertNotCancelled(signal, abs)
       const payload: RunRequest = {
