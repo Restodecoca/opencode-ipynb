@@ -5,11 +5,23 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_STATS = ROOT / "mutants" / "mutmut-cicd-stats.json"
 DEFAULT_THRESHOLD = 75.0
+
+
+def configured_modules() -> list[str]:
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    block = re.search(r"only_mutate\s*=\s*\[(.*?)\]", pyproject, re.S)
+    if block is None:
+        raise ValueError("pyproject.toml does not define only_mutate")
+    modules = re.findall(r'"([^"]+)"', block.group(1))
+    if not modules:
+        raise ValueError("pyproject.toml only_mutate is empty")
+    return modules
 
 
 def main() -> int:
@@ -37,6 +49,24 @@ def main() -> int:
     if score < threshold:
         print(
             f"mutation: score {score:.2f}% is below the threshold {threshold:.2f}%",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        modules = configured_modules()
+    except (OSError, ValueError) as error:
+        print(f"mutation: cannot inspect configured modules: {error}", file=sys.stderr)
+        return 2
+    missing = [
+        module
+        for module in modules
+        if not (stats_path.parent / f"{module}.meta").is_file()
+        or (stats_path.parent / f"{module}.meta").stat().st_size == 0
+    ]
+    if missing:
+        print(
+            "mutation: mutation metadata missing for configured modules: "
+            + ", ".join(missing),
             file=sys.stderr,
         )
         return 1

@@ -38,6 +38,19 @@ describe("release dependency policy", () => {
     expect(read("scripts/build-native.mjs")).not.toMatch(/npm_config_nodedir\s*:/)
   })
 
+  it("clears stale Python mutation cache and validates configured module metadata", () => {
+    const pkg = JSON.parse(read("package.json")) as {
+      scripts: Record<string, string>
+    }
+    expect(pkg.scripts["test:mutation:python"]).toContain(
+      "shutil.rmtree('mutants', ignore_errors=True)"
+    )
+    const checker = read("scripts/check-mutation.py")
+    expect(checker).toContain("only_mutate")
+    expect(checker).toContain(".meta")
+    expect(checker).toContain("mutation metadata missing")
+  })
+
   it("derives the shipped helper file list from python/ipynb_helper/*.py", () => {
     const helperFiles = fs
       .readdirSync(path.join(root, "python", "ipynb_helper"), { withFileTypes: true })

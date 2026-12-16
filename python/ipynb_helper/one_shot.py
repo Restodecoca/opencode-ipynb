@@ -125,7 +125,8 @@ def run_nbclient(
                     src = cell.get("source", "")
                     if isinstance(src, list):
                         src = "".join(src)
-                    if src and src.strip() in msg:
+                    stripped = src.strip() if isinstance(src, str) else ""
+                    if stripped and stripped in msg:
                         failing_cell_index = idx
                         break
                 else:

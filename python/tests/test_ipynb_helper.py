@@ -2332,3 +2332,51 @@ def test_watch_parent_darwin_kqueue_wait_error_falls_back(monkeypatch):
     assert sleeps == [0.25]
     assert len(warnings) == 1
     assert "kqueue" in warnings[0][0]
+
+def test_whitespace_only_cell_does_not_match_every_error_message(monkeypatch):
+    cells = [
+        {"cell_type": "code", "source": "first", "metadata": {}},
+        {"cell_type": "code", "source": "   ", "metadata": {}},
+    ]
+    nb = SimpleNamespace(cells=list(cells), metadata={})
+    created = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            created.append(self)
+            self.timeout = None
+
+        def setup_kernel(self, env=None):
+            return _SetupContext(self)
+
+        def execute_cell(self, cell, idx):
+            raise RuntimeError("unrelated failure")
+
+    _fake_nbclient_module(monkeypatch, Client)
+    monkeypatch.setattr(one_shot.time, "monotonic", lambda: 0.0)
+    response = one_shot.run_nbclient(
+        {"mode": "all"},
+        nb,
+        "n.ipynb",
+        1.0,
+        select_cell_indexes_fn=lambda req, total: [0, 1],
+        get_kernel_pid_fn=lambda client: 888,
+        kill_kernel_process_group_fn=lambda *args: None,
+    )
+    assert response["error"]["cellIndex"] == 0
+
+    def client_side_effect(cell, idx):
+        raise RuntimeError("unrelated failure")
+
+    _fake_nbformat_module(monkeypatch, list(cells))
+    client = SimpleNamespace(timeout=None, execute_cell=client_side_effect)
+    response = serve_request.run_serve_request(
+        {"mode": "all", "id": 1},
+        client,
+        SimpleNamespace(cells=list(cells), metadata={}),
+        "n.ipynb",
+        select_cell_indexes_fn=lambda req, total: [0, 1],
+        kill_kernel_process_group_fn=lambda *args: None,
+        teardown_client_fn=lambda *args: None,
+    )
+    assert response["error"]["cellIndex"] == 0

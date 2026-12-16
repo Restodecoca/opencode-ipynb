@@ -336,6 +336,36 @@ describe("sanitizeInline and markdown inline escaping", () => {
   })
 })
 
+describe("mutation survivor behavioral guards", () => {
+  it("preserves leading-dot attachment names", () => {
+    expect(sanitizeAttachmentFilename(".hidden.png")).toBe(".hidden.png")
+    expect(sanitizeAttachmentFilename("..hidden")).toBe("..hidden")
+  })
+
+  it("recognizes only fence openers at line start and closed tilde fences", () => {
+    const inline = truncateMarkdown("foo ```\n" + "x".repeat(200), 140, "HINT")
+    expect(inline).toContain("foo ```")
+    expect(inline.match(/```/g)?.length).toBe(1)
+    const closed = truncateMarkdown(
+      "~~~\ncode\n~~~\nafter" + "x".repeat(200),
+      140,
+      "HINT"
+    )
+    expect(closed).toContain("after")
+    expect(closed).not.toMatch(/~~~\nHINT$/)
+  })
+
+  it("does not split the U+10000 surrogate pair at any budget", () => {
+    const text = "\u{10000}".repeat(50)
+    for (let budget = 1; budget <= 140; budget += 1) {
+      const result = truncateMarkdown(text, budget, "")
+      expect(
+        (result as { isWellFormed?: () => boolean }).isWellFormed?.()
+      ).toBe(true)
+    }
+  })
+})
+
 describe("sanitizeErrorText > escaping and control coverage", () => {
   it("neutralizes html and markdown while preserving operators and parentheses", () => {
     expect(sanitizeErrorText("a & <b> `c` [d](e)\\ *f* _g_ ~h~ (i)!")).toBe(
