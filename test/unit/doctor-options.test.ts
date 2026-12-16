@@ -62,6 +62,7 @@ const barePython = ["python", "python3"].find((candidate) => {
   const found = Bun.which(candidate)
   return found !== null && resolvePythonExecutable() !== undefined
 })
+const python3 = Bun.which("python3")
 
 describe("ipynb_doctor interpreter source", () => {
   it.skipIf(barePython === undefined)(
