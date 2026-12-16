@@ -100,7 +100,7 @@ describe("writeAtomic temp handling", () => {
 })
 
 describe("revision re-check reporting", () => {
-  it("recreates a deleted notebook and records the revision warning", async () => {
+  it("rejects a deleted notebook instead of recreating it", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "gone.ipynb")
       const sink = makeWarningSink()
@@ -108,11 +108,10 @@ describe("revision re-check reporting", () => {
       fs.writeFileSync(file, `${JSON.stringify(notebook(), null, 1)}\n`)
       const before = fs.readFileSync(file, "utf8")
       fs.rmSync(file)
-      const outcome = await run(
-        svc.writeAtomic(file, notebook() as never, { previousText: before })
-      )
-      expect(outcome.mode).toBeDefined()
-      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toBeDefined()
+      await expect(
+        run(svc.writeAtomic(file, notebook() as never, { previousText: before }))
+      ).rejects.toThrow("notebook changed while the tool was editing it")
+      expect(fs.existsSync(file)).toBe(false)
     })
   })
 

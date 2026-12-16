@@ -98,20 +98,22 @@ describe("writeAtomic idempotency", () => {
     })
   })
 
-  it("recreates a deleted notebook even when the rewrite is identical", async () => {
+  it("rejects writing a deleted notebook without recreating it", async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, "n.ipynb")
       fs.writeFileSync(file, serialized("# A"))
       const stale = fs.readFileSync(file, "utf8")
       fs.rmSync(file)
       const svc = makeNotebookFileService()
-      await run(
-        svc.writeAtomic(file, notebook("# A") as never, {
-          format: detectNotebookFormat(stale),
-          previousText: stale
-        })
-      )
-      expect(fs.readFileSync(file, "utf8")).toBe(serialized("# A"))
+      await expect(
+        run(
+          svc.writeAtomic(file, notebook("# A") as never, {
+            format: detectNotebookFormat(stale),
+            previousText: stale
+          })
+        )
+      ).rejects.toThrow("notebook changed while the tool was editing it")
+      expect(fs.existsSync(file)).toBe(false)
     })
   })
 })
