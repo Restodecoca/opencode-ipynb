@@ -42,25 +42,14 @@
   to a read-only bounded-size/delimiter guard with structured percent-decoding
   results; pyright stderr heuristics and shared-root sidecar cleanup were replaced
   with structured diagnostics and ownership leases.
-- Large Markdown cell attachment expansion now uses safe bounded segmentation
-  instead of skipping every oversized cell: inputs within the original
-  full-parser guard keep exact behavior, while larger inputs up to 2,000,000
-  characters, 50,000 lines, and 64 segments split only at top-level blank-line
-  block boundaries outside top-level fenced code and HTML block types 1-7
-  (never inside indented/list/blockquote continuations or list-item fences;
-  empty list markers and non-paragraph/tab-padded list content are classified,
-  empty items end at blank lines, nested-marker chains are capped at 512 frames
-  (fail-closed), type-6/7 HTML interiors are ignored until their terminating
-  blank line, and type-7 blocks are not started inside paragraphs or container
-  lazy continuations), preserve raw-text inline state across segments, revalidate each segment
-  against the per-segment 300,000-character/10,000-line/delimiter/container/
-  indent/link/image-marker budgets, fall back to smaller greedy-packed segments
-  when a maximal segment exceeds a structural budget, collect link reference
-  definitions globally in source order (including cross-segment forward
-  references and one-time definition rewrites), preserve BOM/CRLF/CR offsets,
-  and return the original source unchanged when safe segmentation or budgets
-  cannot be met. Added focused segmented conformance and fail-fast tests,
-  including HTML 6/7 and indented list-continuation regressions.
+- Large Markdown cell attachment expansion now parses up to 2,000,000
+  characters and 50,000 lines with the exact CommonMark pipeline instead of
+  skipping cells at the old 300,000-character/10,000-line caps, while keeping
+  structural fail-closed guards (inline/angle/container/link/image markers and
+  indentation); added large-cell conformance, reference/offset, raw-text, and
+  fail-fast tests. Removed the provisional segmented scanner after independent
+  review showed split-boundary edge cases; a single bounded parser preserves
+  exact CommonMark semantics with lower complexity.
 - Revision checks before rename now read through the pinned directory handle;
   abort is rechecked before commit but never reported after a completed rename;
   directory-sync failures after rename are warned instead of reported as write

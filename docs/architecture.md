@@ -93,35 +93,24 @@ modules: `NotebookFileService` (`notebook-file-{read,write,validation,serialize}
 (`virtual-materialize-{sidecar,write,cleanup,lease}`), `json-patch`
 (`json-patch-{model,parse,equal,format,failure}`), notebook formatting
 (`notebook-{markdown,percent,percent-meta}`), attachment parsing
-(`attachments-{bound,code,entities,html,markdown,segment,types}`), diagnostics
+(`attachments-{bound,code,entities,html,markdown,types}`), diagnostics
 (`diagnostic-{temp,pyright}`, `notebook-sanitize`, `notebook-pyright`), native
 storage/containment (`native/src/`, `utils/native-fs`, `utils/native-fs-addon`,
 `utils/process-containment`, `utils/windows-job` and per-OS helpers), plugin maintenance
 (`plugin-maintenance.ts`), and the Python helper (`python/ipynb_helper/*`).
 Keep original module re-exports intact for callers and tests.
 
-Attachment expansion uses two paths. Inputs within the full-parser guard
-(300,000 characters, 10,000 lines, 16,384 inline delimiter characters, 1,024
-repeated delimiter characters, 16,384 container markers, 512 container markers
-per line, 640 indentation columns on a container-marker line, 1,024 inline `](`
-link/image closers, and 2,048 `![` image markers) use the exact existing
-`fromMarkdown` path. Larger inputs up to 2,000,000 characters, 50,000 lines,
-and 64 segments are split only at safe top-level block boundaries (a blank line
-followed by a column-0 non-whitespace line) while tracking top-level fenced code
-blocks, HTML block types 1-7, and list/continuation indentation so indented
-list-item fences/HTML openers are not treated as top-level; empty list markers
-and non-paragraph list content are classified (empty items end at blank lines),
-nested list-marker chains are capped at 512 frames and fail closed, type-6/7
-HTML interiors are ignored until their terminating blank line, type-7 blocks do
-not start inside paragraphs or container lazy continuations, and raw-text
-inline state is threaded across segments. Every segment is revalidated against the same per-segment
-budgets; a maximal greedy segment that exceeds a structural budget falls back
-to earlier valid boundaries; link reference definitions are collected globally
-in source order, each segment is parsed with the existing `mdast`/`micromark`
-pipeline seeded with those global identifiers so references can cross segments,
-and replacements are sorted/applied against the full source with BOM/CRLF/CR
-offsets preserved. Any global limit, unsafe segmentation boundary, or
-per-segment budget failure returns the original source unchanged (fail-closed).
+Attachment expansion uses one bounded full CommonMark parse. Inputs up to
+2,000,000 characters and 50,000 lines pass the structural guard (16,384 inline
+delimiter characters, 1,024 repeated delimiter characters, 16,384 angle-bracket
+markers, 16,384 container markers, 512 container markers per line, 640
+indentation columns on a container-marker line, 1,024 inline `](` link/image
+closers, and 2,048 `![` image markers) and are parsed with the exact
+`mdast`/`micromark` pipeline; definitions, code ranges, raw-text state, and
+replacements therefore follow CommonMark semantics without split-boundary
+approximations. Replacements are sorted/applied against the full source with
+BOM/CRLF/CR offsets preserved. Inputs exceeding any character, line, angle, or
+structural limit return the original source unchanged (fail-closed).
 
 Path checks happen before work, and existing-notebook/export/sidecar writes
 use the native N-API addon to pin the target directory (dirfd on POSIX, directory

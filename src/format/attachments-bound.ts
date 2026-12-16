@@ -1,5 +1,6 @@
-export const MAX_ATTACHMENT_SOURCE_CHARS = 300_000
-export const MAX_SOURCE_LINES = 10_000
+const MAX_ATTACHMENT_SOURCE_CHARS = 2_000_000
+const MAX_SOURCE_LINES = 50_000
+const MAX_ANGLE_MARKERS = 16_384
 const MAX_CONTAINER_MARKERS = 16_384
 const MAX_CONTAINER_DEPTH = 512
 const MAX_LINE_INDENT = 640
@@ -111,6 +112,7 @@ export const boundedSource = (source: string): string | undefined => {
   }
   let lines = 1
   let inlineDelimiters = 0
+  let angleMarkers = 0
   let containerMarkers = 0
   let lineStart = 0
   let index = 0
@@ -149,6 +151,10 @@ export const boundedSource = (source: string): string | undefined => {
       index += 1
       lineStart = index
       continue
+    }
+    if (char === "<") {
+      angleMarkers += 1
+      if (angleMarkers > MAX_ANGLE_MARKERS) return undefined
     }
     if (isInlineDelimiter(char)) {
       let runEnd = index + 1
