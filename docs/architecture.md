@@ -107,9 +107,9 @@ and tests.
 Attachment expansion uses one bounded full CommonMark parse. Inputs up to
 2,000,000 characters and 50,000 lines pass the structural guard (16,384 inline
 delimiter characters, 1,024 repeated delimiter characters, 16,384 container
-markers, 512 container markers per line, 640
-indentation columns on a container-marker line, 1,024 inline `](` link/image
-closers, and 2,048 `![` image markers) and are parsed with the exact
+markers, 512 container markers per line, 640 indentation columns before any
+container marker on a line, 1,024 inline `](` link/image closers, and 2,048
+`![` image markers) and are parsed with the exact
 `mdast`/`micromark` pipeline; definitions, code ranges, raw-text state, and
 replacements therefore follow CommonMark semantics without split-boundary
 approximations. Replacements are sorted/applied against the full source with

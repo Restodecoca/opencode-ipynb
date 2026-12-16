@@ -620,6 +620,25 @@ describe("CommonMark image conformance", () => {
     )
   })
 
+  it("limits indentation before markers rather than whitespace in content", () => {
+    const listContent = `- item ${" ".repeat(640)}![x](attachment:x.png)`
+    expect(
+      expandMarkdownAttachments(listContent, (name) => `resolved:${name}`)
+    ).toContain("resolved:x.png")
+    const codeContent = `- \`code${" ".repeat(641)}end\` ![x](attachment:x.png)`
+    expect(
+      expandMarkdownAttachments(codeContent, (name) => `resolved:${name}`)
+    ).toContain("resolved:x.png")
+    const within = `> ${" ".repeat(638)}- item\n\n![x](attachment:x.png)`
+    const beyond = `> ${" ".repeat(639)}- item\n\n![x](attachment:x.png)`
+    expect(
+      expandMarkdownAttachments(within, (name) => `resolved:${name}`)
+    ).toContain("resolved:x.png")
+    expect(expandMarkdownAttachments(beyond, (name) => `resolved:${name}`)).toBe(
+      beyond
+    )
+  })
+
   it("enforces the repeated delimiter boundary exactly", () => {
     const allowed = `${"*".repeat(1_024)}x ![a](attachment:a.png)`
     const blocked = `${"*".repeat(1_025)}x ![a](attachment:a.png)`

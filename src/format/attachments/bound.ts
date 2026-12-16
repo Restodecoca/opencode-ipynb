@@ -20,54 +20,49 @@ const isInlineDelimiter = (char: string): boolean =>
 const isSpace = (char: string | undefined): boolean =>
   char === " " || char === "\t"
 
-const maxWhitespaceRunColumns = (
-  source: string,
-  start: number,
-  end: number
-): number => {
-  let column = 0
-  let run = 0
-  let longest = 0
-  for (let index = start; index < end; index += 1) {
-    const char = source[index]!
-    if (char === " ") {
-      column += 1
-      run += 1
-    } else if (char === "\t") {
-      const advance = 4 - (column % 4)
-      column += advance
-      run += advance
-    } else {
-      if (run > longest) longest = run
-      run = 0
-      column += 1
-    }
-  }
-  return run > longest ? run : longest
+interface LineContainerStats {
+  readonly markers: number
+  readonly maxIndent: number
 }
 
-const countContainerMarkers = (
+const advanceColumn = (column: number, char: string): number =>
+  char === "\t" ? column + (4 - (column % 4)) : column + 1
+
+const lineContainerStats = (
   source: string,
   start: number,
   end: number
-): number => {
+): LineContainerStats => {
   let markers = 0
+  let maxIndent = 0
   let index = start
+  let column = 0
   for (;;) {
-    while (index < end && isSpace(source[index])) index += 1
+    while (index < end && isSpace(source[index])) {
+      column = advanceColumn(column, source[index]!)
+      index += 1
+    }
     if (index >= end) break
     const char = source[index]!
     if (char === ">") {
+      if (column > maxIndent) maxIndent = column
       markers += 1
+      column += 1
       index += 1
-      if (isSpace(source[index])) index += 1
+      if (isSpace(source[index])) {
+        column = advanceColumn(column, source[index]!)
+        index += 1
+      }
       continue
     }
     if (
       (char === "-" || char === "+" || char === "*") &&
       isSpace(source[index + 1])
     ) {
+      if (column > maxIndent) maxIndent = column
       markers += 1
+      column += 1
+      column = advanceColumn(column, source[index + 1]!)
       index += 2
       continue
     }
@@ -87,14 +82,17 @@ const countContainerMarkers = (
         (delimiter === "." || delimiter === ")") &&
         isSpace(source[digitsEnd + 1])
       ) {
+        if (column > maxIndent) maxIndent = column
         markers += 1
+        column += digitsEnd - index + 1
+        column = advanceColumn(column, source[digitsEnd + 1]!)
         index = digitsEnd + 2
         continue
       }
     }
     break
   }
-  return markers
+  return { markers, maxIndent }
 }
 
 export const boundedSource = (source: string): string | undefined => {
@@ -120,15 +118,12 @@ export const boundedSource = (source: string): string | undefined => {
   while (index <= source.length) {
     if (index === source.length) {
       if (index > lineStart) {
-        const lineMarkers = countContainerMarkers(source, lineStart, index)
-        if (
-          lineMarkers > 0 &&
-          maxWhitespaceRunColumns(source, lineStart, index) > MAX_LINE_INDENT
-        ) {
+        const line = lineContainerStats(source, lineStart, index)
+        if (line.markers > 0 && line.maxIndent > MAX_LINE_INDENT) {
           return undefined
         }
-        if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
-        containerMarkers += lineMarkers
+        if (line.markers > MAX_CONTAINER_DEPTH) return undefined
+        containerMarkers += line.markers
         if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
       }
       break
@@ -136,15 +131,12 @@ export const boundedSource = (source: string): string | undefined => {
     const char = source[index]!
     const code = source.charCodeAt(index)
     if (code === 10 || code === 13) {
-      const lineMarkers = countContainerMarkers(source, lineStart, index)
-      if (
-        lineMarkers > 0 &&
-        maxWhitespaceRunColumns(source, lineStart, index) > MAX_LINE_INDENT
-      ) {
+      const line = lineContainerStats(source, lineStart, index)
+      if (line.markers > 0 && line.maxIndent > MAX_LINE_INDENT) {
         return undefined
       }
-      if (lineMarkers > MAX_CONTAINER_DEPTH) return undefined
-      containerMarkers += lineMarkers
+      if (line.markers > MAX_CONTAINER_DEPTH) return undefined
+      containerMarkers += line.markers
       if (containerMarkers > MAX_CONTAINER_MARKERS) return undefined
       if (code === 13 && source.charCodeAt(index + 1) === 10) index += 1
       lines += 1
