@@ -300,7 +300,8 @@ const run = (
         services.execution.reportEnv(verifiedReal, {
           signal,
           skipShellPermission: true,
-          warningSink
+          warningSink,
+          approvedPath: approved
         })
       )
       if (exit._tag === "Success") {

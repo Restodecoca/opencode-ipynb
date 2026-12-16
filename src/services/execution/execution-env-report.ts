@@ -18,7 +18,8 @@ import { isCancelled } from "../../utils/abort.js"
 import { runPython } from "./execution-one-shot.js"
 import {
   assertApprovedPathUnchanged,
-  readPathIdentity
+  readPathIdentity,
+  type PathIdentitySnapshot
 } from "./approved-path.js"
 import type { NotebookExecutionServiceShape } from "./NotebookExecutionService.js"
 
@@ -53,7 +54,10 @@ export const makeReportEnv = (params: {
       const abs = yield* params.pathSvc.resolve(filePath)
       yield* params.pathSvc.ensureInsideWorktree(abs)
       yield* params.pathSvc.ensureExists(abs)
-      const approved = yield* readPathIdentity(abs, abs)
+      let approved: PathIdentitySnapshot | undefined = options?.approvedPath
+      if (approved === undefined) {
+        approved = yield* readPathIdentity(abs, abs)
+      }
       yield* params.fileSvc.read(abs)
       yield* assertNotCancelled(signal, abs)
 
