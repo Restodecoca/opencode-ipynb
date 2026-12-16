@@ -28,27 +28,33 @@ from python.ipynb_helper import (
 
 def test_is_int_rejects_bool():
     assert protocol.is_int(1) and protocol.is_int(0)
+    assert protocol.is_int(protocol.MAX_REQUEST_INT)
+    assert protocol.is_int(-protocol.MAX_REQUEST_INT)
     assert not protocol.is_int(True)
     assert not protocol.is_int(False)
     assert not protocol.is_int(1.0)
     assert not protocol.is_int("1")
+    assert not protocol.is_int(protocol.MAX_REQUEST_INT + 1)
+    assert not protocol.is_int(-protocol.MAX_REQUEST_INT - 1)
+    assert not protocol.is_int(10**400)
 
 
 def test_require_positive_int():
-    validation.require_positive_int({}, "timeoutMs")
-    validation.require_positive_int({"timeoutMs": 1}, "timeoutMs")
-    validation.require_positive_int(
-        {"timeoutMs": protocol.MAX_REQUEST_INT}, "timeoutMs"
-    )
-    for value in (0, -1, True, False, 1.5, "1", None):
-        with pytest.raises(ValueError):
-            validation.require_positive_int({"timeoutMs": value}, "timeoutMs")
-    with pytest.raises(ValueError, match="positive integer"):
+    for field in ("timeoutMs", "maxOutputChars"):
+        validation.require_positive_int({}, field)
+        validation.require_positive_int({field: 1}, field)
         validation.require_positive_int(
-            {"timeoutMs": protocol.MAX_REQUEST_INT + 1}, "timeoutMs"
+            {field: protocol.MAX_REQUEST_INT}, field
         )
-    with pytest.raises(ValueError, match="positive integer"):
-        validation.require_positive_int({"timeoutMs": 10**400}, "timeoutMs")
+        for value in (0, -1, True, False, 1.5, "1", None):
+            with pytest.raises(ValueError):
+                validation.require_positive_int({field: value}, field)
+        with pytest.raises(ValueError, match="positive integer"):
+            validation.require_positive_int(
+                {field: protocol.MAX_REQUEST_INT + 1}, field
+            )
+        with pytest.raises(ValueError, match="positive integer"):
+            validation.require_positive_int({field: 10**400}, field)
 
 
 def test_validate_request():
@@ -56,6 +62,10 @@ def test_validate_request():
     validation.validate_request(
         {"filePath": "n.ipynb", "mode": "all", "timeoutMs": 1, "maxOutputChars": 5}
     )
+    for request_id in ("not-int", True, False, protocol.MAX_REQUEST_INT, -protocol.MAX_REQUEST_INT):
+        validation.validate_request(
+            {"filePath": "n.ipynb", "mode": "env", "id": request_id}
+        )
     for req in (
         None,
         [],
@@ -66,6 +76,9 @@ def test_validate_request():
         {"filePath": "n.ipynb", "mode": "bogus"},
         {"filePath": "n.ipynb", "mode": "env", "timeoutMs": 0},
         {"filePath": "n.ipynb", "mode": "env", "maxOutputChars": True},
+        {"filePath": "n.ipynb", "mode": "env", "id": protocol.MAX_REQUEST_INT + 1},
+        {"filePath": "n.ipynb", "mode": "env", "id": 10**400},
+        {"filePath": "n.ipynb", "mode": "env", "id": -protocol.MAX_REQUEST_INT - 1},
     ):
         with pytest.raises(ValueError):
             validation.validate_request(req)
@@ -93,16 +106,22 @@ def test_select_cell_indexes_rejects_invalid_values():
         {"mode": "cell", "cellIndex": True},
         {"mode": "cell", "cellIndex": -1},
         {"mode": "cell", "cellIndex": 3},
+        {"mode": "cell", "cellIndex": protocol.MAX_REQUEST_INT + 1},
+        {"mode": "cell", "cellIndex": 10**400},
         {"mode": "range", "start": 0},
         {"mode": "range", "start": True, "end": 1},
         {"mode": "range", "start": 0, "end": False},
         {"mode": "range", "start": -1, "end": 1},
         {"mode": "range", "start": 2, "end": 1},
         {"mode": "range", "start": 3, "end": 3},
+        {"mode": "range", "start": 0, "end": 10**400},
+        {"mode": "range", "start": -protocol.MAX_REQUEST_INT - 1, "end": 1},
         {"mode": "from"},
         {"mode": "from", "cellIndex": True},
         {"mode": "from", "cellIndex": -1},
         {"mode": "from", "cellIndex": 3},
+        {"mode": "from", "cellIndex": protocol.MAX_REQUEST_INT + 1},
+        {"mode": "from", "cellIndex": 10**400},
         {"mode": "other"},
     ):
         with pytest.raises(ValueError):
@@ -428,6 +447,10 @@ def test_error_response_and_warning(capsys):
     assert truncated["error"]["evalue"] == "V"
     assert truncated["error"]["traceback"] == ["x" * 10]
     assert "id" not in truncated
+    huge_id = protocol.error_response(
+        None, 0.0, "K", "E", "V", -1, request_id=10**400
+    )
+    assert "id" not in huge_id
     many = protocol.error_response(None, 0.0, "K", "E", "V", -1, ["x"] * 205)
     assert len(many["error"]["traceback"]) == 200
     protocol.report_warning("scope", ValueError("bad"))
@@ -944,6 +967,31 @@ def test_serve_request_mismatch_validation_and_env_branches(monkeypatch):
         build_env_report_fn=fake_env_report,
     )
     assert "id" not in env_no_id
+
+    env_calls.clear()
+    huge_id = serve_request.run_serve_request(
+        {"id": 10**400, "filePath": "/tmp/actual.ipynb", "mode": "env"},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+        build_env_report_fn=fake_env_report,
+    )
+    assert huge_id["success"] is False
+    assert huge_id["error"]["ename"] == "ValueError"
+    assert "id" not in huge_id
+    assert env_calls == []
+
+    _fake_nbformat_module(monkeypatch, cells=[])
+    huge_range = serve_request.run_serve_request(
+        {"id": 10, "filePath": "/tmp/actual.ipynb", "mode": "range", "start": 0, "end": 10**400},
+        client,
+        nb,
+        "/tmp/actual.ipynb",
+        select_cell_indexes_fn=validation.select_cell_indexes,
+    )
+    assert huge_range["success"] is False
+    assert huge_range["id"] == 10
+    assert huge_range["error"]["ename"] == "ValueError"
 
 
 def test_serve_request_reload_errors_and_serve_mode(monkeypatch):

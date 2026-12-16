@@ -28,6 +28,15 @@ def validate_request(
         raise ValueError("filePath must be a non-empty string")
     if req["mode"] not in {"cell", "range", "all", "from", "env", "serve"}:
         raise ValueError(f"invalid mode: {req['mode']!r}")
+    request_id = req.get("id")
+    if (
+        isinstance(request_id, int)
+        and not isinstance(request_id, bool)
+        and abs(request_id) > MAX_REQUEST_INT
+    ):
+        raise ValueError(
+            f"id must be an integer no greater than {MAX_REQUEST_INT} in absolute value"
+        )
     require_positive_int_fn(req, "timeoutMs")
     require_positive_int_fn(req, "maxOutputChars")
 

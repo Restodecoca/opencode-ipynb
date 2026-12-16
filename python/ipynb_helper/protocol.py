@@ -15,7 +15,11 @@ def report_warning(scope: str, error: BaseException) -> None:
 
 
 def is_int(value: Any) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and abs(value) <= MAX_REQUEST_INT
+    )
 
 
 def read_first_request() -> Dict[str, Any]:
