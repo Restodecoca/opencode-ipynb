@@ -134,6 +134,9 @@ export interface DidChangeNotebookDocumentParams {
   readonly change: NotebookDocumentChangeEvent
 }
 
+const nonBlankString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value : undefined
+
 const languageIdFor = (notebook: NotebookLike): string => {
   const languageInfo = notebook.metadata.language_info as
     | { name?: unknown }
@@ -142,8 +145,8 @@ const languageIdFor = (notebook: NotebookLike): string => {
     | { language?: unknown }
     | undefined
   const name =
-    (typeof languageInfo?.name === "string" && languageInfo.name) ||
-    (typeof kernelspec?.language === "string" && kernelspec.language) ||
+    nonBlankString(languageInfo?.name) ??
+    nonBlankString(kernelspec?.language) ??
     "python"
   return normalizeLanguageId(name)
 }

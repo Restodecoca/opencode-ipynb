@@ -157,6 +157,38 @@ describe("notebook virtual document", () => {
     expect(document.languageId).toBe("python")
   })
 
+  it("ignores whitespace-only language metadata and falls back consistently", () => {
+    const whitespaceOnly = {
+      metadata: {
+        kernelspec: { name: "python3", language: " \t " },
+        language_info: { name: "\n  " }
+      },
+      cells: [{ cell_type: "code", source: "x = 1" }]
+    } as unknown as NotebookRaw
+    const fromKernelSpec = buildNotebookVirtualDocument({
+      metadata: {
+        kernelspec: { name: "ir", language: "  r  " },
+        language_info: { name: "   " }
+      },
+      cells: [{ cell_type: "code", source: "x <- 1" }]
+    } as unknown as NotebookRaw)
+    expect(fromKernelSpec.languageId).toBe("r")
+    expect(fromKernelSpec.fileExtension).toBe(".r")
+    expect(fromKernelSpec.cells[0]?.languageId).toBe("r")
+
+    const fallback = buildNotebookVirtualDocument(whitespaceOnly)
+    expect(fallback.languageId).toBe("python")
+    expect(fallback.fileExtension).toBe(".py")
+    expect(fallback.cells[0]?.languageId).toBe("python")
+
+    const snapshot = buildNotebookDocument(whitespaceOnly, {
+      notebookUri: "notebook://whitespace-language"
+    })
+    expect(snapshot.virtualDocument.languageId).toBe("python")
+    expect(snapshot.cellTextDocuments[0]?.languageId).toBe("python")
+    expect(snapshot.cellTextDocuments[0]?.languageId).not.toBe("")
+  })
+
   it("keeps legacy index cell URIs in virtual documents and exposes stable URIs separately", () => {
     const withIds = {
       ...notebook,
