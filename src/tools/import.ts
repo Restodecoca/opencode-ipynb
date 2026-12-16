@@ -13,9 +13,9 @@ const args = {
     .enum(["percent"])
     .optional()
     .describe("Input format: Jupytext percent markers '# %%', '# %% [markdown]', '# %% [raw]' (default: percent)"),
-  kernel: z.string().min(1).optional().describe("Kernel name for metadata.kernelspec (default: existing metadata.kernelspec.name or python3)"),
+  kernel: z.string().min(1).optional().describe("Kernel name for metadata.kernelspec (default: metadata.kernelspec.name from the supplied metadata argument when present, otherwise python3; overwrite=true does not preserve the replaced notebook's metadata or kernelspec)"),
   metadata: z.record(z.string(), z.unknown()).optional().describe("Optional notebook metadata object merged with the kernel metadata"),
-  overwrite: z.boolean().optional().describe("Allow replacing an existing output notebook (default: false)")
+  overwrite: z.boolean().optional().describe("Allow replacing an existing output notebook (default: false); replacement uses only this call's arguments and does not preserve existing metadata or kernelspec")
 }
 
 export const ipynbImportTool = tool({
