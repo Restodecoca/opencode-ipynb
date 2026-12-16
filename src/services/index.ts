@@ -26,6 +26,7 @@ import {
   type WarmKernelScopeBudget
 } from "./kernel/KernelManager.js"
 import type { WarningSink } from "../utils/warnings.js"
+import { warningFrom } from "../utils/warnings.js"
 
 export { type PathServiceShape, type PathEnv, makePathService } from "./path/PathService.js"
 export { type PermissionServiceShape, type PermissionRequest, type PermissionKind, makePermissionService } from "./PermissionService.js"
@@ -109,7 +110,8 @@ const scopeKernelBudgets = new WeakMap<object, WarmKernelScopeBudget>()
 
 const retireSharedKernelManager = (
   owner: object,
-  manager: KernelManagerShape
+  manager: KernelManagerShape,
+  warningSink?: WarningSink
 ): void => {
   const retiring = retiringKernelManagers.get(owner) ?? new Set()
   retiring.add(manager)
@@ -122,7 +124,15 @@ const retireSharedKernelManager = (
   }
   const retirement =
     manager.retire !== undefined ? manager.retire() : manager.disposeAll()
-  void Effect.runPromise(retirement).then(cleanup, cleanup)
+  void Effect.runPromise(retirement).then(
+    () => cleanup(),
+    (error) => {
+      cleanup()
+      warningSink?.add(
+        warningFrom("cleanup", error, "retiring the previous kernel manager")
+      )
+    }
+  )
 }
 
 const getOrCreateSharedKernelManager = (
@@ -167,7 +177,7 @@ const getOrCreateSharedKernelManager = (
     const workingDirectory: unknown = (JSON.parse(existingKey) as unknown[])[2]
     if (workingDirectory !== opts.workingDirectory) continue
     managers.delete(existingKey)
-    retireSharedKernelManager(owner, existingManager)
+    retireSharedKernelManager(owner, existingManager, opts.warningSink)
   }
   const sinkTarget: { sink?: WarningSink | undefined } = { sink: opts.warningSink }
   const manager = makeKernelManager({
