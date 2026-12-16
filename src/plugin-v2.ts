@@ -54,7 +54,19 @@ export interface V2ToolResult {
 }
 
 const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>> = {
-  ipynb_read: [{ required: ["cellIndex"] }, { required: ["start", "end"] }],
+  ipynb_read: [
+    {
+      properties: {
+        start: { type: "null" },
+        end: { type: "null" }
+      },
+      required: ["cellIndex"]
+    },
+    {
+      properties: { cellIndex: { type: "null" } },
+      required: ["start", "end"]
+    }
+  ],
   ipynb_outputs: [
     {
       properties: {
@@ -68,15 +80,27 @@ const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>>
   ],
   ipynb_run: [
     {
-      properties: { mode: { enum: ["cell", "from"] } },
+      properties: {
+        mode: { enum: ["cell", "from"] },
+        start: { type: "null" },
+        end: { type: "null" }
+      },
       required: ["mode", "cellIndex"]
     },
     {
-      properties: { mode: { enum: ["range"] } },
+      properties: {
+        mode: { enum: ["range"] },
+        cellIndex: { type: "null" }
+      },
       required: ["mode", "start", "end"]
     },
     {
-      properties: { mode: { enum: ["all"] } },
+      properties: {
+        mode: { enum: ["all"] },
+        cellIndex: { type: "null" },
+        start: { type: "null" },
+        end: { type: "null" }
+      },
       required: ["mode"]
     }
   ],

@@ -76,6 +76,11 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(validates(schema, { filePath: "n.ipynb", cellIndex: 0 })).toBe(true)
     expect(validates(schema, { filePath: "n.ipynb", start: 0, end: 3 })).toBe(true)
     expect(validates(schema, { filePath: "n.ipynb", start: 0 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", cellIndex: 0, start: 0 })).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", cellIndex: 0, start: 0, end: 3 })
+    ).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", cellIndex: 0, end: 3 })).toBe(false)
   })
 
   it("rejects an ipynb_outputs read without a cell index", () => {
@@ -107,6 +112,36 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(validates(schema, { filePath: "n.ipynb", mode: "from" })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", mode: "range", start: 0 })).toBe(false)
     expect(validates(schema, { filePath: "n.ipynb", mode: "range", end: 3 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", cellIndex: 0 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", start: 0 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", end: 3 })).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0, start: 0 })
+    ).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0, end: 1 })
+    ).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", mode: "from", cellIndex: 2, start: 2 })
+    ).toBe(false)
+    expect(
+      validates(schema, {
+        filePath: "n.ipynb",
+        mode: "from",
+        cellIndex: 2,
+        start: 0,
+        end: 1
+      })
+    ).toBe(false)
+    expect(
+      validates(schema, {
+        filePath: "n.ipynb",
+        mode: "range",
+        start: 0,
+        end: 3,
+        cellIndex: 0
+      })
+    ).toBe(false)
   })
 
   it("rejects cross-mode argument combinations at the tool boundary", () => {
