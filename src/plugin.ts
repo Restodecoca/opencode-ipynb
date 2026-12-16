@@ -88,7 +88,8 @@ const plugin: Plugin.Plugin = {
     await runStartupMaintenance(
       context.location.directory,
       context,
-      startupSink
+      startupSink,
+      context.location.project.directory
     )
     logPluginWarnings(startupSink.drain())
 
@@ -230,7 +231,6 @@ const plugin: Plugin.Plugin = {
         return
       }
       rememberSessionLocation(location)
-      const confineRoot = await confineRootForWorktree(location.worktree, sink)
       await rpcRegistration.events.emit("changed", { filePath }).catch((error) => {
         sink.add(warningFrom("cleanup", error, "emitting the changed event"))
       })
@@ -314,6 +314,7 @@ const plugin: Plugin.Plugin = {
         attachNotebookWarnings(result, sink.drain())
         return
       }
+      const confineRoot = await confineRootForWorktree(location.worktree, sink)
       let permissionDenied = false
       try {
         document ??= await loadDocument(filePath, location, sink)

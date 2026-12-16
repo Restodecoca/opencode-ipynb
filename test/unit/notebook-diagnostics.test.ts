@@ -1348,6 +1348,7 @@ exit 1
         displayPath: "notebook.ipynb",
         pyrightPath: "definitely-not-pyright",
         signal: controller.signal,
+        confineRoot: path.dirname(dir),
         requestFallbackPermission: async () => {
           permissionCalls.push(Date.now())
           controller.abort()

@@ -18,7 +18,7 @@ export const MAX_DIAGNOSTIC_TEMP_AGE_MS = 60 * 60 * 1000
 export const pinnedDirectoryRoot = (
   directory: string,
   confineRoot?: string | undefined
-): string => {
+): string | undefined => {
   const resolved = path.resolve(directory)
   if (confineRoot !== undefined) {
     const root = path.resolve(confineRoot)
@@ -30,7 +30,7 @@ export const pinnedDirectoryRoot = (
   if (realTmpRoot !== undefined && pathInside(realTmpRoot, resolved)) {
     return realTmpRoot
   }
-  return path.dirname(path.dirname(resolved))
+  return undefined
 }
 
 export const confineRootForWorktree = async (
@@ -67,6 +67,16 @@ export const scavengeStaleDiagnosticTemps = async (
   let dir
   const resolvedDirectory = path.resolve(directory)
   const rootPath = pinnedDirectoryRoot(resolvedDirectory, options?.confineRoot)
+  if (rootPath === undefined) {
+    sink?.add(
+      warningFrom(
+        "temp-unlink",
+        new Error(`cannot determine a stable anchor for ${directory}`),
+        `listing ${directory} for stale diagnostics temp files`
+      )
+    )
+    return
+  }
   try {
     dir = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {

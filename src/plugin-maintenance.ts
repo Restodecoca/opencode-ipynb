@@ -13,9 +13,10 @@ export const MAX_NOTEBOOK_WARNINGS = 50
 export const runStartupMaintenance = async (
   directory: string,
   scope: object,
-  sink: WarningSink
+  sink: WarningSink,
+  worktree: string = directory
 ): Promise<void> => {
-  const confineRoot = await confineRootForWorktree(directory, sink)
+  const confineRoot = await confineRootForWorktree(worktree, sink)
   await bestEffort(
     sink,
     "sidecar-cleanup",

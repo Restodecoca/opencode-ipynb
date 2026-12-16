@@ -158,6 +158,11 @@ export const diagnoseNotebook = async (
     ): Promise<NativePinnedDirectory | undefined> => {
       const directory = path.dirname(path.resolve(file))
       const rootDirectory = pinnedDirectoryRoot(directory, options.confineRoot)
+      if (rootDirectory === undefined) {
+        throw new TempFileError(
+          `cannot determine a stable anchor for diagnostics temp directory ${directory}`
+        )
+      }
       let pinned: NativePinnedDirectory | undefined
       let expectedDirectory: string | undefined
       try {

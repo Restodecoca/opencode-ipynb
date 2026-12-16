@@ -37,6 +37,34 @@ describe("scavengeStaleDiagnosticTemps error handling", () => {
     expect(sink.drain()).toEqual([])
   })
 
+  it.skipIf(process.platform === "win32")("fails closed for a non-temporary anchor when an ancestor is swapped", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-nontmp-"))
+    const fakeTmp = path.join(base, "tmp")
+    fs.mkdirSync(fakeTmp)
+    const previousTmp = process.env.TMPDIR
+    process.env.TMPDIR = fakeTmp
+    const work = path.join(base, "work")
+    const rootA = path.join(work, "a")
+    const abc = path.join(rootA, "b", "c")
+    fs.mkdirSync(abc, { recursive: true })
+    const outside = path.join(base, "out")
+    const outsideDir = path.join(outside, "b", "c")
+    fs.mkdirSync(outsideDir, { recursive: true })
+    const stale = staleTemp(outsideDir, "0123456789abcdef")
+    fs.renameSync(rootA, path.join(work, "a-parked"))
+    fs.symlinkSync(outside, rootA)
+    const sink = makeWarningSink()
+    try {
+      await scavengeStaleDiagnosticTemps(abc, { warningSink: sink })
+      expect(fs.existsSync(stale)).toBe(true)
+      expect(sink.drain().length).toBeGreaterThan(0)
+    } finally {
+      if (previousTmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmp
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it("warns and returns when listing the pinned directory fails", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-list-fail-"))
     const sink = makeWarningSink()

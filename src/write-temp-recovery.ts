@@ -45,6 +45,16 @@ export const scavengeStaleWriteTemps = async (
   let root: NativePinnedDirectory
   const resolvedDirectory = path.resolve(directory)
   const rootPath = pinnedDirectoryRoot(resolvedDirectory, options?.confineRoot)
+  if (rootPath === undefined) {
+    sink?.add(
+      warningFrom(
+        "temp-unlink",
+        new Error(`cannot determine a stable anchor for ${directory}`),
+        `opening ${directory} for stale write temp files`
+      )
+    )
+    return
+  }
   try {
     root = await openPinnedDirectoryNative(rootPath, resolvedDirectory, { notify })
   } catch (error) {
