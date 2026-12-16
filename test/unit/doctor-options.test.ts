@@ -63,6 +63,7 @@ const barePython = ["python", "python3"].find((candidate) => {
   return found !== null && resolvePythonExecutable() !== undefined
 })
 const python3 = Bun.which("python3")
+const optionPython = resolvePythonExecutable()
 
 describe("ipynb_doctor interpreter source", () => {
   it.skipIf(barePython === undefined)(
@@ -100,13 +101,13 @@ describe("ipynb_doctor interpreter source", () => {
     20_000
   )
 
-  it.skipIf(python3 === null)(
+  it.skipIf(optionPython === undefined)(
     "does not report env when OPENCODE_IPYNB_PYTHON is whitespace-only",
     async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-blank-"))
       const previousPython = process.env.OPENCODE_IPYNB_PYTHON
       const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
-      process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ pythonPath: python3 })
+      process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ pythonPath: optionPython })
       process.env.OPENCODE_IPYNB_PYTHON = "   "
       try {
         const result = await ipynbDoctorTool.execute(
