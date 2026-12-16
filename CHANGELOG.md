@@ -1,208 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Correctness and safety
-
-- Added a native N-API filesystem addon and migrated notebook, export, sidecar,
-  lease, diagnostics-temp, and legacy-cleanup writes to pinned directory handles
-  with atomic `renameat2`/`renameatx_np`/Windows relative
-  `NtCreateFile`+`NtSetInformationFile` replacement and no-replace creation;
-  lease-registry reads/listings/removals/rmdir and diagnostics temp grooming use
-  pinned handles too, and native reads reject non-regular/FIFO targets, hard
-  links, and oversized files from the opened descriptor; removed the
-  backup/restore, revalidation, and path-based fallback writers.
-- Added process containment for helper/kernel trees: Linux user/PID namespace
-  with parent-death signal, Windows host and helper kill-on-close Job Objects,
-  bounded cancel IDs, and explicit containment mode in `ipynb_doctor`; macOS
-  remains documented best-effort.
-- Windows parent-side containment now creates a uniquely named kill-on-close
-  Job Object through the native N-API addon before spawning the helper, passes
-  its name through the environment, and has the helper join and assign itself
-  before serving so the host retains the sole handle; there is no post-spawn
-  PID assignment race (raw-PID `taskkill` remains as a fallback for
-  job-unattached/pre-join cleanup), kill/exit/error paths terminate and close
-  with a bounded immediate retry for failed closes, and failures are reported
-  through warning callbacks. The helper retains its own Job Object as a fallback when
-  the parent job is absent/unavailable/restricted; an outer job that forbids
-  nesting can defeat both assignments and remains an OS job boundary.
-  CI platform jobs now run the Python helper pytest suite as well, including
-  conditional real macOS libproc/kqueue smoke coverage. macOS now enumerates
-  descendants via libproc `PROC_PIDT_SHORTBSDINFO` with
-  cross-UID permission errors aggregated into one warning and a bounded `/bin/ps`
-  fallback (5 s and 1 MB output cap), and watches the parent via kqueue
-  `EVFILT_PROC`/`NOTE_EXIT` with a short timeout and polling fallback; macOS
-  cleanup remains best-effort because no unprivileged kernel containment
-  primitive exists.
-- Replaced heuristic Jupytext percent parsing with an explicit scanner and safe
-  JSON/Python-literal metadata parser, preserving preambles, trailing newlines,
-  marker-like code lines, and rejecting malformed/polluting metadata.
-- Replaced JSON patch fallback re-serialization with lossless raw-token parsing
-  and explicit failure on unsafe existing notebooks; attachment guard was reduced
-  to a read-only bounded-size/delimiter guard with structured percent-decoding
-  results; pyright stderr heuristics and shared-root sidecar cleanup were replaced
-  with structured diagnostics and ownership leases.
-- Large Markdown cell attachment expansion now parses up to 2,000,000
-  characters and 50,000 lines with the exact CommonMark pipeline instead of
-  skipping cells at the old 300,000-character/10,000-line caps, while keeping
-  structural fail-closed guards (inline/container/link/image markers,
-  indentation, and 16,384 angle brackets for cells over 300,000 characters); added large-cell conformance, reference/offset, raw-text, and
-  fail-fast tests. Removed the provisional segmented scanner after independent
-  review showed split-boundary edge cases; a single bounded parser preserves
-  exact CommonMark semantics with lower complexity.
-- Revision checks before rename now read through the pinned directory handle;
-  abort is rechecked before commit but never reported after a completed rename;
-  directory-sync failures after rename are warned instead of reported as write
-  failures; temp cleanup only removes temp names created by that call.
-- Process containment now probes whether `unshare` actually works, reports
-  `windows-job`/`macos-best-effort` modes, maps host `/proc` descendants and
-  reported kernel PIDs across the Linux PID namespace, watches the host parent
-  when PID 1, and never signals a namespace-local kernel PID as a host PID;
-  Windows process-tree enumeration uses Toolhelp32 snapshots instead of `ps`.
-- Serialized sidecar lease updates per lease file, made sidecar cleanup skip and
-  warn on unsafe/non-regular entries instead of retaining stale leases forever,
-  mapped raw JSON array tokens by occurrence when lengths change, bounded deep
-  list nesting/repeated delimiter runs in attachment expansion, and removed
-  quadratic percent-marker bracket scanning plus Python octal/Unicode parsing
-  gaps.
-- Warm kernels now have configurable idle-timeout reaping and per-scope LRU
-  limits (`warmKernelIdleTimeoutMs`, `warmKernelMaxKernels`), and `ipynb_run`
-  `range`/`from` reuse the warm kernel while busy kernels are never evicted.
-- Missing-target lock resolution performs one `realpath` attempt instead of
-  spinning `setImmediate` retries; remaining CPU-bound performance budgets use
-  CPU time via `process.cpuUsage()` to avoid coverage/scheduling flakes.
-- Raised `src/` coverage through targeted error/platform tests, and added
-  conditional Windows NTFS junction and macOS case-insensitive alias
-  coverage.
-- Startup maintenance now scavenges stale active-write `.<base>.<pid>.<hex>.tmp`
-  files through bounded pinned-directory traversal with age/uid/link/regular-file
-  safety checks and warnings; sidecar cleanup durably pre-registers planned
-  quarantine paths before rename so a crash between rename and lease update is
-  recovered on the next cleanup, and aborts with a warning if journaling fails.
-- Removed test-only hooks and runner-level monkeypatch facades from production
-  code; tests patch modules or use dependency injection explicitly.
-- Windows native addon support now builds with MSVC, uses relative
-  `NtCreateFile`/`NtQueryDirectoryFile`/`NtSetInformationFile` operations on
-  pinned directory handles, strips `\\?\` from directory paths, maps
-  NTSTATUS/Win32 errors and stat attributes, rejects reparse points and escaping
-  handle paths, and supports nested directory creation and directory listing.
-  Publish builds native addons on Linux x64/arm64 in digest-pinned
-  `manylinux_2_28` images with checksum-verified Node headers, macOS 11.0+
-  universal x64/arm64, and Windows x64; each build job verifies architecture and
-  loads the host artifact, prepack validates ELF/PE machines and Mach-O
-  universal slices plus deployment target, and the tarball ships only tagged
-  platform paths (no untagged root addon; the loader rejects unsupported
-  platforms clearly). Windows arm64 is intentionally unsupported.
-
-### LSP notebook synchronization
-
-- Added LSP 3.17 `notebookDocument` support with spec-shaped open params and
-  diffs: `buildNotebookDocument`/`buildNotebookDocumentOpenParams` use string
-  cell-document URIs from nbformat cell ids (`#cell-id=...`) with
-  `#cell-index=...` fallbacks and duplicate-id disambiguation,
-  `diffNotebookDocuments` emits `cells.structure` array/didOpen/didClose only
-  for added/removed cell documents, `cells.data` for changed kind properties,
-  and versioned `cells.textContent` only for changed cells (language-only
-  changes such as raw↔markdown emit a versioned full-text update and require a
-  consumer reopen when the new languageId is needed, because LSP 3.17 has no
-  in-place languageId field) while validating LSP-integer cell-document
-  versions. The RPC exposes `notebookDocument({ filePath })` with monotonic
-  per-plugin versions without concatenating the virtual text; legacy
-  `document`/`changed` shapes and index-fragment cell URIs remain compatible. Built-in pyright CLI diagnostics
-  and external file materialization remain whole-file fallbacks; notebook-aware
-  servers can consume the cell-level sync path.
-
-### Tooling and assurance
-
-- Removed the separate specification-model and proof tooling, its CI job, and
-  its branch-protection check. `docs/assurance.md` now records an executable
-  evidence/guarantees matrix with test, lint, benchmark, mutation, and package
-  evidence plus the remaining verification boundaries.
-- `scripts-verify.sh` is now an executable evidence runner: typecheck,
-  typecheck tests, ast-grep lint and rule tests, coverage-gated Bun tests,
-  Python pytest, benchmarks, and both mutation suites; `VERIFY_SKIP_MUTATION=1`
-  skips mutation for a faster pass.
-- Expanded mutation-testing coverage: Stryker now mutates ten deterministic
-  TypeScript modules (`execution-order`, `paths`, `fs-errors`, JSON-patch
-  failure/model/parse/equal/format, `truncate`, and `markdown-safe`) with
-  focused tests (1,040 mutants, 91.83% score, 75% break threshold), and mutmut
-  now mutates six Python helper modules (`env`, `one_shot`, `outputs`,
-  `protocol`, `serve_request`, and `validation`) with focused pytest tests
-  including error and boundary paths (1,784 mutants, 1,465 killed / 82.12%,
-  no uncovered mutants, 75% gate); mutmut still reruns on dependency and
-  helper-source changes, `test:mutation:python` clears the `mutants/` cache
-  before runs, and `scripts/check-mutation.py` verifies every configured
-  module has mutation metadata. Also fixed the whitespace-only source fallback
-  in one-shot/serve-request error index mapping and pinned additional
-  markdown-safe survivors with behavioral tests. Added `test/unit/json-patch-internals.test.ts`,
-  extended truncation and markdown-safety tests, and expanded the Python
-  helper oracle so every selected helper module has covering tests.
-- Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from
-  disk instead of a hardcoded list while keeping the required Python runner and
-  requirements entries; the release workflow stages per-platform native binaries
-  and rejects a package missing any supported platform build or containing an
-  unexpected native artifact. Coverage gates parse Bun `lcov` output and compute
-  aggregates over `src/` only; diagnostics scavenge stale temps in nested
-  notebook directories on the next diagnostic run; one-shot helper exits sweep
-  the process group as best-effort cleanup.
-- `THIRD_PARTY_NOTICES.md` now reproduces the complete license and copyright
-  texts for all 29 third-party packages bundled into `dist/`, grouped by
-  identical text while preserving each package name, exact version, and SPDX
-  identifier. `scripts/prepack-check.ts` derives the bundled package set from
-  `bun build`'s metafile and verifies every package and exact license file text
-  against the notices, and `scripts/tarball-smoke.mjs` verifies the shipped
-  notices plus the required package files in the installed tarball.
-- The published bundle's Bun-only runtime contract is explicit: `dist/` is
-  built with `--target=bun`, `package.json` declares only
-  `engines.bun >=1.4.4`, README and `docs/` state that Node is not a supported
-  runtime, and `scripts/tarball-smoke.mjs` uses a Bun shebang and fails clearly
-  when run under a non-Bun interpreter.
-- Aligned the `@opencode/plugin` peer dependency range to `^2.4.0` (with
-  `2.4.1` pinned in `devDependencies` and the lockfile) to match the tested
-  2.4.x OpenCode V2 SDK line.
-- Simplified packaging and CI verification: the CI test job runs
-  `bun test --coverage` once without retries and uploads a single coverage/log
-  artifact, and `prepack-check` verifies the packed file set plus tarball smoke
-  without grepping `dist/index.js` for source strings.
-
-- Hardened native filesystem wrappers and addon string handling: embedded NUL
-  bytes in paths and job names fail with `EINVAL` before any OS operation, and
-  active-write temp names truncate the base prefix to fit the 255-byte component
-  limit while preserving pid/hex uniqueness and recovery.
-- Helper serve-mode shutdown/EOF now discards queued unstarted requests and
-  preempts pending cells; protocol integer fields are capped at `2^53 - 1`, and
-  oversized timeout/index inputs return structured JSON errors instead of
-  tracebacks. Linux process containment maps the invoking UID/GID into the user
-  namespace via `unshare --map-current-user`.
-- Cancellation is rechecked after permission prompts and before Python probes
-  or spawns in export, LSP materialize, run, inspect, and repro; aborted export
-  output-path writes perform no filesystem changes. LSP materialize checks abort
-  at entry, after permission prompts, and before lease/sidecar commit; if abort
-  occurs during the lease rename after sidecar placement, the sidecar may
-  remain without an owner lease.
-- `ipynb_inspect checkMissingPackages=true` reports an explicit error when no
-  Python interpreter is available (and distinguishes checked versus unchecked
-  state in output/metadata); Markdown read/export fences follow the notebook
-  language; reproducibility detects standalone `random.seed()` alongside NumPy
-  seeding; `ipynb_doctor` reports env-sourced interpreters correctly, and edits
-  that only clear outputs no longer trigger sidecar refresh or pyright
-  diagnostics.
-- Strengthened tests: env wiring and save purity exercise real services, kernel
-  close failures assert `PythonRunnerError`, capability-dependent tests use
-  `skipIf`, interpreter resolution follows the documented precedence, lock
-  concurrency uses deterministic synchronization, and CI enables
-  `SKIP_LOCK_BENCH=1` on all platform `bun test` jobs.
-
-### Documentation
-
-- Clarified that `ipynb_outputs` `maxOutputChars` applies to both `read` and
-  `read_error` (and `includeImages` applies only to `read`), updated the README
-  fixture layout, corrected the LSP `cells.textContent` payload shape to
-  `{ document: { uri, version }, changes: [{ text }] }`, and corrected the
-  write-serialization evidence reference in `docs/assurance.md` to the
-  symlink-alias lock test.
-
-## 3.1.0 - 2026-12-14
+## 3.1.0 - 2026-12-16
 
 ### Correctness and safety
 
@@ -386,6 +184,114 @@
   fallback for malformed attachment percent escapes, rejected `style` outside
   Python exports, and refreshed sidecars when an overwrite removes code.
 
+- Added a native N-API filesystem addon and migrated notebook, export, sidecar,
+  lease, diagnostics-temp, and legacy-cleanup writes to pinned directory handles
+  with atomic `renameat2`/`renameatx_np`/Windows relative
+  `NtCreateFile`+`NtSetInformationFile` replacement and no-replace creation;
+  lease-registry reads/listings/removals/rmdir and diagnostics temp grooming use
+  pinned handles too, and native reads reject non-regular/FIFO targets, hard
+  links, and oversized files from the opened descriptor; removed the
+  backup/restore, revalidation, and path-based fallback writers.
+- Added process containment for helper/kernel trees: Linux user/PID namespace
+  with parent-death signal, Windows host and helper kill-on-close Job Objects,
+  bounded cancel IDs, and explicit containment mode in `ipynb_doctor`; macOS
+  remains documented best-effort.
+- Windows parent-side containment now creates a uniquely named kill-on-close
+  Job Object through the native N-API addon before spawning the helper, passes
+  its name through the environment, and has the helper join and assign itself
+  before serving so the host retains the sole handle; there is no post-spawn
+  PID assignment race (raw-PID `taskkill` remains as a fallback for
+  job-unattached/pre-join cleanup), kill/exit/error paths terminate and close
+  with a bounded immediate retry for failed closes, and failures are reported
+  through warning callbacks. The helper retains its own Job Object as a fallback when
+  the parent job is absent/unavailable/restricted; an outer job that forbids
+  nesting can defeat both assignments and remains an OS job boundary.
+  CI platform jobs now run the Python helper pytest suite as well, including
+  conditional real macOS libproc/kqueue smoke coverage. macOS now enumerates
+  descendants via libproc `PROC_PIDT_SHORTBSDINFO` with
+  cross-UID permission errors aggregated into one warning and a bounded `/bin/ps`
+  fallback (5 s and 1 MB output cap), and watches the parent via kqueue
+  `EVFILT_PROC`/`NOTE_EXIT` with a short timeout and polling fallback; macOS
+  cleanup remains best-effort because no unprivileged kernel containment
+  primitive exists.
+- Replaced heuristic Jupytext percent parsing with an explicit scanner and safe
+  JSON/Python-literal metadata parser, preserving preambles, trailing newlines,
+  marker-like code lines, and rejecting malformed/polluting metadata.
+- Replaced JSON patch fallback re-serialization with lossless raw-token parsing
+  and explicit failure on unsafe existing notebooks; attachment guard was reduced
+  to a read-only bounded-size/delimiter guard with structured percent-decoding
+  results; pyright stderr heuristics and shared-root sidecar cleanup were replaced
+  with structured diagnostics and ownership leases.
+- Large Markdown cell attachment expansion now parses up to 2,000,000
+  characters and 50,000 lines with the exact CommonMark pipeline instead of
+  skipping cells at the old 300,000-character/10,000-line caps, while keeping
+  structural fail-closed guards (inline/container/link/image markers,
+  indentation, and 16,384 angle brackets for cells over 300,000 characters); added large-cell conformance, reference/offset, raw-text, and
+  fail-fast tests. Removed the provisional segmented scanner after independent
+  review showed split-boundary edge cases; a single bounded parser preserves
+  exact CommonMark semantics with lower complexity.
+- Revision checks before rename now read through the pinned directory handle;
+  abort is rechecked before commit but never reported after a completed rename;
+  directory-sync failures after rename are warned instead of reported as write
+  failures; temp cleanup only removes temp names created by that call.
+- Process containment now probes whether `unshare` actually works, reports
+  `windows-job`/`macos-best-effort` modes, maps host `/proc` descendants and
+  reported kernel PIDs across the Linux PID namespace, watches the host parent
+  when PID 1, and never signals a namespace-local kernel PID as a host PID;
+  Windows process-tree enumeration uses Toolhelp32 snapshots instead of `ps`.
+- Serialized sidecar lease updates per lease file, made sidecar cleanup skip and
+  warn on unsafe/non-regular entries instead of retaining stale leases forever,
+  mapped raw JSON array tokens by occurrence when lengths change, bounded deep
+  list nesting/repeated delimiter runs in attachment expansion, and removed
+  quadratic percent-marker bracket scanning plus Python octal/Unicode parsing
+  gaps.
+- Warm kernels now have configurable idle-timeout reaping and per-scope LRU
+  limits (`warmKernelIdleTimeoutMs`, `warmKernelMaxKernels`), and `ipynb_run`
+  `range`/`from` reuse the warm kernel while busy kernels are never evicted.
+- Missing-target lock resolution performs one `realpath` attempt instead of
+  spinning `setImmediate` retries; remaining CPU-bound performance budgets use
+  CPU time via `process.cpuUsage()` to avoid coverage/scheduling flakes.
+- Raised `src/` coverage through targeted error/platform tests, and added
+  conditional Windows NTFS junction and macOS case-insensitive alias
+  coverage.
+- Startup maintenance now scavenges stale active-write `.<base>.<pid>.<hex>.tmp`
+  files through bounded pinned-directory traversal with age/uid/link/regular-file
+  safety checks and warnings; sidecar cleanup durably pre-registers planned
+  quarantine paths before rename so a crash between rename and lease update is
+  recovered on the next cleanup, and aborts with a warning if journaling fails.
+- Removed test-only hooks and runner-level monkeypatch facades from production
+  code; tests patch modules or use dependency injection explicitly.
+- Windows native addon support now builds with MSVC, uses relative
+  `NtCreateFile`/`NtQueryDirectoryFile`/`NtSetInformationFile` operations on
+  pinned directory handles, strips `\\?\` from directory paths, maps
+  NTSTATUS/Win32 errors and stat attributes, rejects reparse points and escaping
+  handle paths, and supports nested directory creation and directory listing.
+  Publish builds native addons on Linux x64/arm64 in digest-pinned
+  `manylinux_2_28` images with checksum-verified Node headers, macOS 11.0+
+  universal x64/arm64, and Windows x64; each build job verifies architecture and
+  loads the host artifact, prepack validates ELF/PE machines and Mach-O
+  universal slices plus deployment target, and the tarball ships only tagged
+  platform paths (no untagged root addon; the loader rejects unsupported
+  platforms clearly). Windows arm64 is intentionally unsupported.
+
+### LSP notebook synchronization
+
+- Added LSP 3.17 `notebookDocument` support with spec-shaped open params and
+  diffs: `buildNotebookDocument`/`buildNotebookDocumentOpenParams` use string
+  cell-document URIs from nbformat cell ids (`#cell-id=...`) with
+  `#cell-index=...` fallbacks and duplicate-id disambiguation,
+  `diffNotebookDocuments` emits `cells.structure` array/didOpen/didClose only
+  for added/removed cell documents, `cells.data` for changed kind properties,
+  and versioned `cells.textContent` only for changed cells (language-only
+  changes such as raw↔markdown emit a versioned full-text update and require a
+  consumer reopen when the new languageId is needed, because LSP 3.17 has no
+  in-place languageId field) while validating LSP-integer cell-document
+  versions. The RPC exposes `notebookDocument({ filePath })` with monotonic
+  per-plugin versions without concatenating the virtual text; legacy
+  `document`/`changed` shapes and index-fragment cell URIs remain compatible. Built-in pyright CLI diagnostics
+  and external file materialization remain whole-file fallbacks; notebook-aware
+  servers can consume the cell-level sync path.
+
 ### Tooling and assurance
 
 - Coverage now enforces a per-source-file line floor in addition to the
@@ -433,6 +339,93 @@
   attribute, passed the warning sink through `loadNotebookDocument` into the
   file service, fixed the caller-supplied diagnostics temp-file EEXIST race,
   and kept quarantine tracking after transient restoration failures.
+- Removed the separate specification-model and proof tooling, its CI job, and
+  its branch-protection check. `docs/assurance.md` now records an executable
+  evidence/guarantees matrix with test, lint, benchmark, mutation, and package
+  evidence plus the remaining verification boundaries.
+- `scripts-verify.sh` is now an executable evidence runner: typecheck,
+  typecheck tests, ast-grep lint and rule tests, coverage-gated Bun tests,
+  Python pytest, benchmarks, and both mutation suites; `VERIFY_SKIP_MUTATION=1`
+  skips mutation for a faster pass.
+- Expanded mutation-testing coverage: Stryker now mutates ten deterministic
+  TypeScript modules (`execution-order`, `paths`, `fs-errors`, JSON-patch
+  failure/model/parse/equal/format, `truncate`, and `markdown-safe`) with
+  focused tests (1,040 mutants, 91.83% score, 75% break threshold), and mutmut
+  now mutates six Python helper modules (`env`, `one_shot`, `outputs`,
+  `protocol`, `serve_request`, and `validation`) with focused pytest tests
+  including error and boundary paths (1,784 mutants, 1,465 killed / 82.12%,
+  no uncovered mutants, 75% gate); mutmut still reruns on dependency and
+  helper-source changes, `test:mutation:python` clears the `mutants/` cache
+  before runs, and `scripts/check-mutation.py` verifies every configured
+  module has mutation metadata. Also fixed the whitespace-only source fallback
+  in one-shot/serve-request error index mapping and pinned additional
+  markdown-safe survivors with behavioral tests. Added `test/unit/json-patch-internals.test.ts`,
+  extended truncation and markdown-safety tests, and expanded the Python
+  helper oracle so every selected helper module has covering tests.
+- Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from
+  disk instead of a hardcoded list while keeping the required Python runner and
+  requirements entries; the release workflow stages per-platform native binaries
+  and rejects a package missing any supported platform build or containing an
+  unexpected native artifact. Coverage gates parse Bun `lcov` output and compute
+  aggregates over `src/` only; diagnostics scavenge stale temps in nested
+  notebook directories on the next diagnostic run; one-shot helper exits sweep
+  the process group as best-effort cleanup.
+- `THIRD_PARTY_NOTICES.md` now reproduces the complete license and copyright
+  texts for all 29 third-party packages bundled into `dist/`, grouped by
+  identical text while preserving each package name, exact version, and SPDX
+  identifier. `scripts/prepack-check.ts` derives the bundled package set from
+  `bun build`'s metafile and verifies every package and exact license file text
+  against the notices, and `scripts/tarball-smoke.mjs` verifies the shipped
+  notices plus the required package files in the installed tarball.
+- The published bundle's Bun-only runtime contract is explicit: `dist/` is
+  built with `--target=bun`, `package.json` declares only
+  `engines.bun >=1.4.4`, README and `docs/` state that Node is not a supported
+  runtime, and `scripts/tarball-smoke.mjs` uses a Bun shebang and fails clearly
+  when run under a non-Bun interpreter.
+- Aligned the `@opencode/plugin` peer dependency range to `^2.4.0` (with
+  `2.4.1` pinned in `devDependencies` and the lockfile) to match the tested
+  2.4.x OpenCode V2 SDK line.
+- Simplified packaging and CI verification: the CI test job runs
+  `bun test --coverage` once without retries and uploads a single coverage/log
+  artifact, and `prepack-check` verifies the packed file set plus tarball smoke
+  without grepping `dist/index.js` for source strings.
+
+- Hardened native filesystem wrappers and addon string handling: embedded NUL
+  bytes in paths and job names fail with `EINVAL` before any OS operation, and
+  active-write temp names truncate the base prefix to fit the 255-byte component
+  limit while preserving pid/hex uniqueness and recovery.
+- Helper serve-mode shutdown/EOF now discards queued unstarted requests and
+  preempts pending cells; protocol integer fields are capped at `2^53 - 1`, and
+  oversized timeout/index inputs return structured JSON errors instead of
+  tracebacks. Linux process containment maps the invoking UID/GID into the user
+  namespace via `unshare --map-current-user`.
+- Cancellation is rechecked after permission prompts and before Python probes
+  or spawns in export, LSP materialize, run, inspect, and repro; aborted export
+  output-path writes perform no filesystem changes. LSP materialize checks abort
+  at entry, after permission prompts, and before lease/sidecar commit; if abort
+  occurs during the lease rename after sidecar placement, the sidecar may
+  remain without an owner lease.
+- `ipynb_inspect checkMissingPackages=true` reports an explicit error when no
+  Python interpreter is available (and distinguishes checked versus unchecked
+  state in output/metadata); Markdown read/export fences follow the notebook
+  language; reproducibility detects standalone `random.seed()` alongside NumPy
+  seeding; `ipynb_doctor` reports env-sourced interpreters correctly, and edits
+  that only clear outputs no longer trigger sidecar refresh or pyright
+  diagnostics.
+- Strengthened tests: env wiring and save purity exercise real services, kernel
+  close failures assert `PythonRunnerError`, capability-dependent tests use
+  `skipIf`, interpreter resolution follows the documented precedence, lock
+  concurrency uses deterministic synchronization, and CI enables
+  `SKIP_LOCK_BENCH=1` on all platform `bun test` jobs.
+
+### Documentation
+
+- Clarified that `ipynb_outputs` `maxOutputChars` applies to both `read` and
+  `read_error` (and `includeImages` applies only to `read`), updated the README
+  fixture layout, corrected the LSP `cells.textContent` payload shape to
+  `{ document: { uri, version }, changes: [{ text }] }`, and corrected the
+  write-serialization evidence reference in `docs/assurance.md` to the
+  symlink-alias lock test.
 
 ## 3.0.0
 

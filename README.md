@@ -29,7 +29,7 @@ OpenCode 2.x loads plugins from the `plugins` key. Point OpenCode at a checkout 
 }
 ```
 
-The V2 line is published from `2.0.0` onward, so the versioned form is:
+The V2 line is published from `2.0.0` onward. This branch prepares package version `3.1.0`, so the versioned form for that release once published is:
 
 ```json
 {
@@ -37,6 +37,8 @@ The V2 line is published from `2.0.0` onward, so the versioned form is:
   "plugins": ["opencode-ipynb@3.1.0"]
 }
 ```
+
+Until the `3.1.0` release is tagged and published, npm serves `3.0.0` as the latest published version (`opencode-ipynb@3.0.0`); use the checkout path above for unreleased changes.
 
 Anything below `2.0.0` is the V1 package, which does **not** load in OpenCode 2.
 
@@ -52,7 +54,7 @@ bun run build:native   # requires a C compiler; builds the native filesystem add
 bun run build          # requires Bun and Node (Node clears dist/; output targets Bun)
 ```
 
-Then add the **absolute path** to this checkout to the `plugins` array in your `opencode.json` (package-name resolution only works after the V2 package is published).
+Then add the **absolute path** to this checkout to the `plugins` array in your `opencode.json`; package-name resolution works only for versions published to npm.
 
 ## Tools
 
@@ -168,7 +170,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 
 ## Safety and permissions
 
-- Every write (`ipynb_create`, `ipynb_import`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`, `ipynb_outputs clear_*`, `ipynb_export --outputPath`, and `ipynb_lsp operation=materialize` for its sidecar) calls `ctx.permission.assert` before touching the disk, and every execution (`ipynb_run`) asks with rich metadata: file path, mode (`cell` / `range` / `all` / `from`), cell range, save flag, working directory, timeout. When `save=true`, a second `edit` assert covers the notebook write.
+- Every write (`ipynb_create`, `ipynb_import`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`, `ipynb_outputs clear_*`, `ipynb_export --outputPath`, and `ipynb_lsp operation=materialize` for its sidecar and lease) calls `ctx.permission.assert` before writing. Every execution (`ipynb_run`) first asserts `read` on the notebook path, then asserts `edit` on the notebook when `save=true` and `shell` with rich metadata (file path, mode (`cell` / `range` / `all` / `from`), cell range, save flag, working directory, timeout, and configured Python/helper resources) before executing anything.
 - Permission requests use V2 action names: writes use `edit`, reads use `read`, and execution uses `shell`. Configure them with the ordered `permissions` array, for example `[{ "action": "edit", "resource": "*", "effect": "ask" }, { "action": "shell", "resource": "*", "effect": "ask" }, { "action": "lsp", "resource": "*", "effect": "ask" }]`. **Rules are evaluated in order and the last matching rule wins**: put a specific `deny` after a broad `allow`, otherwise the allow overrides it. The plugin sends absolute, real, and session-relative resource paths so relative rules such as `secrets/*` also apply. For example:
 
 ```json
@@ -183,7 +185,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 ```
 
 Note that a tool-level `edit: deny` also removes tools that declare `options.permission: "edit"` from the model catalog; mixed tools remain visible and fail when their write branch asserts `edit`.
-- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`, and `ipynb_run` declares `"shell"`. `ipynb_lsp` declares `"lsp"`; diagnostics asks for `lsp`/`read` on the notebook and `edit` on its temporary analysis file; materialize asks for `read`/`lsp` on the notebook and `edit` on the sidecar path. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`. This ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` also asserts `shell` for the interpreter before probing it. Mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission; their read branches assert `read` and their writes assert `edit`. `ipynb_import` asks `read` on the source script and `edit` on the output notebook. `ipynb_doctor` declares no permission action. `ipynb_kernel` declares no tool-level action, but `restart`/`shutdown` assert `shell` on the kernel's notebook path before stopping it.
+- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`; `ipynb_run` declares `"shell"`, and `ipynb_lsp` declares `"lsp"`. `ipynb_lsp` diagnostics asserts `read` on the notebook, asks for `lsp` on the notebook path, asks for `lsp` on the resolved pyright executable path when it exists as an executable and is not already one of the notebook aliases, asks for `edit` on its temporary analysis file, and may ask for `edit` on a fallback temp path; materialize asserts `read` on the notebook, asks for `lsp` on the notebook path, and asks for `edit` on the sidecar and lease paths. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`; this ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` asserts `shell` for the interpreter before probing it and declares no tool-level permission; mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission, and their read branches assert `read` while their writes assert `edit`. `ipynb_import` asserts `read` on the source script and `edit` on the output notebook. `ipynb_kernel` declares no tool-level action: `list` asserts `read` on each live kernel's notebook path (when any), `restart`/`shutdown` assert `shell` on the kernel's notebook path before stopping it, and `status` asserts no file permission.
 - `PathService` rejects paths that resolve outside of the OpenCode worktree, and `NotebookFileService` pins the resolved real path inside the worktree before reading or writing. Symlink aliases share a lock and writes update the real target rather than replacing the link. The lock manager keys by real path and serializes per-file writes within one process to prevent accidental corruption. Independent processes do not share the lock: if two of them write the same notebook, the later rename wins, and the writer whose change was replaced now fails with a concurrent-replacement error instead of reporting success. Both a replacing rename and an in-place rewrite (what `nbformat.write` and most editors do) are detected: the write compares the target inode and re-reads the target's text after the rename.
 - The Python execution helper is an opt-in, isolated subprocess; it does not auto-install Jupyter. The user installs `python/requirements.txt` only when they want real execution.
 
@@ -310,7 +312,7 @@ conda install -c conda-forge nbformat nbclient jupyter_client ipykernel
 
 ### Pointing the plugin at a specific Python
 
-OpenCode may use a different Python interpreter than the one in your terminal. The environment variable takes precedence over plugin options; the PATH fallback is used only when neither sets an interpreter. The sections below are ordered from configuration to fallback:
+OpenCode may use a different Python interpreter than the one in your terminal. Precedence is environment overrides (`OPENCODE_IPYNB_PYTHON` overrides `pythonPath`; `OPENCODE_IPYNB_OPTIONS` replaces the whole plugin options object) > plugin options > PATH fallback; the PATH fallback is used only when neither the environment nor plugin options sets an interpreter. The sections below describe plugin options, then environment overrides, then fallback:
 
 1. Plugin options (in `opencode.json`):
 
@@ -318,9 +320,9 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
    {
      "plugins": [
        {
-         "package": "/absolute/path/to/opencode-ipynb",
+         "package": "/path/to/opencode-ipynb",
          "options": {
-           "pythonPath": "/home/gabriel/.venv/bin/python",
+           "pythonPath": "/path/to/opencode-ipynb/.venv/bin/python",
            "helperRelativePath": "python/ipynb_runner.py",
            "preferUv": true,
            "defaultTimeoutMs": 120000,
@@ -348,10 +350,10 @@ OpenCode may use a different Python interpreter than the one in your terminal. T
    - `diagnosticsTimeoutMs` (number, default `15000`): timeout for the diagnostics pass.
    - `allowOutsideWorktree` (boolean, default `false`): power-user escape hatch — when `true`, the plugin will read and write `.ipynb` files outside the OpenCode worktree. Leave at `false` unless you know why you need it.
 
-2. Environment variables (the shell wins over plugin options):
+2. Environment variables (these take precedence over plugin options):
 
    ```bash
-   OPENCODE_IPYNB_PYTHON=C:/Users/Gabriel/miniconda3/envs/data/python.exe opencode
+   OPENCODE_IPYNB_PYTHON=C:/path/to/python.exe opencode
    OPENCODE_IPYNB_OPTIONS='{"pythonPath":"/usr/bin/python3","defaultMaxOutputChars":4000}' opencode
    ```
 
@@ -416,11 +418,12 @@ bun run lint:ast-grep
 bun run test:ast-grep
 bun test
 bun run test:coverage
+bun run check:coverage
 bun run prepack
 npm pack --dry-run
 ```
 
-The `3.1.0` release is the current V2-only line (`2.0.0` was the first). The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
+The `3.1.0` release prepared by this branch is the current V2-only line (`2.0.0` was the first). Until this prepared release is tagged and published, npm's latest published version is `3.0.0`; publish `3.1.0` with the workflow above before pointing users at `opencode-ipynb@3.1.0`. The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
 
 ## Effect LSP setup (for development)
 
@@ -525,10 +528,10 @@ The plugin targets `@opencode/plugin` `^2.4.0` (2.4.x; tested with 2.4.1). It is
 
 Architecture and contribution notes:
 
-- [Architecture](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/architecture.md)
-- [Assurance](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/assurance.md)
-- [Contributing](https://github.com/Restodecoca/opencode-ipynb/blob/main/docs/contributing.md)
-- [`opencode.example.jsonc`](https://github.com/Restodecoca/opencode-ipynb/blob/main/opencode.example.jsonc) is the versioned, machine-independent local config example. The real `opencode.jsonc` is intentionally not versioned because it contains machine-specific paths.
+- [Architecture](./docs/architecture.md)
+- [Assurance](./docs/assurance.md)
+- [Contributing](./docs/contributing.md)
+- [`opencode.example.jsonc`](./opencode.example.jsonc) is the versioned, machine-independent local config example. The real `opencode.jsonc` is intentionally not versioned because it contains machine-specific paths.
 
 ### Development environment on WSL
 

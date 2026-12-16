@@ -44,9 +44,10 @@ npm pack --dry-run
   benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a
   faster pass without mutation. `docs/assurance.md` maps each guarantee to its
   executable evidence and states the remaining boundaries.
-- `python -m pytest python/tests -q` runs the Python helper tests. The setup
-  above installs `pytest` and mutation dependencies (`requirements-test.txt`
-  includes `pytest`; `requirements-mutation.txt` adds `mutmut`).
+- `.venv/bin/python -m pytest python/tests -q` runs the Python helper
+  tests. The setup above installs `pytest` and mutation dependencies
+  (`requirements-test.txt` includes `pytest`; `requirements-mutation.txt` adds
+  `mutmut`).
 - `bun run test:mutation:ts` runs Stryker on the selected deterministic modules
   listed under Mutation testing below.
 - `bun run test:mutation:python` runs mutmut on the selected helper modules and
@@ -204,8 +205,9 @@ read `process.env` for options inside tools/services.
   `env.py`, `one_shot.py`, `outputs.py`, `protocol.py`, `serve_request.py`,
   and `validation.py`, and reruns on dependency and Python helper source
   changes (`on_dependency_change = "rerun"` plus `cache_invalidation_files`
-  for the runner/helper modules). `python/tests/test_ipynb_helper.py` is the
-  pytest oracle and covers the selected modules' error and boundary paths;
+  for the runner/helper modules). `python/tests/` (`test_ipynb_helper.py`
+  and `test_helper_protocol.py`) is the pytest oracle and covers the selected
+  modules' error and boundary paths;
   the measured run is 1,784 mutants with 1,465 killed (82.12%) and no
   uncovered mutants. `python/requirements-mutation.txt` pins
   `mutmut`/`pytest`. `bun run test:mutation:python` clears `mutants/` before
@@ -340,22 +342,26 @@ The cases below announce themselves explicitly rather than staying silent:
   (older than 1 hour, regular one-link files with matching uid, pinned
   traversal bounded to depth 16 and 10,000 entries); deeper/larger trees warn
   and leave remaining files for manual cleanup.
-- **Write-path memory.** A one-cell edit in a 17 MB / 64k-cell notebook
-  measured 91-231 MB RSS and 421-585 ms over eighteen runs on this machine.
-  Array nodes store item spans and only materialize the child nodes for the
-  span that actually differs, which halved the patch allocation from ~240 MB
-  to ~120 MB; the pre-span implementation measured 213-288 MB and 464-663 ms.
+- **Write-path memory (indicative).** A one-cell edit in a 17 MB / 64k-cell
+  notebook measured 467 ms and +194 MB RSS in the current local
+  `bench-writes.ts` run; earlier runs measured 421-585 ms and 91-231 MB RSS,
+  while the pre-span implementation measured 464-663 ms and 213-288 MB RSS.
   Those end-to-end ranges overlap, so the write bench enforces only absolute
-  budgets (400 MB, 900 ms) there. The implementation difference is pinned
-  separately by `scripts/bench-alloc.ts`, which spawns a fresh process, patches
-  a fixed 64k-cell notebook, and measures `heapUsed` immediately around
-  `patchJsonTextDetailed`: the span implementation allocates 42.5-43.6 MB per
-  patch while the eager node tree allocated 161-171 MB, and the guard fails
-  above a 60 MB heap median and 40 MB of cumulative RSS growth. Two signals are
-  needed because Bun only moves `heapUsed` at collection boundaries: a run that
-  retains every output measures 0 MB there but grows RSS by ~85 MB across five
-  runs, which the growth bound catches. On win32 Bun freezes `heapUsed` (a
-  retained 20M-element array reports 0 MB), so the guard prints SKIP there
-  rather than a false green; the Linux CI job is where it discriminates. An object-heavy notebook (one key changed in 64k-key metadata)
-  costs ~2-9 MB and is guarded on time only. Retained memory after a forced GC
-  is ~25 MB, so the remainder is transient garbage.
+  budgets there (400 MB RSS, 2,000 ms). Array nodes store item spans and only
+  materialize the child nodes for the span that actually differs, which halved
+  the patch allocation from ~240 MB to ~120 MB. The implementation difference
+  is pinned separately by `scripts/bench-alloc.ts`, which spawns a fresh
+  process, patches a fixed 64k-cell notebook, and measures `heapUsed`
+  immediately around `patchJsonTextDetailed`: the current local run measured a
+  47.4 MB heap median and 22.1 MB cumulative RSS growth (earlier runs measured
+  42.5-43.6 MB per patch), while the eager node tree allocated 161-171 MB, and
+  the guard fails above a 60 MB heap median and 40 MB of cumulative RSS growth.
+  Two signals are needed because Bun only moves `heapUsed` at collection
+  boundaries: a run that retains every output measures 0 MB there but grows RSS
+  by ~85 MB across five runs, which the growth bound catches. On win32 Bun
+  freezes `heapUsed` (a retained 20M-element array reports 0 MB), so the guard
+  prints SKIP there rather than a false green; the Linux CI job is where it
+  discriminates. An object-heavy notebook (one key changed in 64k-key metadata)
+  measured 75 ms in the current local run and is guarded on time only (400 ms
+  budget); its memory delta is noisy and not asserted. Retained memory after a
+  forced GC is ~25 MB, so the remainder is transient garbage.

@@ -49,14 +49,14 @@ describe("package and runtime documentation contract", () => {
     const changelog = read("CHANGELOG.md")
     const threeOneStart = changelog.indexOf("## 3.1.0")
     expect(threeOneStart).toBeGreaterThan(0)
-    const currentChangelog = changelog.slice(0, threeOneStart)
+    const threeZeroStart = changelog.indexOf("## 3.0.0")
+    expect(threeZeroStart).toBeGreaterThan(threeOneStart)
+    const currentChangelog = changelog.slice(threeOneStart, threeZeroStart)
     expect(currentChangelog).not.toContain("retries up to three times")
     expect(currentChangelog).not.toContain("greps `dist/index.js`")
     expect(currentChangelog).toContain("once without retries")
     expect(currentChangelog).toContain("without grepping `dist/index.js`")
-    const threeZeroStart = changelog.indexOf("## 3.0.0")
     const twoZeroStart = changelog.indexOf("## 2.0.0")
-    expect(threeZeroStart).toBeGreaterThan(threeOneStart)
     expect(twoZeroStart).toBeGreaterThan(threeZeroStart)
     const historicalChangelog = changelog.slice(threeZeroStart, twoZeroStart)
     expect(historicalChangelog).toContain("retries up to three times")
@@ -75,6 +75,44 @@ describe("package and runtime documentation contract", () => {
     const contributing = read("docs/contributing.md")
     expect(contributing).toContain("Bun-only at runtime")
     expect(contributing).toContain("test/unit/third-party-notices.test.ts")
+  })
+
+  it("keeps package version, changelog heading, and unpublished release status consistent", () => {
+    const pkg = JSON.parse(read("package.json")) as { version: string }
+    const changelog = read("CHANGELOG.md")
+    const heading = /^# Changelog\n\n## ([^\s]+) - (\d{4}-\d{2}-\d{2})\n/.exec(changelog)
+    expect(heading?.[1]).toBe(pkg.version)
+    expect(heading?.[2]).toBe("2026-12-16")
+    expect(changelog).not.toContain("## Unreleased")
+    const readme = read("README.md")
+    expect(readme).toContain(`"opencode-ipynb@${pkg.version}"`)
+    expect(readme).toContain(
+      `Until the \`${pkg.version}\` release is tagged and published, npm serves \`3.0.0\` as the latest published version (\`opencode-ipynb@3.0.0\`)`
+    )
+    expect(readme).toContain(
+      `The \`${pkg.version}\` release prepared by this branch is the current V2-only line`
+    )
+    expect(readme).toContain("npm's latest published version is `3.0.0`")
+    expect(readme).not.toContain("The `3.1.0` release is the current V2-only line")
+  })
+
+  it("documents contributor commands, python test oracle files, and local doc links consistently", () => {
+    const readme = read("README.md")
+    expect(readme).not.toContain("/home/gabriel")
+    expect(readme).not.toContain("C:/Users/Gabriel")
+    expect(readme).toContain("/path/to/opencode-ipynb/.venv/bin/python")
+    expect(readme).toContain("C:/path/to/python.exe")
+    expect(readme).toContain("bun run check:coverage")
+    expect(readme).toContain("- [Assurance](./docs/assurance.md)")
+    expect(readme).not.toContain("blob/main/docs/assurance.md")
+    expect(readme).toContain("`ipynb_run`")
+    expect(readme).toContain("`ipynb_kernel`")
+    expect(readme).toContain("pyright executable path")
+    const contributing = read("docs/contributing.md")
+    expect(contributing).toContain(".venv/bin/python -m pytest python/tests -q")
+    expect(contributing).toContain("test_helper_protocol.py")
+    const assurance = read("docs/assurance.md")
+    expect(assurance).toContain("test_helper_protocol.py")
   })
 
   it("keeps install history, example dependency notes, and contributor test notes accurate", () => {
