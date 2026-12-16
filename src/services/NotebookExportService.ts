@@ -70,6 +70,20 @@ export interface NotebookExportServiceShape {
 const realTarget = async (target: string): Promise<string> =>
   resolveDeepReal(path.resolve(target))
 
+const assertNotAborted = (
+  signal: AbortSignal | undefined,
+  filePath: string
+): Effect.Effect<void, NotebookValidationError> =>
+  signal?.aborted === true
+    ? Effect.fail(
+        new NotebookValidationError({
+          message: "the request was cancelled; nothing was changed",
+          filePath,
+          issues: ["the tool call was cancelled by the host"]
+        })
+      )
+    : Effect.void
+
 const yamlScalar = (value: string): string => {
   let out = '"'
   for (const char of value) {
@@ -201,10 +215,12 @@ const buildSummary = (notebook: NotebookRaw): string => {
 const makeExportImpl = (
   pathSvc: PathServiceShape,
   fileSvc: NotebookFileServiceShape,
-  permSvc: PermissionServiceShape
+  permSvc: PermissionServiceShape,
+  signal?: AbortSignal
 ): NotebookExportServiceShape => ({
   export: (filePath, options) =>
     Effect.gen(function* () {
+      yield* assertNotAborted(signal, filePath)
       if (options.style !== undefined && options.format !== "python") {
         return yield* new NotebookValidationError({
           message: "style is only supported for python exports",
@@ -420,8 +436,10 @@ const makeExportImpl = (
             length: rendered.length
           }
         })
+        yield* assertNotAborted(signal, abs)
         yield* pathSvc.writeFileSafe(writeTarget, rendered, {
-          noFollowFinal: true
+          noFollowFinal: true,
+          ...(signal === undefined ? {} : { signal })
         })
         finalRendered = rendered
         writtenTo = pathSvc.toDisplay(outAbs)

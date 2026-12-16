@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { hasIpynbExtension } from "../../utils/paths.js"
 import {
   NotebookNotFoundError,
+  NotebookValidationError,
   NotebookWriteError,
   PathOutsideWorktreeError
 } from "../../domain/errors.js"
@@ -19,6 +20,7 @@ export interface PathEnv {
 
 export interface PathServiceOptions extends PathEnv {
   readonly warningSink?: WarningSink | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface PathServiceShape {
@@ -30,8 +32,11 @@ export interface PathServiceShape {
   readonly writeFileSafe: (
     absPath: string,
     content: string,
-    options?: { readonly noFollowFinal?: boolean }
-  ) => Effect.Effect<void, PathOutsideWorktreeError | NotebookWriteError>
+    options?: {
+      readonly noFollowFinal?: boolean
+      readonly signal?: AbortSignal | undefined
+    }
+  ) => Effect.Effect<void, PathOutsideWorktreeError | NotebookWriteError | NotebookValidationError>
   readonly ensureIpynb: (
     absPath: string
   ) => Effect.Effect<{ absPath: string; warned: boolean }, never>
@@ -61,6 +66,7 @@ const buildPathService = (options: PathServiceOptions): PathServiceShape => {
     worktreeResolved,
     allowOutside,
     sink,
+    signal: options.signal,
     inside: confinement.inside,
     outsideError: confinement.outsideError
   })

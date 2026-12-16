@@ -230,6 +230,7 @@ export const buildServices = (
     worktree: ctx.worktree,
     platform: process.platform,
     allowOutsideWorktree: resolved.allowOutsideWorktree,
+    signal: ctx.abort,
     warningSink
   })
   const permissionSvc: PermissionServiceShape = makePermissionService(ctx, {
@@ -276,7 +277,7 @@ export const buildServices = (
   const editSvc = makeEditImpl(pathSvc, fileSvc, permissionSvc)
   const cleanSvc = makeCleanImpl(pathSvc, fileSvc, permissionSvc)
   const outputSvc = makeOutputImpl(pathSvc, fileSvc, permissionSvc)
-  const exportSvc = makeExportImpl(pathSvc, fileSvc, permissionSvc)
+  const exportSvc = makeExportImpl(pathSvc, fileSvc, permissionSvc, ctx.abort)
   const createSvc = makeCreateImpl(pathSvc, fileSvc, permissionSvc)
   const importSvc = makeImportImpl(pathSvc, fileSvc, createSvc)
   const executionSvc = makeExecutionImpl(pathSvc, fileSvc, permissionSvc, pythonSvc, {

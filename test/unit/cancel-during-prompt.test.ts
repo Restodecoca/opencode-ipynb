@@ -6,6 +6,7 @@ import * as path from "node:path"
 import {
   makeCleanImpl,
   makeEditImpl,
+  makeExportImpl,
   makeOutputImpl,
   makeNotebookFileService,
   makePathService,
@@ -109,4 +110,46 @@ describe("a cancellation during the permission prompt never writes", () => {
       }
     })
   }
+
+  it("leaves an existing export destination untouched when ipynb_export is cancelled in ask", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-midcancel-"))
+    const file = path.join(dir, "n.ipynb")
+    const output = path.join(dir, "out.md")
+    fs.writeFileSync(file, notebook)
+    fs.writeFileSync(output, "ORIGINAL EXPORT\n")
+    const { context, controller } = cancellingContext(dir)
+    try {
+      const pathSvc = makePathService({
+        directory: dir,
+        worktree: dir,
+        platform: process.platform,
+        signal: controller.signal
+      })
+      const fileSvc = makeNotebookFileService({
+        worktree: dir,
+        signal: context.abort
+      })
+      const permSvc = makePermissionService(context)
+      const exportSvc = makeExportImpl(pathSvc, fileSvc, permSvc, controller.signal)
+      const exit = await Effect.runPromiseExit(
+        exportSvc.export(file, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: output,
+          maxExportChars: 60_000
+        })
+      )
+      expect(controller.signal.aborted).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") {
+        const error = Cause.findErrorOption(exit.cause)
+        expect(error._tag).toBe("Some")
+      }
+      expect(fs.readFileSync(output, "utf8")).toBe("ORIGINAL EXPORT\n")
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

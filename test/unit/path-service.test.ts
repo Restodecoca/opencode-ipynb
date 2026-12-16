@@ -405,6 +405,55 @@ describe("PathService.writeFileSafe", () => {
     }
   })
 
+  it("refuses to write and reports cancellation when the signal is already aborted", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-abort-"))
+    const target = path.join(worktree, "notes.md")
+    const controller = new AbortController()
+    controller.abort()
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform,
+      signal: controller.signal
+    })
+    try {
+      const error = await Effect.runPromise(
+        pathSvc.writeFileSafe(target, "CONTENT").pipe(Effect.flip)
+      )
+      expect((error as { _tag?: string })._tag).toBe("NotebookValidation")
+      expect(fs.existsSync(target)).toBe(false)
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the existing file and cleans temp files when aborted before rename", async () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-abort-rename-"))
+    const target = path.join(worktree, "notes.md")
+    fs.writeFileSync(target, "ORIGINAL")
+    const controller = new AbortController()
+    setBeforeRenameHook(() => {
+      controller.abort()
+    })
+    const pathSvc = makePathService({
+      directory: worktree,
+      worktree,
+      platform: process.platform,
+      signal: controller.signal
+    })
+    try {
+      const error = await Effect.runPromise(
+        pathSvc.writeFileSafe(target, "NEW").pipe(Effect.flip)
+      )
+      expect((error as { _tag?: string })._tag).toBe("NotebookValidation")
+      expect(fs.readFileSync(target, "utf8")).toBe("ORIGINAL")
+      expect(fs.readdirSync(worktree).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(worktree, { recursive: true, force: true })
+    }
+  })
+
   it("refuses to write through a hard link to a file outside the worktree", async () => {
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-"))
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-write-hardlink-out-"))

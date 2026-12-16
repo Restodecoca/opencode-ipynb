@@ -1,6 +1,10 @@
 import { Effect } from "effect"
 import { promises as fsp } from "node:fs"
-import { NotebookWriteError, PathOutsideWorktreeError } from "../../domain/errors.js"
+import {
+  NotebookValidationError,
+  NotebookWriteError,
+  PathOutsideWorktreeError
+} from "../../domain/errors.js"
 import { type WarningSink, warningFrom } from "../../utils/warnings.js"
 import type { PathServiceShape } from "./PathService.js"
 import { resolveNativeRoot, resolveNativeTarget, writeFileAtRootNative } from "../../utils/fs/native-fs.js"
@@ -11,9 +15,13 @@ const mapWriteError = (
   error: unknown,
   absPath: string,
   outsideError: (absPath: string, message: string) => PathOutsideWorktreeError
-): PathOutsideWorktreeError | NotebookWriteError => {
+):
+  | PathOutsideWorktreeError
+  | NotebookWriteError
+  | NotebookValidationError => {
   if (error instanceof PathOutsideWorktreeError) return error
   if (error instanceof NotebookWriteError) return error
+  if (error instanceof NotebookValidationError) return error
   const code =
     error !== null && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
       ? (error as { code: string }).code
@@ -36,11 +44,23 @@ export const makeWriteFileSafe = (params: {
   readonly worktreeResolved: string
   readonly allowOutside: boolean
   readonly sink?: WarningSink | undefined
+  readonly signal?: AbortSignal | undefined
   readonly inside: (base: string, abs: string) => boolean
   readonly outsideError: (absPath: string, message: string) => PathOutsideWorktreeError
 }): PathServiceShape["writeFileSafe"] => (absPath, content, options) =>
   Effect.tryPromise({
     try: async () => {
+      const signal = options?.signal ?? params.signal
+      const assertNotAborted = (): void => {
+        if (signal?.aborted === true) {
+          throw new NotebookValidationError({
+            message: "the request was cancelled; nothing was changed",
+            filePath: absPath,
+            issues: ["the tool call was cancelled by the host"]
+          })
+        }
+      }
+      assertNotAborted()
       const rootPath = params.allowOutside
         ? await resolveNativeRoot(absPath)
         : await fsp.realpath(params.worktreeResolved)
@@ -55,12 +75,14 @@ export const makeWriteFileSafe = (params: {
           "path resolves outside of the worktree (symlink)"
         )
       }
+      assertNotAborted()
       try {
         await writeFileAtRootNative({
           rootPath,
           targetPath: realTarget,
           content,
           noFollowFinal: options?.noFollowFinal,
+          beforeRename: assertNotAborted,
           notify: (context, error) => {
             params.sink?.add(warningFrom("atomic-replace", error, context))
           }
