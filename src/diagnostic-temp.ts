@@ -33,7 +33,9 @@ const isStableAnchorPath = (anchor: string): boolean => {
       return false
     }
     if (stat.isSymbolicLink()) {
-      if (process.platform !== "win32" && index === 0) continue
+      if (process.platform !== "win32" && index === 0 && index < parts.length - 1) {
+        continue
+      }
       return false
     }
   }
