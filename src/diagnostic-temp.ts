@@ -41,13 +41,15 @@ export const confineRootForWorktree = async (
   try {
     return path.dirname(await fsp.realpath(resolved))
   } catch (error) {
-    warningSink?.add(
-      warningFrom(
-        "path-resolution",
-        error,
-        `resolving confinement root for ${worktree}`
+    if (!isMissingPathError(error)) {
+      warningSink?.add(
+        warningFrom(
+          "path-resolution",
+          error,
+          `resolving confinement root for ${worktree}`
+        )
       )
-    )
+    }
     return path.dirname(resolved)
   }
 }

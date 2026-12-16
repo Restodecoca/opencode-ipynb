@@ -364,7 +364,7 @@ const makeExecutionImpl = (
           try {
             return { ok: true as const, value: await fsp.realpath(kernelPath) }
           } catch (error) {
-            return { ok: false as const, error }
+            return { ok: false as const, error: error }
           }
         })
         if (!realResult.ok) {
