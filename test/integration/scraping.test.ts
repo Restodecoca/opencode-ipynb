@@ -7,7 +7,7 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import { makePythonService } from "../../src/services/python/PythonService.js"
 import { makeExecutionImpl } from "../../src/services/execution/NotebookExecutionService.js"
 import { makeInspectImpl } from "../../src/services/NotebookInspectService.js"
-import { describeIf, realHelperEnabled } from "../helpers.js"
+import { describeIf, realHelperEnabled, resolvePythonExecutable } from "../helpers.js"
 
 const makeContext = (dir: string) =>
   (({
@@ -27,8 +27,12 @@ const buildServices = (dir: string) => {
   const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
   const permSvc = makePermissionService(makeContext(dir))
   const fileSvc = makeNotebookFileService()
+  const pythonPath = resolvePythonExecutable()
+  if (pythonPath === undefined) {
+    throw new Error("expected a capable Python interpreter for integration test")
+  }
   const pythonSvc = makePythonService({
-    pythonPath: "python",
+    pythonPath,
     preferUv: true,
     helperRelativePath: "python/ipynb_runner.py"
   })
