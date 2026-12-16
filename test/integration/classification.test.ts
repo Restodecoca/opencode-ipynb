@@ -67,6 +67,16 @@ describeIf(realHelperEnabled(), "integration > classification", () => {
     for (const summary of codeOutputs) {
       expect(summary.status).toBe("ok")
     }
+    expect(
+      codeOutputs
+        .map((summary) => summary.stdout ?? "")
+        .filter((line) => line.length > 0)
+    ).toEqual([
+      "X.shape=(150, 4), classes=['setosa', 'versicolor', 'virginica']\n",
+      "train=120, test=30\n",
+      "fit done\n",
+      "accuracy: 0.967\n"
+    ])
   }, 120_000)
 
   it("ipynb_inspect on the example reports the expected cell counts", async () => {

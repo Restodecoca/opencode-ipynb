@@ -67,6 +67,15 @@ describeIf(realHelperEnabled(), "integration > timeseries", () => {
     for (const summary of codeOutputs) {
       expect(summary.status).toBe("ok")
     }
+    expect(
+      codeOutputs
+        .map((summary) => summary.stdout ?? "")
+        .filter((line) => line.length > 0)
+    ).toEqual([
+      "n=200, t.min=0.000, t.max=12.566\n",
+      "window=9, y_smooth.shape=(200,)\n",
+      "min=-1.055, max=1.069, mean=0.004\n"
+    ])
   }, 120_000)
 
   it("ipynb_inspect on the example reports the expected cell counts", async () => {

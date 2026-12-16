@@ -29,17 +29,19 @@ ipynb_read({ filePath: "test/integration/timeseries/notebook.ipynb", cellIndex: 
 ipynb_run({ filePath: "test/integration/timeseries/notebook.ipynb", mode: "all", save: true })
 ```
 
-After `ipynb_run`, the printed output is exactly:
+After `ipynb_run`, the printed output is:
 
 ```text
 n=200, t.min=0.000, t.max=12.566
 window=9, y_smooth.shape=(200,)
-min=-0.886, max=0.907, mean=0.020
+min=-1.055, max=1.069, mean=0.004
 ```
 
-(values vary slightly across numpy versions, but the three output lines are
-stable in shape and the smoothed series is centred near zero because the
-noise is zero-mean.)
+(The seeded series is deterministic for the `numpy` version used in this
+repository; the three output lines keep the same shape and the smoothed series
+stays centred near zero because the noise is zero-mean. If a future NumPy
+release changes the seeded normal generator, re-run the example and update both
+these lines and the integration test assertion.)
 
 ## Tips
 

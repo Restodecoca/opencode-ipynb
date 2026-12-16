@@ -9,7 +9,7 @@ a `LogisticRegression`, and a one-line accuracy print. No CSV file is needed.
 
 1. **Markdown intro** — describes the pipeline (load, split, fit, score).
 2. **Code: imports** — `numpy`, `load_iris`, `train_test_split`, `LogisticRegression`, `accuracy_score`.
-3. **Code: load data** — `iris = load_iris()` and prints the shape and class names.
+3. **Code: load data** — `iris = load_iris()`, prints the shape, and prints the class names with `iris.target_names.tolist()` so the output is stable across NumPy versions.
 4. **Code: split** — 80/20 stratified split with `random_state=42`.
 5. **Code: fit** — `LogisticRegression(max_iter=200)`.
 6. **Code: score** — `print(f"accuracy: {acc:.3f}")`.
