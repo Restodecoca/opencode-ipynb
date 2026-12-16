@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -53,24 +53,74 @@ describe("case-insensitive path aliases on macOS", () => {
         platform: process.platform
       })
       const svc = makeNotebookFileService({ worktree })
-      const critical: Array<{ start: number; end: number }> = []
+      let active = 0
+      let maxActive = 0
+      let entered = 0
+      let released = false
+      let secondEnteredBeforeRelease = false
+      let releaseFirst!: () => void
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      let markFirstEntered!: () => void
+      const firstEntered = new Promise<void>((resolve) => {
+        markFirstEntered = resolve
+      })
       const section = () =>
         Effect.gen(function* () {
-          const start = performance.now()
-          yield* Effect.sleep(60)
-          critical.push({ start, end: performance.now() })
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          entered += 1
+          if (entered === 1) {
+            markFirstEntered()
+            try {
+              yield* Effect.promise(() => firstGate)
+            } finally {
+              active -= 1
+            }
+            return
+          }
+          if (!released) secondEnteredBeforeRelease = true
+          active -= 1
         })
+      let runs: Promise<unknown> | undefined
+      let restoreRealpath: (() => void) | undefined
       try {
         await Effect.runPromise(pathSvc.ensureInsideWorktree(alias))
-        await Promise.all([
+        const originalRealpath = fs.promises.realpath
+        let resolvedKeys = 0
+        let markBothKeysResolved!: () => void
+        const bothKeysResolved = new Promise<void>((resolve) => {
+          markBothKeysResolved = resolve
+        })
+        const realpathSpy = spyOn(fs.promises, "realpath").mockImplementation((async (
+          target: fs.PathLike
+        ) => {
+          const resolved = await originalRealpath(target)
+          if (String(target) === real || String(target) === alias) {
+            resolvedKeys += 1
+            if (resolvedKeys === 2) markBothKeysResolved()
+          }
+          return resolved
+        }) as unknown as typeof fs.promises.realpath)
+        restoreRealpath = () => realpathSpy.mockRestore()
+        runs = Promise.all([
           Effect.runPromise(svc.withFileLock(real, section())),
           Effect.runPromise(svc.withFileLock(alias, section()))
         ])
-        critical.sort((left, right) => left.start - right.start)
-        expect(critical).toHaveLength(2)
-        expect(critical[1]!.start).toBeGreaterThanOrEqual(
-          critical[0]!.end - 1
-        )
+        await firstEntered
+        await bothKeysResolved
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        expect(secondEnteredBeforeRelease).toBe(false)
+        expect(active).toBe(1)
+        expect(maxActive).toBe(1)
+        released = true
+        releaseFirst()
+        await runs
+        expect(entered).toBe(2)
+        expect(maxActive).toBe(1)
+        expect(secondEnteredBeforeRelease).toBe(false)
 
         const parsed = JSON.parse(notebookText) as {
           cells: Array<{ source: string }>
@@ -85,6 +135,10 @@ describe("case-insensitive path aliases on macOS", () => {
           fs.readdirSync(worktree).map((name) => name.toLowerCase())
         ).toEqual(["notebook.ipynb"])
       } finally {
+        released = true
+        releaseFirst()
+        restoreRealpath?.()
+        if (runs !== undefined) await runs.catch(() => undefined)
         fs.rmSync(worktree, { recursive: true, force: true })
       }
     }

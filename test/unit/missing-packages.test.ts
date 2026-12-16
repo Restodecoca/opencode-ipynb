@@ -166,7 +166,7 @@ describe("analyzeMissingPackages", () => {
     expect(warnings).toEqual([])
   })
 
-  it("runs import checks in parallel (4 concurrent) instead of serially", async () => {
+  it("runs import checks with a concurrency bound of 4", async () => {
     const sources = [
       "import alpha",
       "import bravo",
@@ -175,29 +175,55 @@ describe("analyzeMissingPackages", () => {
       "import echo"
     ]
     const nb = makeNotebook(sources)
-    const perCallMs = 200
-    const slowCheck = (
+    let active = 0
+    let maxActive = 0
+    let completed = 0
+    const pending: Array<() => void> = []
+    let released = false
+    const releaseAll = (): void => {
+      if (released) return
+      released = true
+      for (const finish of pending.splice(0)) finish()
+    }
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    const gatedCheck = (
       _p: string,
-      _m: string
+      name: string
     ): Effect.Effect<{ name: string; available: boolean; detail: string }, never> =>
       Effect.promise(
         () =>
           new Promise((resolve) => {
-            setTimeout(() => {
-              resolve({ name: _m, available: true, detail: "ok" })
-            }, perCallMs)
+            active += 1
+            maxActive = Math.max(maxActive, active)
+            let finished = false
+            const finish = (): void => {
+              if (finished) return
+              finished = true
+              active -= 1
+              completed += 1
+              resolve({ name, available: true, detail: "ok" })
+            }
+            pending.push(finish)
+            if (released) {
+              finish()
+              return
+            }
+            if (active === 4) queueMicrotask(releaseAll)
+            if (fallback === undefined) {
+              fallback = setTimeout(releaseAll, 0)
+            }
           })
       )
-    const start = Date.now()
-    const warnings = await Effect.runPromise(
-      analyzeMissingPackages(nb, { pythonPath, checkImport: slowCheck })
-    )
-    const elapsed = Date.now() - start
-    // 5 checks * 200ms serially = 1000ms. With concurrency=4 the wall time
-    // is ~400ms (one batch of 4 + one leftover). Give ourselves generous
-    // slack (550ms) so the test is stable on slow CI.
-    expect(warnings).toEqual([])
-    expect(elapsed).toBeLessThan(550)
+    try {
+      const warnings = await Effect.runPromise(
+        analyzeMissingPackages(nb, { pythonPath, checkImport: gatedCheck })
+      )
+      expect(warnings).toEqual([])
+      expect(maxActive).toBe(4)
+      expect(completed).toBe(5)
+    } finally {
+      if (fallback !== undefined) clearTimeout(fallback)
+    }
   })
   it("checks each root package once even when dotted submodules repeat", async () => {
     const notebook = NotebookSchema.parse({
