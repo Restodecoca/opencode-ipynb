@@ -90,14 +90,51 @@ describe("NotebookFileService.withFileLock > concurrency", () => {
     const fileB = path.join(dir, "b.ipynb")
     fs.writeFileSync(fileA, "")
     fs.writeFileSync(fileB, "")
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    let entered = 0
+    let markBothEntered!: () => void
+    const bothEntered = new Promise<void>((resolve) => {
+      markBothEntered = resolve
+    })
+    const section = (gate: Promise<void>) =>
+      Effect.gen(function* () {
+        entered += 1
+        if (entered === 2) markBothEntered()
+        yield* Effect.promise(() => gate)
+      })
+    let released = false
+    const releaseBoth = (): void => {
+      if (released) return
+      released = true
+      releaseA()
+      releaseB()
+    }
     try {
-      const lockA = fileSvc.withFileLock(fileA, Effect.sleep(200))
-      const lockB = fileSvc.withFileLock(fileB, Effect.sleep(200))
-      const start = Date.now()
-      await Promise.all([runEff(lockA), runEff(lockB)])
-      const elapsed = Date.now() - start
-      expect(elapsed).toBeLessThan(350)
+      const run = Promise.all([
+        runEff(fileSvc.withFileLock(fileA, section(gateA))),
+        runEff(fileSvc.withFileLock(fileB, section(gateB)))
+      ])
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      const outcome = await Promise.race([
+        bothEntered.then(() => "both" as const),
+        new Promise<"timeout">((resolve) => {
+          timeout = setTimeout(() => resolve("timeout"), 2_000)
+        })
+      ])
+      if (timeout !== undefined) clearTimeout(timeout)
+      releaseBoth()
+      await run
+      expect(outcome).toBe("both")
+      expect(entered).toBe(2)
     } finally {
+      releaseBoth()
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
