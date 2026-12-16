@@ -387,16 +387,46 @@ export const openPinnedDirectoryNative = async (
   assertNoNul(directoryPath, "directory path")
   const nativeApi = nativeFileSystem()
   const lexicalRoot = normalizeNativePath(path.resolve(rootPath))
-  const rootReal = normalizeNativePath(await fsp.realpath(lexicalRoot))
-  const relativeDir =
-    relativeWithinRootMaybe(lexicalRoot, directoryPath, true) ??
-    relativeWithinRoot(rootReal, directoryPath, true)
   const attemptClose = (handle: bigint, notify: (error: unknown) => void): void => {
     try {
       nativeApi.closeHandle(handle)
     } catch (error) {
       notify(error)
     }
+  }
+  const rootLstat = await fsp.lstat(lexicalRoot, { bigint: true })
+  if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
+    throw Object.assign(new Error("pinned root must be a directory"), {
+      code: "ELOOP"
+    })
+  }
+  const rootHandle = nativeApi.openDir(lexicalRoot)
+  let rootReal: string
+  let relativeDir: string
+  try {
+    const openedRoot = nativeApi.fstatFd(rootHandle)
+    const openedDev = openedRoot.devBig ?? BigInt(openedRoot.dev)
+    const openedIno = openedRoot.inoBig ?? BigInt(openedRoot.ino)
+    if (
+      !openedRoot.isDirectory ||
+      openedRoot.isSymbolicLink ||
+      openedDev !== rootLstat.dev ||
+      openedIno !== rootLstat.ino
+    ) {
+      throw Object.assign(
+        new Error("pinned root changed while it was being opened"),
+        { code: "ELOOP" }
+      )
+    }
+    rootReal = normalizeNativePath(nativeApi.dirPath(rootHandle))
+    relativeDir =
+      relativeWithinRootMaybe(lexicalRoot, directoryPath, true) ??
+      relativeWithinRoot(rootReal, directoryPath, true)
+  } catch (error) {
+    attemptClose(rootHandle, (closeError) =>
+      options?.notify?.("closing the root directory handle", closeError)
+    )
+    throw error
   }
   const makePinned = (
     dirHandle: bigint,
@@ -494,7 +524,6 @@ export const openPinnedDirectoryNative = async (
     relativeWithinRoot(rootReal, pinned, true)
     return pinned
   }
-  const rootHandle = nativeApi.openDir(rootReal)
   let dirHandle: bigint
   try {
     dirHandle = nativeApi.openDirAt(
