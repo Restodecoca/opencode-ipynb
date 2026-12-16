@@ -205,6 +205,19 @@ describe("V2 plugin entrypoint", () => {
       expect(typeof entry.execute).toBe("function")
     }
     expect(captured.find((entry) => entry.name === "ipynb_read")?.input.properties?.filePath?.type).toBe("string")
+    for (const entry of captured) {
+      const input = entry.input as {
+        anyOf?: Array<{
+          properties?: Record<string, unknown>
+          required?: string[]
+        }>
+      }
+      for (const branch of input.anyOf ?? []) {
+        for (const name of branch.required ?? []) {
+          expect(Object.hasOwn(branch.properties ?? {}, name)).toBe(true)
+        }
+      }
+    }
     expect(typeof cleanup).toBe("function")
   })
 
@@ -1349,7 +1362,7 @@ describe("LSP integration", () => {
 })
 
 describe("RPC document errors", () => {
-  const setupRpc = async () => {
+  const setupRpc = async (signal = new AbortController().signal) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-rpc-errors-"))
     const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
     const context = {
@@ -1365,6 +1378,7 @@ describe("RPC document errors", () => {
     const notebookDocument = setup.rpc[0]!.handlers.notebookDocument!
     const errors: Array<{ code: string; message: string; data: unknown }> = []
     const rpcContext = {
+      signal,
       error: (code: string, message: string, data: unknown) => {
         errors.push({ code, message, data })
         return { error: code, message, data }
@@ -1464,6 +1478,35 @@ describe("RPC document errors", () => {
         "not_found",
         "invalid_notebook"
       ])
+    } finally {
+      await rpc.cleanup()
+      fs.rmSync(rpc.dir, { recursive: true, force: true })
+    }
+  })
+
+  it("returns aborted for document and notebookDocument when the RPC signal is already aborted", async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const rpc = await setupRpc(controller.signal)
+    try {
+      const file = path.join(rpc.dir, "notebook.ipynb")
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [] })
+      )
+      const document = await rpc.call(file)
+      expect(document).toEqual({
+        error: "aborted",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      const notebook = await rpc.callNotebook(file)
+      expect(notebook).toEqual({
+        error: "aborted",
+        message: expect.any(String),
+        data: { message: expect.any(String) }
+      })
+      expect(rpc.errors.map((error) => error.code)).toEqual(["aborted", "aborted"])
     } finally {
       await rpc.cleanup()
       fs.rmSync(rpc.dir, { recursive: true, force: true })

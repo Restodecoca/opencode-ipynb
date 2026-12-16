@@ -109,6 +109,12 @@ export const NotebookRpc = {
           properties: { message: { type: "string" } },
           required: ["message"],
           additionalProperties: false
+        },
+        aborted: {
+          type: "object",
+          properties: { message: { type: "string" } },
+          required: ["message"],
+          additionalProperties: false
         }
       }
     },
@@ -136,6 +142,12 @@ export const NotebookRpc = {
           additionalProperties: false
         },
         invalid_notebook: {
+          type: "object",
+          properties: { message: { type: "string" } },
+          required: ["message"],
+          additionalProperties: false
+        },
+        aborted: {
           type: "object",
           properties: { message: { type: "string" } },
           required: ["message"],

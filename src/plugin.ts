@@ -121,10 +121,17 @@ const plugin: Plugin.Plugin = {
     const notebookVersions = new Map<string, number>()
     const rpcRegistration = await context.rpc.register(NotebookRpc, {
       document: async (input, rpcContext) => {
+        const isAborted = (): boolean => rpcContext.signal?.aborted === true
+        const aborted = () =>
+          rpcContext.error("aborted", "the request was aborted", {
+            message: "the request was aborted"
+          })
+        if (isAborted()) return aborted()
         try {
           const document = await loadDocument(
             (input as { filePath: string }).filePath
           )
+          if (isAborted()) return aborted()
           return {
             ...document,
             sanitizedText: sanitizeNotebookText(document)
@@ -142,8 +149,15 @@ const plugin: Plugin.Plugin = {
         }
       },
       notebookDocument: async (input, rpcContext) => {
+        const isAborted = (): boolean => rpcContext.signal?.aborted === true
+        const aborted = () =>
+          rpcContext.error("aborted", "the request was aborted", {
+            message: "the request was aborted"
+          })
+        if (isAborted()) return aborted()
         try {
           const model = await loadModel((input as { filePath: string }).filePath)
+          if (isAborted()) return aborted()
           const version = (notebookVersions.get(model.filePath) ?? 0) + 1
           const open = buildNotebookDocumentOpenParams(model.notebook, {
             filePath: model.filePath,

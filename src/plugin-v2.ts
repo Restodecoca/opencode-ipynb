@@ -138,7 +138,35 @@ const jsonSchemaFor = (
   const strict = z.toJSONSchema(schema.strict(), { io: "input" }) as {
     additionalProperties?: boolean
   }
-  const alternatives = conditionalSchemas[name]
+  const generatedProperties =
+    generated.properties !== null &&
+    typeof generated.properties === "object" &&
+    !Array.isArray(generated.properties)
+      ? (generated.properties as Record<string, unknown>)
+      : {}
+  const alternatives = conditionalSchemas[name]?.map((branch) => {
+    const branchProperties =
+      branch.properties !== null &&
+      typeof branch.properties === "object" &&
+      !Array.isArray(branch.properties)
+        ? (branch.properties as Record<string, unknown>)
+        : {}
+    const requiredNames = Array.isArray(branch.required)
+      ? branch.required.filter((name): name is string => typeof name === "string")
+      : []
+    const declared = Object.fromEntries(
+      requiredNames
+        .filter(
+          (name) =>
+            !(name in branchProperties) && Object.hasOwn(generatedProperties, name)
+        )
+        .map((name) => [name, generatedProperties[name]])
+    )
+    return {
+      ...branch,
+      properties: { ...declared, ...branchProperties }
+    }
+  })
   return {
     ...generated,
     ...(strict.additionalProperties === false ? { additionalProperties: false } : {}),
