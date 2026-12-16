@@ -95,10 +95,10 @@ const yamlScalar = (value: string): string => {
     else if (char === "\r") out += "\\r"
     else if (char === "\n") out += "\\n"
     else if (char === "\t") out += "\\t"
-    else if (code < 0x20 || code === 0x7f) {
+    else if (code === 0x85) out += "\\N"
+    else if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
       out += `\\x${code.toString(16).padStart(2, "0")}`
-    } else if (code === 0x85) out += "\\N"
-    else if (code === 0x2028) out += "\\L"
+    } else if (code === 0x2028) out += "\\L"
     else if (code === 0x2029) out += "\\P"
     else if (code === 0xfeff) out += "\\uFEFF"
     else out += char
@@ -113,7 +113,8 @@ const buildFrontMatter = (params: {
   const meta = params.notebook.metadata
   const kernelSpec = meta.kernelspec
   const kernel = kernelSpec?.display_name ?? kernelSpec?.name ?? "unknown"
-  const language = meta.language_info?.name ?? "unknown"
+  const language =
+    meta.language_info?.name ?? kernelSpec?.language ?? "unknown"
   const allCells = params.notebook.cells
   const codeCells = allCells.filter((c) => c.cell_type === "code").length
   const markdownCells = allCells.filter((c) => c.cell_type === "markdown").length

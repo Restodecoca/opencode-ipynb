@@ -144,8 +144,7 @@ describe("NotebookExportService > YAML controls", () => {
         nbformat: 4,
         nbformat_minor: 5,
         metadata: {
-          kernelspec: { display_name: "a\u0000b\u0085c", name: "x", language: "python" },
-          language_info: { name: "python" }
+          kernelspec: { display_name: "a\u0000b\u0080c\u0085d", name: "x", language: "python" }
         },
         cells: []
       })
@@ -168,7 +167,9 @@ describe("NotebookExportService > YAML controls", () => {
       )
       const text = fs.readFileSync(out, "utf8")
       expect(text).not.toContain("\u0000")
-      expect(text).toContain("a\\x00b\\Nc")
+      expect(text).not.toContain("\u0080")
+      expect(text).toContain("a\\x00b\\x80c\\Nd")
+      expect(text).toContain('language: "python"')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
