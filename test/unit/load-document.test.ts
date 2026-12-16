@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -7,6 +7,15 @@ import { loadNotebookDocument } from "../../src/load-document.js"
 import { parsePluginOptions } from "../../src/plugin-options.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { symlinkAvailable } from "../helpers.js"
+
+const originalPython = process.env.OPENCODE_IPYNB_PYTHON
+beforeEach(() => {
+  delete process.env.OPENCODE_IPYNB_PYTHON
+})
+afterEach(() => {
+  if (originalPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+  else process.env.OPENCODE_IPYNB_PYTHON = originalPython
+})
 
 const notebook = {
   nbformat: 4,

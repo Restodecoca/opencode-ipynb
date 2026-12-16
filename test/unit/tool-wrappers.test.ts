@@ -421,6 +421,8 @@ describe("tool wrappers > error paths", () => {
         warmKernel: false
       }
     } as unknown as ToolContext
+    const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+    delete process.env.OPENCODE_IPYNB_PYTHON
     try {
       const result = await execute(
         ipynbRunTool,
@@ -430,6 +432,8 @@ describe("tool wrappers > error paths", () => {
       expect(result.metadata?.["error"]).toBe(true)
       expect(result.output).toContain("Invalid pythonPath")
     } finally {
+      if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+      else process.env.OPENCODE_IPYNB_PYTHON = previousPython
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

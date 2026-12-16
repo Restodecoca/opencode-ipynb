@@ -160,6 +160,8 @@ exec sleep 30
           throw Object.assign(new Error("denied"), { code: "EACCES" })
         }
       )
+      const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+      delete process.env.OPENCODE_IPYNB_PYTHON
       try {
         const context = {
           sessionID: "ses_run_sink",
@@ -193,6 +195,8 @@ exec sleep 30
           )
         ).toBe(true)
       } finally {
+        if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+        else process.env.OPENCODE_IPYNB_PYTHON = previousPython
         killSpy.mockRestore()
         childKillSpy.mockRestore()
         for (const entry of fs.readdirSync(pidDir)) {

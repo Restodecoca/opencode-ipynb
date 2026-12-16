@@ -325,6 +325,15 @@ describe("OPENCODE_IPYNB_OPTIONS failure reporting", () => {
 })
 
 describe("probePythonPath", () => {
+  const originalPython = process.env.OPENCODE_IPYNB_PYTHON
+  beforeEach(() => {
+    delete process.env.OPENCODE_IPYNB_PYTHON
+  })
+  afterEach(() => {
+    if (originalPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+    else process.env.OPENCODE_IPYNB_PYTHON = originalPython
+  })
+
   it("returns a structured failure instead of throwing", () => {
     const result = probePythonPath({ pythonPath: "./relative/python" })
     expect(result.ok).toBe(false)
