@@ -181,6 +181,15 @@ export const makeNotebookWriteOperations = (options: {
         filePath
       })
     }
+    if (revision.kind === "absent") {
+      throw new NotebookValidationError({
+        message: "notebook changed while the tool was editing it",
+        filePath,
+        issues: [
+          "the notebook was removed externally; re-read it and retry the edit"
+        ]
+      })
+    }
     if (revision.kind === "unreadable") {
       warningSink?.add(
         warningFrom(

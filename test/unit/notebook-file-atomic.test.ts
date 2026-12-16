@@ -6,6 +6,7 @@ import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { NotebookSchema, type NotebookRaw } from "../../src/domain/notebook.js"
 import { NotebookValidationError } from "../../src/domain/errors.js"
+import { setBeforeRenameHook } from "../native-write-hooks.js"
 
 const makeMinimalNotebook = (label: string): NotebookRaw => ({
   nbformat: 4,
@@ -70,6 +71,33 @@ describe("NotebookFileService.writeAtomic", () => {
       const raw = JSON.parse(fs.readFileSync(file, "utf8")) as unknown
       const parsed = NotebookSchema.safeParse(raw)
       expect(parsed.success).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects a write when the previously read notebook is removed before rename", async () => {
+    const fileSvc = makeNotebookFileService()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-deleted-before-rename-"))
+    const file = path.join(dir, "out.ipynb")
+    try {
+      await runOrThrow(fileSvc.writeAtomic(file, makeMinimalNotebook("first")))
+      const previousText = fs.readFileSync(file, "utf8")
+      setBeforeRenameHook(() => {
+        fs.rmSync(file, { force: true })
+      })
+      try {
+        const result = await Effect.runPromise(
+          fileSvc
+            .writeAtomic(file, makeMinimalNotebook("second"), { previousText })
+            .pipe(Effect.flip)
+        )
+        expect(result).toBeInstanceOf(NotebookValidationError)
+        expect(fs.existsSync(file)).toBe(false)
+        expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+      } finally {
+        setBeforeRenameHook(undefined)
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
