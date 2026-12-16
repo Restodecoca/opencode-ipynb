@@ -11,8 +11,10 @@ entrypoint resolved through the package `exports` map. `server.js` is the
 compatibility fallback for a directory string without package resolution; it
 re-exports `dist/index.js`. The published bundle is built with
 `bun build --target=bun` and requires Bun `>=1.4.4` (the OpenCode 2 host
-runtime); it is not Node.js-compatible, and Node is used only for build cleanup
-and test/engine tooling. `package.json` declares only the `bun` engine.
+runtime); it is not Node.js-compatible, and Node is used only as a
+build/test/packaging toolchain (native addon/node-gyp, npm packing, and
+test/engine tooling), never at runtime. `package.json` declares only the `bun`
+engine.
 
 `src/plugin.ts` is intentionally limited to lifecycle wiring:
 

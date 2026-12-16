@@ -8,7 +8,7 @@ and the non-obvious file-safety/LSP rules.
 
 `bun run build` also needs Node (it clears `dist/` with `node -e`); CI installs it with `actions/setup-node`. Building the native addon needs a C compiler (`cc`/clang; MSVC via `node-gyp` on Windows) and is run automatically by `bun test`'s preload, `bun run build:native`, and `prepack`.
 
-The published package is **Bun-only at runtime**: `dist/` is built with `bun build --target=bun`, `package.json` declares `engines.bun >=1.4.4`, and `scripts/tarball-smoke.mjs` runs under Bun (it rejects a non-Bun invocation). Node is build/test tooling only and cannot import the published bundle. The plugin targets `@opencode/plugin` `^2.4.0` (tested with 2.4.1).
+The published package is **Bun-only at runtime**: `dist/` is built with `bun build --target=bun`, `package.json` declares `engines.bun >=1.4.4`, and `scripts/tarball-smoke.mjs` runs under Bun (it rejects a non-Bun invocation). Node is used only as a build/test/packaging toolchain and cannot import the published bundle. The plugin targets `@opencode/plugin` `^2.4.0` (tested with 2.4.1).
 
 ```bash
 bun install
@@ -159,9 +159,10 @@ read `process.env` for options inside tools/services.
 - `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`,
   checks the release/CI/branch-protection policy, enforces the evidence-runner
   shape, and asserts that removed specification/proof artifacts stay absent.
-- `test/unit/package-documentation.test.ts` verifies that the bundled
+- `test/unit/third-party-notices.test.ts` verifies that the bundled
   third-party package set matches `THIRD_PARTY_NOTICES.md` and that each exact
-  installed license text is reproduced, plus the Bun-only/peer/output schema
+  installed license text is reproduced. `test/unit/package-documentation.test.ts`
+  checks the Bun-only runtime, peer-range, output schema, and current fixture
   documentation contracts.
 
 ## Release checklist

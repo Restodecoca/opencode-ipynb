@@ -32,6 +32,8 @@ describe("package and runtime documentation contract", () => {
   it("documents Bun-only runtime, peer range, notices and current fixture layout", () => {
     const readme = read("README.md")
     expect(readme).toContain("**Bun runtime only.**")
+    expect(readme).toContain("build/test/packaging toolchain")
+    expect(readme).not.toContain("build cleanup and test tooling")
     expect(readme).toContain("`bun build --target=bun`")
     expect(readme).toContain("`@opencode/plugin` `^2.4.0`")
     expect(readme).toContain("`ipynb_outputs read_error`")
@@ -66,8 +68,13 @@ describe("package and runtime documentation contract", () => {
     expect(serializationRow).toContain("test/unit/file-service-symlink.test.ts")
     expect(serializationRow).not.toContain("notebook-write-order.test.ts")
     expect(assurance).toContain("Bun-targeted and not Node-compatible")
-    expect(read("docs/architecture.md")).toContain("not Node.js-compatible")
-    expect(read("docs/contributing.md")).toContain("Bun-only at runtime")
+    expect(assurance).toContain("test/unit/third-party-notices.test.ts")
+    const architecture = read("docs/architecture.md")
+    expect(architecture).toContain("not Node.js-compatible")
+    expect(architecture).toContain("build/test/packaging toolchain")
+    const contributing = read("docs/contributing.md")
+    expect(contributing).toContain("Bun-only at runtime")
+    expect(contributing).toContain("test/unit/third-party-notices.test.ts")
   })
 
   it("documents ipynb_outputs maxOutputChars and includeImages scope accurately", () => {

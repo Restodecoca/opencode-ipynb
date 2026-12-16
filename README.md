@@ -4,7 +4,7 @@ A community [OpenCode](https://opencode.ai) plugin that adds robust support for 
 
 > **OpenCode 2.x only.** The plugin implements the V2 plugin API and does not load on OpenCode 1.x.
 
-> **Bun runtime only.** The published `dist/` bundle is built with `bun build --target=bun` and requires Bun `>=1.4.4`, the OpenCode 2 host runtime. It is not a Node.js-compatible bundle; `package.json` declares only the `bun` engine, and Node 20 is used only for build cleanup and test tooling.
+> **Bun runtime only.** The published `dist/` bundle is built with `bun build --target=bun` and requires Bun `>=1.4.4`, the OpenCode 2 host runtime. It is not a Node.js-compatible bundle; `package.json` declares only the `bun` engine, and Node is used only as a build/test/packaging toolchain (native addon/node-gyp builds, npm packing, and test/engine tooling), never at runtime.
 
 The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes sixteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
 
