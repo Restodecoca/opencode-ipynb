@@ -1,17 +1,19 @@
+import { randomUUID } from "node:crypto"
 import type { ChildProcess } from "node:child_process"
 import { nativeFileSystem, type NativeFsAddon } from "./native-fs-addon.js"
 
+export const WINDOWS_JOB_NAME_ENV = "OPENCODE_IPYNB_WINDOWS_JOB_NAME"
+
 export type WindowsJobAddon = Pick<
   NativeFsAddon,
-  | "createJobObject"
-  | "assignProcessToJobObject"
-  | "terminateJobObject"
-  | "closeJobObject"
+  "createJobObject" | "terminateJobObject" | "closeJobObject"
 >
 
-interface WindowsJobState {
+export interface WindowsJobState {
   readonly handle: bigint
   readonly addon: WindowsJobAddon
+  readonly name: string
+  readonly notify: ((error: unknown) => void) | undefined
   terminated: boolean
   closed: boolean
 }
@@ -66,50 +68,49 @@ const resolveAddon = (
   }
 }
 
-export const containWindowsChildProcess = (
-  proc: ChildProcess,
+export const prepareWindowsJob = (
   options: WindowsJobOptions = {}
-): void => {
+): WindowsJobState | undefined => {
   const platform = options.platform ?? process.platform
-  if (platform !== "win32") return
+  if (platform !== "win32") return undefined
   const notify = options.notify
-  if (stateOf(proc) !== undefined) return
-  const pid = proc.pid
-  if (pid === undefined || !Number.isInteger(pid) || pid <= 0) {
-    reportFailure(
-      notify,
-      "assigning the helper process to a Windows job object",
-      new Error("spawned process has no pid")
-    )
-    return
-  }
   const addon = resolveAddon(options, notify)
-  if (addon === undefined) return
+  if (addon === undefined) return undefined
+  const name = `Local\\opencode-ipynb-${process.pid}-${randomUUID()}`
   let handle: bigint
   try {
-    handle = addon.createJobObject()
+    handle = addon.createJobObject(name)
   } catch (error) {
-    reportFailure(notify, "creating a Windows job object for the helper process", error)
-    return
+    reportFailure(
+      notify,
+      "creating a Windows job object for the helper process",
+      error
+    )
+    return undefined
   }
-  try {
-    addon.assignProcessToJobObject(handle, pid)
-  } catch (error) {
-    reportFailure(notify, "assigning the helper process to a Windows job object", error)
-    try {
-      addon.closeJobObject(handle)
-    } catch (closeError) {
-      reportFailure(notify, "closing the failed Windows job object", closeError)
-    }
-    return
-  }
-  const state: WindowsJobState = {
+  return {
     handle,
     addon,
+    name,
+    notify,
     terminated: false,
     closed: false
   }
-  Object.assign(proc, { ipynbWindowsJob: state })
+}
+
+export const windowsJobEnvironment = (
+  job: WindowsJobState | undefined
+): Record<string, string> =>
+  job === undefined ? {} : { [WINDOWS_JOB_NAME_ENV]: job.name }
+
+export const attachWindowsJob = (
+  proc: ChildProcess,
+  job: WindowsJobState | undefined,
+  options: { readonly notify?: ((error: unknown) => void) | undefined } = {}
+): void => {
+  if (job === undefined || stateOf(proc) !== undefined) return
+  Object.assign(proc, { ipynbWindowsJob: job })
+  const notify = options.notify ?? job.notify
   const cleanup = (): void => {
     terminateWindowsJob(proc, notify)
   }
@@ -117,28 +118,45 @@ export const containWindowsChildProcess = (
   proc.once("error", cleanup)
 }
 
-export const terminateWindowsJob = (
-  proc: ChildProcess,
+const disposeWindowsJob = (
+  job: WindowsJobState,
   notify?: (error: unknown) => void
 ): void => {
-  const state = stateOf(proc)
-  if (state === undefined || state.closed) return
-  if (!state.terminated) {
+  if (job.closed) return
+  const report = notify ?? job.notify
+  if (!job.terminated) {
     try {
-      state.addon.terminateJobObject(state.handle)
-      state.terminated = true
+      job.addon.terminateJobObject(job.handle)
+      job.terminated = true
     } catch (error) {
       reportFailure(
-        notify,
+        report,
         "terminating the Windows job object for the helper process",
         error
       )
     }
   }
-  state.closed = true
   try {
-    state.addon.closeJobObject(state.handle)
+    job.addon.closeJobObject(job.handle)
+    job.closed = true
   } catch (error) {
-    reportFailure(notify, "closing the Windows job object for the helper process", error)
+    reportFailure(report, "closing the Windows job object for the helper process", error)
   }
+}
+
+export const discardWindowsJob = (
+  job: WindowsJobState | undefined,
+  notify?: (error: unknown) => void
+): void => {
+  if (job === undefined) return
+  disposeWindowsJob(job, notify)
+}
+
+export const terminateWindowsJob = (
+  proc: ChildProcess,
+  notify?: (error: unknown) => void
+): void => {
+  const state = stateOf(proc)
+  if (state === undefined) return
+  disposeWindowsJob(state, notify)
 }

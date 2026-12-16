@@ -2,7 +2,12 @@ import { spawn } from "node:child_process"
 import { Effect } from "effect"
 import { killProcessTree } from "../utils/process-tree.js"
 import { resolveContainedCommand } from "../utils/process-containment.js"
-import { containWindowsChildProcess } from "../utils/windows-job.js"
+import {
+  attachWindowsJob,
+  discardWindowsJob,
+  prepareWindowsJob,
+  windowsJobEnvironment
+} from "../utils/windows-job.js"
 import {
   NotebookExecutionError,
   PythonRunnerError
@@ -34,28 +39,36 @@ export const runPython = (
       try: async (signal) => {
       const contained = await resolveContainedCommand(pythonPath, [helperPath])
       return new Promise<unknown>((resolve, reject) => {
-        const child = spawn(
-          contained.command,
-          [...contained.args],
-          {
-            cwd: workingDirectory ?? process.cwd(),
-            env: helperSpawnEnv(),
-            stdio: ["pipe", "pipe", "pipe"],
-            detached: process.platform !== "win32"
-          }
-        )
-        Object.assign(child, { ipynbContainment: contained.containment })
-        containWindowsChildProcess(child, {
-          notify: (error) => {
-            warningSink?.add(
-              warningFrom(
-                "cleanup",
-                error,
-                "isolating the python runner in a Windows job object"
-              )
+        const notifyWindowsJob = (error: unknown): void => {
+          warningSink?.add(
+            warningFrom(
+              "cleanup",
+              error,
+              "isolating the python runner in a Windows job object"
             )
-          }
-        })
+          )
+        }
+        const windowsJob = prepareWindowsJob({ notify: notifyWindowsJob })
+        const createChild = () =>
+          spawn(
+            contained.command,
+            [...contained.args],
+            {
+              cwd: workingDirectory ?? process.cwd(),
+              env: { ...helperSpawnEnv(), ...windowsJobEnvironment(windowsJob) },
+              stdio: ["pipe", "pipe", "pipe"],
+              detached: process.platform !== "win32"
+            }
+          )
+        let child: ReturnType<typeof createChild>
+        try {
+          child = createChild()
+        } catch (error) {
+          discardWindowsJob(windowsJob, notifyWindowsJob)
+          throw error
+        }
+        Object.assign(child, { ipynbContainment: contained.containment })
+        attachWindowsJob(child, windowsJob, { notify: notifyWindowsJob })
         child.stdin.on("error", (error) => {
           warningSink?.add(warningFrom("cleanup", error, "writing to python runner stdin"))
         })

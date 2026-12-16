@@ -10,7 +10,12 @@ import { MAX_HELPER_STDOUT_BYTES } from "../utils/limits.js"
 import { type Warning, warningFrom } from "../utils/warnings.js"
 import { killProcessTree } from "../utils/process-tree.js"
 import { resolveContainedCommand } from "../utils/process-containment.js"
-import { containWindowsChildProcess } from "../utils/windows-job.js"
+import {
+  attachWindowsJob,
+  discardWindowsJob,
+  prepareWindowsJob,
+  windowsJobEnvironment
+} from "../utils/windows-job.js"
 import {
   EMPTY_SHUTDOWN_RESPONSE,
   STDERR_TAIL_MAX,
@@ -113,16 +118,41 @@ export const spawnKernelProcess = async (
           warningFrom("cleanup", error, "killing the kernel process tree")
         )
     const contained = await resolveContainedCommand(runtime.pythonPath, [runtime.helperPath])
-    const proc = spawn(
-      contained.command,
-      [...contained.args],
-      {
-        cwd: options.workingDirectory ?? process.cwd(),
-        env: helperSpawnEnv(),
-        detached: process.platform !== "win32",
-        stdio: ["pipe", "pipe", "pipe"]
+    const pendingWindowsJobWarnings: unknown[] = []
+    let warningState: KernelState | undefined
+    const notifyWindowsJob = (error: unknown): void => {
+      if (warningState === undefined) {
+        pendingWindowsJobWarnings.push(error)
+        return
       }
-    )
+      options.record(
+        warningState,
+        warningFrom(
+          "cleanup",
+          error,
+          "containing the kernel helper in a Windows job object"
+        )
+      )
+    }
+    const windowsJob = prepareWindowsJob({ notify: notifyWindowsJob })
+    const createProcess = () =>
+      spawn(
+        contained.command,
+        [...contained.args],
+        {
+          cwd: options.workingDirectory ?? process.cwd(),
+          env: { ...helperSpawnEnv(), ...windowsJobEnvironment(windowsJob) },
+          detached: process.platform !== "win32",
+          stdio: ["pipe", "pipe", "pipe"]
+        }
+      )
+    let proc: ReturnType<typeof createProcess>
+    try {
+      proc = createProcess()
+    } catch (error) {
+      discardWindowsJob(windowsJob, notifyWindowsJob)
+      throw error
+    }
     Object.assign(proc, { ipynbContainment: contained.containment })
     const startedAt = Date.now()
     const readyDeferred = createDeferred<void, PythonRunnerError>()
@@ -152,14 +182,19 @@ export const spawnKernelProcess = async (
       shutdownRequestId: undefined
     }
 
-    containWindowsChildProcess(proc, {
-      notify: (error) => {
-        options.record(
-          state,
-          warningFrom("cleanup", error, "containing the kernel helper in a Windows job object")
+    warningState = state
+    for (const warning of pendingWindowsJobWarnings) {
+      options.record(
+        state,
+        warningFrom(
+          "cleanup",
+          warning,
+          "containing the kernel helper in a Windows job object"
         )
-      }
-    })
+      )
+    }
+    pendingWindowsJobWarnings.length = 0
+    attachWindowsJob(proc, windowsJob, { notify: notifyWindowsJob })
 
     proc.stdin?.on("error", (error) => {
       options.record(state, warningFrom("cleanup", error, "writing to kernel stdin"))

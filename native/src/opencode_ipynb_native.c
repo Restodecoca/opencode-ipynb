@@ -796,6 +796,11 @@ static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
   return js_throw(env, "ENOSYS", "createJobObject is only supported on Windows");
 }
 
+static napi_value js_open_job_object(napi_env env, napi_callback_info info) {
+  (void)info;
+  return js_throw(env, "ENOSYS", "openJobObject is only supported on Windows");
+}
+
 static napi_value js_assign_process_to_job_object(napi_env env, napi_callback_info info) {
   (void)info;
   return js_throw(env, "ENOSYS", "assignProcessToJobObject is only supported on Windows");
@@ -1286,8 +1291,31 @@ static napi_value js_close_handle(napi_env env, napi_callback_info info) {
 }
 
 static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
-  (void)info;
-  HANDLE job = CreateJobObjectW(NULL, NULL);
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  wchar_t *job_name = NULL;
+  if (argc >= 1) {
+    napi_valuetype type;
+    if (napi_typeof(env, argv[0], &type) != napi_ok) {
+      return js_throw(env, "EINVAL", "job name could not be inspected");
+    }
+    if (type != napi_undefined && type != napi_null) {
+      char *utf8 = NULL;
+      if (!get_string(env, argv[0], &utf8)) return NULL;
+      if (utf8[0] == '\0') {
+        free(utf8);
+        return js_throw(env, "EINVAL", "job name must not be empty");
+      }
+      job_name = utf8_to_wide(utf8);
+      free(utf8);
+      if (job_name == NULL) {
+        return js_throw(env, "ENOMEM", "could not encode the job name");
+      }
+    }
+  }
+  HANDLE job = CreateJobObjectW(NULL, job_name);
+  free(job_name);
   if (job == NULL) {
     DWORD err = GetLastError();
     throw_errno(env, (int)err);
@@ -1306,6 +1334,32 @@ static napi_value js_create_job_object(napi_env env, napi_callback_info info) {
   return make_handle(env, (intptr_t)job);
 }
 
+static napi_value js_open_job_object(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1) return js_throw(env, "EINVAL", "openJobObject requires a name");
+  char *utf8 = NULL;
+  if (!get_string(env, argv[0], &utf8)) return NULL;
+  if (utf8[0] == '\0') {
+    free(utf8);
+    return js_throw(env, "EINVAL", "job name must not be empty");
+  }
+  wchar_t *job_name = utf8_to_wide(utf8);
+  free(utf8);
+  if (job_name == NULL) {
+    return js_throw(env, "ENOMEM", "could not encode the job name");
+  }
+  HANDLE job = OpenJobObjectW(0x001F001F, FALSE, job_name);
+  free(job_name);
+  if (job == NULL) {
+    DWORD err = GetLastError();
+    throw_errno(env, (int)err);
+    return NULL;
+  }
+  return make_handle(env, (intptr_t)job);
+}
+
 static napi_value js_assign_process_to_job_object(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value argv[2];
@@ -1315,7 +1369,7 @@ static napi_value js_assign_process_to_job_object(napi_env env, napi_callback_in
   }
   intptr_t job = 0;
   if (!get_handle(env, argv[0], &job)) return NULL;
-  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  if (job <= 0) return js_throw(env, "EINVAL", "job handle must be positive");
   uint32_t pid = 0;
   if (!get_uint32(env, argv[1], &pid) || pid == 0) {
     return js_throw(env, "EINVAL", "pid must be a positive integer");
@@ -1345,7 +1399,7 @@ static napi_value js_terminate_job_object(napi_env env, napi_callback_info info)
   if (argc < 1) return js_throw(env, "EINVAL", "terminateJobObject requires a job handle");
   intptr_t job = 0;
   if (!get_handle(env, argv[0], &job)) return NULL;
-  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  if (job <= 0) return js_throw(env, "EINVAL", "job handle must be positive");
   uint32_t exit_code = 1;
   if (argc >= 2 && !get_uint32(env, argv[1], &exit_code)) {
     return js_throw(env, "EINVAL", "exitCode must be a non-negative integer");
@@ -1367,7 +1421,7 @@ static napi_value js_close_job_object(napi_env env, napi_callback_info info) {
   if (argc < 1) return js_throw(env, "EINVAL", "closeJobObject requires a job handle");
   intptr_t job = 0;
   if (!get_handle(env, argv[0], &job)) return NULL;
-  if (job == 0) return js_throw(env, "EINVAL", "job handle must not be zero");
+  if (job <= 0) return js_throw(env, "EINVAL", "job handle must be positive");
   if (!CloseHandle((HANDLE)job)) {
     DWORD err = GetLastError();
     throw_errno(env, (int)err);
@@ -1888,6 +1942,7 @@ static napi_value init(napi_env env, napi_value exports) {
     {"listDir", NULL, js_list_dir, NULL, NULL, NULL, napi_default, NULL},
     {"dirPath", NULL, js_dir_path, NULL, NULL, NULL, napi_default, NULL},
     {"createJobObject", NULL, js_create_job_object, NULL, NULL, NULL, napi_default, NULL},
+    {"openJobObject", NULL, js_open_job_object, NULL, NULL, NULL, napi_default, NULL},
     {"assignProcessToJobObject", NULL, js_assign_process_to_job_object, NULL, NULL, NULL, napi_default, NULL},
     {"terminateJobObject", NULL, js_terminate_job_object, NULL, NULL, NULL, napi_default, NULL},
     {"closeJobObject", NULL, js_close_job_object, NULL, NULL, NULL, napi_default, NULL}

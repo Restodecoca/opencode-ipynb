@@ -112,7 +112,10 @@ def _windows_parent_map() -> Dict[int, int]:
 
 _DARWIN_MAX_PROCESSES = 32768
 _DARWIN_PROC_ALL_PIDS = 1
-_DARWIN_PROC_PIDTBSDINFO = 3
+_DARWIN_PROC_PIDT_SHORTBSDINFO = 13
+_PS_OUTPUT_LIMIT_BYTES = 1_000_000
+_PS_TIMEOUT_SECONDS = 5
+_WINDOWS_PARENT_JOB_ENV = "OPENCODE_IPYNB_WINDOWS_JOB_NAME"
 
 
 def _load_darwin_libproc() -> Any:
@@ -149,30 +152,21 @@ def _load_darwin_libproc() -> Any:
 def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
     import ctypes
 
-    class ProcBsdInfo(ctypes.Structure):
+    class ProcBsdShortInfo(ctypes.Structure):
         _fields_ = [
-            ("pbi_flags", ctypes.c_uint32),
-            ("pbi_status", ctypes.c_uint32),
-            ("pbi_xstatus", ctypes.c_uint32),
-            ("pbi_pid", ctypes.c_uint32),
-            ("pbi_ppid", ctypes.c_uint32),
-            ("pbi_uid", ctypes.c_uint32),
-            ("pbi_gid", ctypes.c_uint32),
-            ("pbi_ruid", ctypes.c_uint32),
-            ("pbi_rgid", ctypes.c_uint32),
-            ("pbi_svuid", ctypes.c_uint32),
-            ("pbi_svgid", ctypes.c_uint32),
-            ("rfu_1", ctypes.c_uint32),
-            ("pbi_comm", ctypes.c_char * 16),
-            ("pbi_name", ctypes.c_char * 32),
-            ("pbi_nfiles", ctypes.c_uint32),
-            ("pbi_pgid", ctypes.c_uint32),
-            ("pbi_pjobc", ctypes.c_uint32),
-            ("e_tdev", ctypes.c_uint32),
-            ("e_tpgid", ctypes.c_uint32),
-            ("pbi_nice", ctypes.c_int32),
-            ("pbi_start_tvsec", ctypes.c_uint64),
-            ("pbi_start_tvusec", ctypes.c_uint64),
+            ("pbsi_pid", ctypes.c_uint32),
+            ("pbsi_ppid", ctypes.c_uint32),
+            ("pbsi_pgid", ctypes.c_uint32),
+            ("pbsi_status", ctypes.c_uint32),
+            ("pbsi_comm", ctypes.c_char * 16),
+            ("pbsi_flags", ctypes.c_uint32),
+            ("pbsi_uid", ctypes.c_uint32),
+            ("pbsi_gid", ctypes.c_uint32),
+            ("pbsi_ruid", ctypes.c_uint32),
+            ("pbsi_rgid", ctypes.c_uint32),
+            ("pbsi_svuid", ctypes.c_uint32),
+            ("pbsi_svgid", ctypes.c_uint32),
+            ("pbsi_rfu", ctypes.c_uint32),
         ]
 
     pid_size = ctypes.sizeof(ctypes.c_int32)
@@ -228,9 +222,10 @@ def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
         return {}
     pids = (ctypes.c_int32 * count).from_buffer(buffer)
     parent_of: Dict[int, int] = {}
-    info = ProcBsdInfo()
+    info = ProcBsdShortInfo()
     info_size = ctypes.sizeof(info)
     info_pointer = ctypes.cast(ctypes.byref(info), ctypes.c_void_p)
+    denied = 0
     for raw_pid in pids:
         pid = int(raw_pid)
         if pid <= 0:
@@ -238,7 +233,7 @@ def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
         ctypes.set_errno(0)
         copied = libproc.proc_pidinfo(
             pid,
-            _DARWIN_PROC_PIDTBSDINFO,
+            _DARWIN_PROC_PIDT_SHORTBSDINFO,
             0,
             info_pointer,
             info_size,
@@ -246,6 +241,9 @@ def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
         if copied == 0:
             error = ctypes.get_errno()
             if error in (0, errno.ESRCH, errno.ENOENT):
+                continue
+            if error in (errno.EPERM, errno.EACCES):
+                denied += 1
                 continue
             report_warning(
                 "reading process table entry via libproc",
@@ -260,16 +258,68 @@ def _darwin_libproc_parent_map(libproc: Any) -> Dict[int, int]:
                 ),
             )
             continue
-        parent_of[pid] = int(info.pbi_ppid)
+        parent_of[pid] = int(info.pbsi_ppid)
+    if denied > 0:
+        report_warning(
+            "reading process table entries via libproc",
+            PermissionError(
+                f"permission denied for {denied} processes; using readable entries"
+            ),
+        )
     return parent_of
+
+
+def _bounded_ps_output(
+    timeout_s: float = _PS_TIMEOUT_SECONDS,
+    limit_bytes: int = _PS_OUTPUT_LIMIT_BYTES,
+) -> str:
+    import select
+    import time
+
+    ps_path = "/bin/ps" if os.path.exists("/bin/ps") else "ps"
+    process = subprocess.Popen(
+        [ps_path, "-eo", "pid=,ppid="],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    assert process.stdout is not None
+    fd = process.stdout.fileno()
+    chunks: List[bytes] = []
+    total = 0
+    deadline = time.monotonic() + timeout_s
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired([ps_path], timeout_s)
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit_bytes:
+                raise ValueError(
+                    f"ps output exceeded {limit_bytes} bytes"
+                )
+            chunks.append(chunk)
+        remaining = max(0.0, deadline - time.monotonic())
+        code = process.wait(timeout=remaining)
+        if code != 0:
+            raise subprocess.CalledProcessError(code, [ps_path])
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        process.stdout.close()
 
 
 def _ps_parent_map() -> Dict[int, int]:
     parent_of: Dict[int, int] = {}
     try:
-        output = subprocess.check_output(
-            ["ps", "-eo", "pid=,ppid="], text=True, timeout=5
-        )
+        output = _bounded_ps_output()
     except Exception as exc:
         report_warning("listing descendant processes", exc)
         return {}
@@ -397,11 +447,38 @@ def become_subreaper() -> None:
 
 
 _WINDOWS_JOB_HANDLE: Any = None
+_WINDOWS_JOB_CONTAINED = False
+
+
+def _take_windows_parent_job_name() -> Optional[str]:
+    name = os.environ.pop(_WINDOWS_PARENT_JOB_ENV, None)
+    return name if isinstance(name, str) and name else None
+
+
+def _attach_windows_parent_job(kernel32: Any, wintypes: Any, ctypes: Any) -> bool:
+    name = _take_windows_parent_job_name()
+    if name is None:
+        return False
+    kernel32.OpenJobObjectW.argtypes = [
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.LPCWSTR,
+    ]
+    kernel32.OpenJobObjectW.restype = wintypes.HANDLE
+    job = kernel32.OpenJobObjectW(0x001F001F, False, name)
+    if not job:
+        raise OSError(ctypes.get_last_error(), "OpenJobObjectW failed")
+    try:
+        if not kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()):
+            raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+    finally:
+        kernel32.CloseHandle(job)
+    return True
 
 
 def _contain_windows_job() -> None:
-    global _WINDOWS_JOB_HANDLE
-    if _WINDOWS_JOB_HANDLE is not None:
+    global _WINDOWS_JOB_HANDLE, _WINDOWS_JOB_CONTAINED
+    if _WINDOWS_JOB_CONTAINED or _WINDOWS_JOB_HANDLE is not None:
         return
     try:
         import ctypes
@@ -456,6 +533,12 @@ def _contain_windows_job() -> None:
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
 
+        try:
+            if _attach_windows_parent_job(kernel32, wintypes, ctypes):
+                _WINDOWS_JOB_CONTAINED = True
+                return
+        except Exception as exc:
+            report_warning("joining the parent Windows job object", exc)
         job = kernel32.CreateJobObjectW(None, None)
         if not job:
             raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
@@ -471,6 +554,7 @@ def _contain_windows_job() -> None:
             kernel32.CloseHandle(job)
             raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
         _WINDOWS_JOB_HANDLE = job
+        _WINDOWS_JOB_CONTAINED = True
     except Exception as exc:
         report_warning("isolating helper in a Windows job object", exc)
 

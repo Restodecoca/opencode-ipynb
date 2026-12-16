@@ -3,6 +3,7 @@ import errno
 import io
 import json
 import struct
+import subprocess
 import sys
 import types
 
@@ -544,7 +545,7 @@ class _FakeLibproc:
 
     def proc_pidinfo(self, pid, flavor, arg, buffer, buffersize):
         self.info_calls.append((pid, flavor, arg, buffersize))
-        assert flavor == 3 and arg == 0
+        assert flavor == 13 and arg == 0
         ctypes.set_errno(0)
         if pid in self.missing:
             ctypes.set_errno(errno.ESRCH)
@@ -555,8 +556,8 @@ class _FakeLibproc:
         if pid in self.bad_sizes:
             return self.bad_sizes[pid]
         raw = bytearray(buffersize)
-        if len(raw) >= 20:
-            struct.pack_into("<II", raw, 12, pid, self.parents.get(pid, 0))
+        if len(raw) >= 8:
+            struct.pack_into("<II", raw, 0, pid, self.parents.get(pid, 0))
         ctypes.memmove(buffer.value, bytes(raw), buffersize)
         return buffersize
 
@@ -577,27 +578,31 @@ def test_libproc_parent_map_parses_proc_bsdinfo(monkeypatch):
         12: 10,
     }
     assert warnings == []
-    assert all(call[3] == 136 for call in libproc.info_calls)
+    assert all(call[3] == 64 for call in libproc.info_calls)
+    assert all(call[1] == 13 for call in libproc.info_calls)
     assert [call[0] for call in libproc.info_calls] == [1, 10, 11, 12]
 
 
-def test_libproc_parent_map_skips_missing_and_warns_on_unexpected_entries(monkeypatch):
+def test_libproc_parent_map_skips_missing_and_aggregates_permission_warnings(monkeypatch):
     warnings = []
     monkeypatch.setattr(
         processes, "report_warning", lambda scope, exc: warnings.append((scope, exc))
     )
     libproc = _FakeLibproc(
-        [1, 2, 3, 4, 5],
+        [1, 2, 3, 4, 5, 6],
         {1: 0, 2: 1, 4: 1, 5: 1},
         missing={2},
-        denied={3},
+        denied={3, 6},
         bad_sizes={4: -1, 5: 10},
     )
     assert processes._darwin_libproc_parent_map(libproc) == {1: 0}
     assert len(warnings) == 3
-    assert all(
+    assert sum(
         scope == "reading process table entry via libproc" for scope, _ in warnings
-    )
+    ) == 2
+    aggregate = [exc for scope, exc in warnings if scope == "reading process table entries via libproc"]
+    assert len(aggregate) == 1
+    assert "permission denied for 2 processes" in str(aggregate[0])
 
 
 def test_darwin_parent_map_falls_back_to_ps_with_warning(monkeypatch):
@@ -612,14 +617,13 @@ def test_darwin_parent_map_falls_back_to_ps_with_warning(monkeypatch):
     monkeypatch.setattr(processes, "_load_darwin_libproc", missing_libproc)
     calls = []
 
-    def fake_check_output(args, **kwargs):
-        calls.append(args)
-        assert kwargs.get("timeout") == 5
+    def fake_ps():
+        calls.append(True)
         return "1 0\n10 1\nbad data\n"
 
-    monkeypatch.setattr(processes.subprocess, "check_output", fake_check_output)
+    monkeypatch.setattr(processes, "_bounded_ps_output", fake_ps)
     assert processes._darwin_parent_map() == {1: 0, 10: 1}
-    assert calls and calls[0][0] == "ps"
+    assert calls == [True]
     assert any("libproc" in scope for scope, _ in warnings)
     assert any(scope == "parsing process table entry" for scope, _ in warnings)
 
@@ -631,9 +635,7 @@ def test_darwin_parent_map_handles_negative_libproc_count(monkeypatch):
     )
     libproc = _FakeLibproc([1], {1: 0}, list_negative=True)
     monkeypatch.setattr(processes, "_load_darwin_libproc", lambda: libproc)
-    monkeypatch.setattr(
-        processes.subprocess, "check_output", lambda args, **kwargs: "1 0\n"
-    )
+    monkeypatch.setattr(processes, "_bounded_ps_output", lambda: "1 0\n")
     assert processes._darwin_parent_map() == {1: 0}
     assert any(
         isinstance(exc, OSError) and "proc_listpids returned -1" in str(exc)
@@ -672,6 +674,83 @@ def test_proc_parent_map_dispatches_darwin_to_libproc(monkeypatch):
     monkeypatch.setattr(processes.sys, "platform", "darwin")
     monkeypatch.setattr(processes, "_darwin_parent_map", lambda: {1: 0, 2: 1})
     assert processes._proc_parent_map() == {1: 0, 2: 1}
+
+
+def test_bounded_ps_output_limits_bytes_and_timeout():
+    with pytest.raises(ValueError, match="ps output exceeded"):
+        processes._bounded_ps_output(timeout_s=5, limit_bytes=1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        processes._bounded_ps_output(timeout_s=0, limit_bytes=1024)
+
+
+def test_windows_parent_job_name_is_consumed_once(monkeypatch):
+    monkeypatch.setenv(processes._WINDOWS_PARENT_JOB_ENV, "Local\\test-job")
+    assert processes._take_windows_parent_job_name() == "Local\\test-job"
+    assert processes._take_windows_parent_job_name() is None
+    monkeypatch.setenv(processes._WINDOWS_PARENT_JOB_ENV, "")
+    assert processes._take_windows_parent_job_name() is None
+
+
+class _FakeWinFunction:
+    def __init__(self, result):
+        self.result = result
+        self.calls = []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.result
+
+
+class _FakeKernel32:
+    def __init__(self, open_result=5, assign_result=True):
+        self.OpenJobObjectW = _FakeWinFunction(open_result)
+        self.AssignProcessToJobObject = _FakeWinFunction(assign_result)
+        self.GetCurrentProcess = _FakeWinFunction(9)
+        self.CloseHandle = _FakeWinFunction(True)
+
+
+def test_attach_windows_parent_job_assigns_and_closes_handle(monkeypatch):
+    monkeypatch.setenv(processes._WINDOWS_PARENT_JOB_ENV, "Local\\job")
+    kernel32 = _FakeKernel32()
+    wintypes = types.SimpleNamespace(
+        DWORD=object(), BOOL=object(), LPCWSTR=object(), HANDLE=object()
+    )
+    assert processes._attach_windows_parent_job(kernel32, wintypes, ctypes) is True
+    assert kernel32.OpenJobObjectW.calls == [(0x001F001F, False, "Local\\job")]
+    assert kernel32.AssignProcessToJobObject.calls == [(5, 9)]
+    assert kernel32.CloseHandle.calls == [(5,)]
+    assert processes._WINDOWS_PARENT_JOB_ENV not in os.environ
+
+
+def test_attach_windows_parent_job_raises_when_open_fails(monkeypatch):
+    monkeypatch.setenv(processes._WINDOWS_PARENT_JOB_ENV, "Local\\job")
+    kernel32 = _FakeKernel32(open_result=0)
+    wintypes = types.SimpleNamespace(
+        DWORD=object(), BOOL=object(), LPCWSTR=object(), HANDLE=object()
+    )
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    with pytest.raises(OSError):
+        processes._attach_windows_parent_job(kernel32, wintypes, ctypes)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("darwin"), reason="macOS APIs only")
+def test_real_darwin_libproc_and_kqueue_parent_exit():
+    libproc = processes._load_darwin_libproc()
+    mapping = processes._darwin_libproc_parent_map(libproc)
+    assert mapping.get(os.getpid()) == os.getppid()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.25)"])
+    try:
+        warnings = []
+        result = runtime._watch_parent_kqueue(
+            child.pid,
+            stdin_closed=threading.Event(),
+            report_warning_fn=lambda scope, exc: warnings.append((scope, exc)),
+            select_module=runtime._load_select_module(),
+        )
+        assert result is True
+        assert warnings == []
+    finally:
+        child.wait(timeout=5)
 
 
 class _FakeKqueue:
