@@ -71,13 +71,9 @@ export interface PythonServiceShape {
   ) => Effect.Effect<PythonDoctor, PermissionDeniedError>
 }
 
-export interface _PythonServiceForTest {
-  readonly _invalidateDepsCache: (pythonPath?: string) => void
-}
-
 const makePythonImpl = (
   opts: PythonServiceOptions
-): PythonServiceShape & _PythonServiceForTest => {
+): PythonServiceShape => {
   const candidates: PythonProbeResult[] = []
   const selectedSpecs = (): Array<{
     readonly executable: string
@@ -327,14 +323,7 @@ const makePythonImpl = (
         checkImportsBatch(pythonPath, modules, signal, options?.warningSink)
       ),
     findHelper: findHelperEff,
-    doctor,
-    _invalidateDepsCache: (pythonPath?: string) => {
-      if (pythonPath === undefined) {
-        depsCache.clear()
-      } else {
-        depsCache.delete(pythonPath)
-      }
-    }
+    doctor
   }
 }
 

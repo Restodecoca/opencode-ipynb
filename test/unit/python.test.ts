@@ -6,8 +6,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import {
   makePythonService,
-  findHelper,
-  type _PythonServiceForTest
+  findHelper
 } from "../../src/services/python/PythonService.js"
 import { buildServices, disposeSharedKernelManager } from "../../src/services/index.js"
 import type { ToolContext } from "../../src/tool.js"
@@ -55,24 +54,51 @@ describe("PythonService", () => {
     expect(checks.every((c) => !c.available)).toBe(true)
   })
 
-  it(
+  it.skipIf(process.platform === "win32")(
     "preferUv toggles the suggestion text",
     async () => {
-      const svcUv = makePythonService({
-        pythonPath: "/nonexistent",
-        preferUv: true,
-        helperRelativePath: "python/ipynb_runner.py"
-      })
-      const doctorUv = await Effect.runPromise(svcUv.doctor())
-      expect(doctorUv.preferUv).toBe(true)
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-uv-"))
+      const fake = path.join(dir, "fake-python")
+      fs.writeFileSync(
+        fake,
+        "#!/bin/sh\n" +
+          "case \"$*\" in\n" +
+          "  *importlib.util*) exit 1 ;;\n" +
+          "  *sys.executable*) printf '%s\\n3.12.0\\n' \"$0\"; exit 0 ;;\n" +
+          "  *) exit 1 ;;\n" +
+          "esac\n",
+        "utf8"
+      )
+      fs.chmodSync(fake, 0o755)
+      try {
+        const svcUv = makePythonService({
+          pythonPath: fake,
+          preferUv: true,
+          helperRelativePath: "python/ipynb_runner.py"
+        })
+        const doctorUv = await Effect.runPromise(svcUv.doctor())
+        expect(doctorUv.selected).toBeDefined()
+        expect(doctorUv.dependencies.every((dep) => !dep.available)).toBe(true)
+        expect(doctorUv.suggestions).toContain(
+          "Missing Python dependencies: nbformat, nbclient, jupyter_client, ipykernel. Run: uv pip install nbformat nbclient jupyter_client ipykernel"
+        )
+        expect(doctorUv.suggestions.some((line) => line.includes("Tip: `uv`"))).toBe(true)
 
-      const svcPip = makePythonService({
-        pythonPath: "/nonexistent",
-        preferUv: false,
-        helperRelativePath: "python/ipynb_runner.py"
-      })
-      const doctorPip = await Effect.runPromise(svcPip.doctor())
-      expect(doctorPip.preferUv).toBe(false)
+        const svcPip = makePythonService({
+          pythonPath: fake,
+          preferUv: false,
+          helperRelativePath: "python/ipynb_runner.py"
+        })
+        const doctorPip = await Effect.runPromise(svcPip.doctor())
+        expect(doctorPip.selected).toBeDefined()
+        expect(doctorPip.suggestions).toContain(
+          "Missing Python dependencies: nbformat, nbclient, jupyter_client, ipykernel. Run: pip install nbformat nbclient jupyter_client ipykernel"
+        )
+        expect(doctorPip.suggestions.some((line) => line.includes("uv pip install"))).toBe(false)
+        expect(doctorPip.suggestions.some((line) => line.includes("Tip: `uv`"))).toBe(false)
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
     },
     15_000
   )
@@ -99,30 +125,34 @@ describe("PythonService > checkDependencies cache", () => {
     15_000
   )
 
-  it("invalidates the cache for a given pythonPath", async () => {
+  it("caches dependency checks independently per pythonPath", async () => {
     const svc = makePythonService({
       pythonPath: "/nonexistent",
       preferUv: true,
       helperRelativePath: "python/ipynb_runner.py"
     })
-    const first = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
-    ;(svc as unknown as _PythonServiceForTest)._invalidateDepsCache("/nonexistent")
-    const second = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
-    // Re-probe returns a fresh array (same shape, different identity).
-    expect(second).not.toBe(first)
-    expect(second.length).toBe(first.length)
+    const first = await Effect.runPromise(svc.checkDependencies("/nonexistent-a"))
+    const second = await Effect.runPromise(svc.checkDependencies("/nonexistent-a"))
+    const other = await Effect.runPromise(svc.checkDependencies("/nonexistent-b"))
+    expect(second).toBe(first)
+    expect(other).not.toBe(first)
+    expect(other.length).toBe(first.length)
   })
 
-  it("clears the entire cache when called with no argument", async () => {
-    const svc = makePythonService({
+  it("does not share the dependency cache across service instances", async () => {
+    const options = {
       pythonPath: "/nonexistent",
       preferUv: true,
       helperRelativePath: "python/ipynb_runner.py"
-    })
-    const first = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
-    ;(svc as unknown as _PythonServiceForTest)._invalidateDepsCache()
-    const second = await Effect.runPromise(svc.checkDependencies("/nonexistent"))
+    }
+    const first = await Effect.runPromise(
+      makePythonService(options).checkDependencies("/nonexistent")
+    )
+    const second = await Effect.runPromise(
+      makePythonService(options).checkDependencies("/nonexistent")
+    )
     expect(second).not.toBe(first)
+    expect(second.length).toBe(first.length)
   })
 })
 
@@ -207,26 +237,28 @@ describe("PythonService > shared instance", () => {  it("reuses the Python servi
 
 describe("findHelper", () => {
   let warnSpy: ReturnType<typeof spyOn>
-  let existsSpy: ReturnType<typeof spyOn>
   beforeEach(() => {
     warnSpy = spyOn(console, "warn").mockImplementation(() => {})
-    existsSpy = spyOn(fs, "existsSync").mockReturnValue(false)
   })
   afterEach(() => {
     warnSpy.mockRestore()
-    existsSpy.mockRestore()
   })
 
-  it("logs a warning listing the candidates when no match is found", () => {
-    const result = findHelper("definitely/does/not/exist.py")
-    expect(result).toBeUndefined()
+  it("logs a warning listing the candidates once when no match is found", async () => {
+    const suffix = `${Date.now()}-${Math.random()}`
+    const fresh = await import(
+      `../../src/services/python/python-runtime.js?find-helper-warning=${suffix}`
+    )
+    const findFresh = fresh.findHelper as (rel: string) => string | undefined
+    expect(findFresh("definitely/does/not/exist.py")).toBeUndefined()
     expect(warnSpy).toHaveBeenCalledTimes(1)
     const message = String(warnSpy.mock.calls[0]?.[0] ?? "")
     expect(message).toContain("python helper not found")
     expect(message).toContain("Checked these locations")
-    // The warning should list the candidates once.
     const occurrences = (message.match(/Checked these locations:\n/g) ?? []).length
     expect(occurrences).toBe(1)
+    expect(findFresh("definitely/does/not/exist.py")).toBeUndefined()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
   })
 })
 
