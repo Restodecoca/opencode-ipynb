@@ -279,6 +279,36 @@ describe("formatInspectSummary > reproducibility section", () => {
     expect(out).not.toContain("(none)")
   })
 
+  it("renders checked versus not requested missing-package sections distinctly", () => {
+    const base = {
+      filePath: "/tmp/x.ipynb",
+      displayPath: "x.ipynb",
+      notebook: emptyNotebook,
+      cells: [cellInspection],
+      includeMetadata: false,
+      includeOutputsSummary: true,
+      totalCells: 1,
+      truncated: false
+    }
+    expect(formatInspectSummary(base)).toContain(
+      "## Missing packages\n(not checked"
+    )
+    expect(
+      formatInspectSummary({
+        ...base,
+        missingPackageCheck: "checked",
+        missingPackageWarnings: []
+      })
+    ).toContain("## Missing packages\n(none)")
+    expect(
+      formatInspectSummary({
+        ...base,
+        missingPackageCheck: "unavailable",
+        missingPackageWarnings: []
+      })
+    ).toContain("no Python interpreter available")
+  })
+
   it("places the section after the cell table", () => {
     const summary: InspectSummary = {
       filePath: "/x.ipynb",

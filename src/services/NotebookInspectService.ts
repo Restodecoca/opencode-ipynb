@@ -28,6 +28,8 @@ import {
 } from "../utils/execution-order.js"
 import type { WarningSink } from "../utils/warnings.js"
 
+export type MissingPackageCheck = "not-requested" | "checked" | "unavailable"
+
 export interface InspectSummary {
   readonly filePath: string
   readonly displayPath: string
@@ -40,6 +42,7 @@ export interface InspectSummary {
   readonly reproducibilityWarnings?: ReadonlyArray<string> | undefined
   readonly executionOrderWarnings?: ReadonlyArray<string> | undefined
   readonly missingPackageWarnings?: ReadonlyArray<string> | undefined
+  readonly missingPackageCheck?: MissingPackageCheck | undefined
 }
 
 export interface InspectOptions {
@@ -406,12 +409,21 @@ export const formatInspectSummary = (summary: InspectSummary): string => {
   }
   lines.push("")
   lines.push("## Missing packages")
-  const missing = summary.missingPackageWarnings ?? []
-  if (missing.length === 0) {
-    lines.push("(none — or not requested)")
+  const check =
+    summary.missingPackageCheck ??
+    (summary.missingPackageWarnings === undefined ? "not-requested" : "checked")
+  if (check === "not-requested") {
+    lines.push("(not checked — pass checkMissingPackages=true to check)")
+  } else if (check === "unavailable") {
+    lines.push("(not checked — no Python interpreter available)")
   } else {
-    for (const w of missing) {
-      lines.push(`- ${sanitizeMarkdownInline(w)}`)
+    const missing = summary.missingPackageWarnings ?? []
+    if (missing.length === 0) {
+      lines.push("(none)")
+    } else {
+      for (const w of missing) {
+        lines.push(`- ${sanitizeMarkdownInline(w)}`)
+      }
     }
   }
   return truncateMarkdown(

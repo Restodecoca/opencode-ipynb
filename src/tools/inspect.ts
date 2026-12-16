@@ -6,7 +6,8 @@ import type { ToolContext } from "../tool.js"
 import { buildServices, type NotebookServices } from "../services/index.js"
 import {
   formatInspectSummary,
-  analyzeMissingPackagesForPython
+  analyzeMissingPackagesForPython,
+  type MissingPackageCheck
 } from "../services/NotebookInspectService.js"
 import { errorToMessage, NotebookValidationError, PermissionDeniedError } from "../domain/errors.js"
 import { isCancelled } from "../utils/abort.js"
@@ -70,45 +71,70 @@ const run = (
     })
     yield* assertNotCancelled(signal, summary.filePath)
     let missingPackageWarnings: ReadonlyArray<string> = []
+    let missingPackageCheck: MissingPackageCheck =
+      input.checkMissingPackages === true ? "checked" : "not-requested"
     if (input.checkMissingPackages === true) {
       const probe = yield* services.python.probe({
         warningSink,
         ...(signal === undefined ? {} : { signal })
       })
       yield* assertNotCancelled(signal, summary.filePath)
-      if (probe.from !== "none") {
-        if (
-          !pythonInterpreterResources(services.pythonPath).includes(
-            probe.pythonPath
-          )
-        ) {
-          yield* services.permission.ask({
-            kind: "shell",
-            action: "ipynb_inspect_python",
-            patterns: [probe.pythonPath],
-            always: [probe.pythonPath],
-            metadata: { filePath: summary.filePath, pythonPath: probe.pythonPath }
-          })
-          yield* assertNotCancelled(signal, summary.filePath)
+      if (probe.from === "none") {
+        const message =
+          "Cannot check missing packages: no Python interpreter was found. Set the plugin `pythonPath` option or OPENCODE_IPYNB_PYTHON, or install `python` on PATH. See ipynb_doctor for details."
+        return {
+          error: true as const,
+          message,
+          metadata: {
+            filePath: summary.filePath,
+            displayPath: summary.displayPath,
+            totalCells: summary.totalCells,
+            truncated: summary.truncated,
+            missingPackageCheck: "unavailable" as const,
+            missingPackagesChecked: false,
+            missingPackageWarnings: []
+          }
         }
-        missingPackageWarnings = yield* analyzeMissingPackagesForPython(
-          summary.notebook,
-          probe.pythonPath,
-          services.python.checkImport,
-          services.python.checkImports,
-          signal,
-          warningSink
+      }
+      if (
+        !pythonInterpreterResources(services.pythonPath).includes(
+          probe.pythonPath
         )
+      ) {
+        yield* services.permission.ask({
+          kind: "shell",
+          action: "ipynb_inspect_python",
+          patterns: [probe.pythonPath],
+          always: [probe.pythonPath],
+          metadata: { filePath: summary.filePath, pythonPath: probe.pythonPath }
+        })
         yield* assertNotCancelled(signal, summary.filePath)
       }
+      missingPackageWarnings = yield* analyzeMissingPackagesForPython(
+        summary.notebook,
+        probe.pythonPath,
+        services.python.checkImport,
+        services.python.checkImports,
+        signal,
+        warningSink
+      )
+      yield* assertNotCancelled(signal, summary.filePath)
+      missingPackageCheck = "checked"
     }
     return {
-      output: formatInspectSummary({ ...summary, missingPackageWarnings }),
+      error: false as const,
+      output: formatInspectSummary({
+        ...summary,
+        missingPackageWarnings,
+        missingPackageCheck
+      }),
       metadata: {
         filePath: summary.filePath,
         displayPath: summary.displayPath,
         totalCells: summary.totalCells,
         truncated: summary.truncated,
+        missingPackageCheck,
+        missingPackagesChecked: missingPackageCheck === "checked",
         missingPackageWarnings: (() => {
           let bytes = 0
           const out: string[] = []
@@ -142,7 +168,12 @@ export const ipynbInspectTool = tool({
         return {
           title: `Inspect ${input.filePath} (error)`,
           output: `Error: ${sanitizeErrorText(message)}`,
-          metadata: { error: true, message }
+          metadata: {
+            error: true,
+            message,
+            missingPackageCheck: "unavailable",
+            missingPackagesChecked: false
+          }
         }
       }
       if (input.checkMissingPackages === true) {
@@ -175,6 +206,13 @@ export const ipynbInspectTool = tool({
       const result = await runToolEffect(
         run(services, { ...input, filePath: readPath }, context.abort, context.warningSink)
       )
+      if (result.error) {
+        return {
+          title: `Inspect ${input.filePath} (error)`,
+          output: `Error: ${sanitizeErrorText(result.message)}`,
+          metadata: { ...result.metadata, error: true, message: result.message }
+        }
+      }
       return {
         title: `Inspect ${input.filePath}`,
         output: result.output,
