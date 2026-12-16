@@ -28,11 +28,68 @@ const percentComment = (source: string): string[] => {
   })
 }
 
+interface PythonStringState {
+  delimiter: string | undefined
+}
+
+const scanPythonLine = (line: string, state: PythonStringState): void => {
+  let index = 0
+  while (index < line.length) {
+    const delimiter = state.delimiter
+    if (delimiter !== undefined) {
+      if (line[index] === "\\") {
+        index += 2
+        continue
+      }
+      if (line.startsWith(delimiter, index)) {
+        state.delimiter = undefined
+        index += delimiter.length
+        continue
+      }
+      index += 1
+      continue
+    }
+    const char = line[index]!
+    if (char === "#") break
+    if (char === "'" || char === '"') {
+      const triple = char.repeat(3)
+      const nextDelimiter = line.startsWith(triple, index) ? triple : char
+      state.delimiter = nextDelimiter
+      index += nextDelimiter.length
+      continue
+    }
+    index += 1
+  }
+}
+
 const escapeCodeLine = (line: string): string =>
   line.startsWith("#\\") || PERCENT_MARKER.test(line) ? `#\\${line}` : line
 
+const escapeCodeLines = (source: string): string => {
+  const state: PythonStringState = { delimiter: undefined }
+  return source
+    .split("\n")
+    .map((line) => {
+      const output = state.delimiter === undefined ? escapeCodeLine(line) : line
+      scanPythonLine(line, state)
+      return output
+    })
+    .join("\n")
+}
+
 const unescapeCodeLine = (line: string): string =>
   line.startsWith("#\\") ? line.slice(2) : line
+
+const unescapeCodeLines = (lines: ReadonlyArray<string>): string => {
+  const state: PythonStringState = { delimiter: undefined }
+  return lines
+    .map((line) => {
+      const output = state.delimiter === undefined ? unescapeCodeLine(line) : line
+      scanPythonLine(line, state)
+      return output
+    })
+    .join("\n")
+}
 
 const unpercentComment = (line: string): string => {
   if (line.startsWith("#\\")) return line.slice(2)
@@ -55,7 +112,7 @@ export const formatNotebookAsPython = (params: {
       if (cell.cell_type === "code") {
         out.push("# %%")
         if (source.length > 0) {
-          out.push(source.split("\n").map(escapeCodeLine).join("\n"))
+          out.push(escapeCodeLines(source))
         }
       } else {
         out.push(`# %% [${cell.cell_type}]`)
@@ -363,11 +420,13 @@ export const parsePercentNotebook = (text: string): ReadonlyArray<ParsedPercentC
   }> = []
   let foundMarker = false
   const preamble: string[] = []
+  let state: PythonStringState = { delimiter: undefined }
   for (const line of lines) {
-    const marker = PERCENT_MARKER.exec(line)
+    const marker = state.delimiter === undefined ? PERCENT_MARKER.exec(line) : null
     if (marker !== null) {
       foundMarker = true
       const parsed = parsePercentMarker(marker[1])
+      state = { delimiter: undefined }
       cells.push({
         cell_type: parsed.cell_type,
         lines: [],
@@ -377,10 +436,13 @@ export const parsePercentNotebook = (text: string): ReadonlyArray<ParsedPercentC
     }
     if (!foundMarker) {
       preamble.push(line)
+      scanPythonLine(line, state)
       continue
     }
     if (cells.length === 0) continue
-    cells[cells.length - 1]!.lines.push(line)
+    const current = cells[cells.length - 1]!
+    current.lines.push(line)
+    if (current.cell_type === "code") scanPythonLine(line, state)
   }
   if (!foundMarker) {
     return [{ cell_type: "code", source: normalized }]
@@ -399,7 +461,7 @@ export const parsePercentNotebook = (text: string): ReadonlyArray<ParsedPercentC
     const content = cell.lines.slice()
     const source =
       cell.cell_type === "code"
-        ? content.map(unescapeCodeLine).join("\n")
+        ? unescapeCodeLines(content)
         : content.map(unpercentComment).join("\n")
     return {
       cell_type: cell.cell_type,

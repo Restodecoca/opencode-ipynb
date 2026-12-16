@@ -1,10 +1,12 @@
 import { parsePercentMetadataObject } from "../../src/format/notebook/percent-meta.js"
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { formatNotebookAsPython, parsePercentNotebook } from "../../src/format/notebook/index.js"
+import { resolvePythonExecutable } from "../helpers.js"
 import { ipynbImportTool } from "../../src/tools/import.js"
 import { ipynbExportTool } from "../../src/tools/export.js"
 import { changedNotebook, changesCode, diagnosableTools } from "../../src/notebook-hooks.js"
@@ -380,6 +382,51 @@ describe("Jupytext percent format", () => {
     ]
     const out = formatNotebookAsPython({ style: "percent", cells })
     expect(parsePercentNotebook(out)).toEqual(cells)
+  })
+
+  it("keeps marker-looking lines inside multiline strings executable and round-trippable", () => {
+    const cells = [
+      {
+        cell_type: "code" as const,
+        source: 's = """\n# %%\nend"""\nprint(s)'
+      },
+      {
+        cell_type: "code" as const,
+        source: "r = r'''\n# %% [markdown]\n#\\literal\nraw end'''\nprint(r)"
+      },
+      { cell_type: "code" as const, source: "z = 3" }
+    ]
+    const out = formatNotebookAsPython({ style: "percent", cells })
+    expect(out).not.toContain("#\\# %%")
+    expect(parsePercentNotebook(out)).toEqual(cells)
+    const python = resolvePythonExecutable()
+    if (python !== undefined) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-percent-exec-"))
+      const script = path.join(dir, "notebook.py")
+      fs.writeFileSync(script, out, "utf8")
+      try {
+        const result = spawnSync(python, [script], { encoding: "utf8" })
+        expect(result.status).toBe(0)
+        expect(result.stdout).toContain("\n# %%\nend\n")
+        expect(result.stdout).toContain("#\\literal\nraw end\n")
+        expect(result.stderr).not.toContain("SyntaxWarning")
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it("parses markers inside multiline code strings as content rather than cell boundaries", () => {
+    const parsed = parsePercentNotebook(
+      '# %%\nx = """\n# %%\n#\\already\nend"""\ny = 2\n# %%\nz = 3\n'
+    )
+    expect(parsed).toEqual([
+      {
+        cell_type: "code",
+        source: 'x = """\n# %%\n#\\already\nend"""\ny = 2'
+      },
+      { cell_type: "code", source: "z = 3" }
+    ])
   })
 
   it("keeps plain style compatible", () => {
