@@ -156,6 +156,7 @@ export interface PermissionRequest {
 }
 
 export interface PermissionServiceShape {
+  readonly signal?: AbortSignal | undefined
   readonly ask: (req: PermissionRequest) => Effect.Effect<void, PermissionDeniedError>
   readonly aliases: (
     filePath: string
@@ -172,6 +173,7 @@ const build = (
 ): PermissionServiceShape => {
   const sink = options.warningSink
   return {
+    signal: ctx.abort,
     aliases: (filePath) =>
       Effect.promise(() =>
         permissionAliases(filePath, [ctx.directory, ctx.worktree], {

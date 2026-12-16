@@ -152,4 +152,41 @@ describe("a cancellation during the permission prompt never writes", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("still cancels export when the signal comes from the permission and file services", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-export-service-signal-"))
+    const file = path.join(dir, "n.ipynb")
+    const output = path.join(dir, "out.md")
+    fs.writeFileSync(file, notebook)
+    fs.writeFileSync(output, "ORIGINAL EXPORT\n")
+    const { context, controller } = cancellingContext(dir)
+    try {
+      const pathSvc = makePathService({
+        directory: dir,
+        worktree: dir,
+        platform: process.platform
+      })
+      const fileSvc = makeNotebookFileService({
+        worktree: dir,
+        signal: context.abort
+      })
+      const permSvc = makePermissionService(context)
+      const exportSvc = makeExportImpl(pathSvc, fileSvc, permSvc)
+      const exit = await Effect.runPromiseExit(
+        exportSvc.export(file, {
+          format: "markdown",
+          includeOutputs: false,
+          includeErrors: true,
+          outputPath: output,
+          maxExportChars: 60_000
+        })
+      )
+      expect(controller.signal.aborted).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      expect(fs.readFileSync(output, "utf8")).toBe("ORIGINAL EXPORT\n")
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

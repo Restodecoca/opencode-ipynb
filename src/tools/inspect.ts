@@ -160,6 +160,7 @@ export const ipynbInspectTool = tool({
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
       const readPath = await assertReadPermission(context, input.filePath)
+      context.abort.throwIfAborted()
       if (
         input.checkMissingPackages === true &&
         services.pythonPathError !== undefined
@@ -202,6 +203,7 @@ export const ipynbInspectTool = tool({
             cause: err
           })
         }
+        context.abort.throwIfAborted()
       }
       const result = await runToolEffect(
         run(services, { ...input, filePath: readPath }, context.abort, context.warningSink)

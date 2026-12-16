@@ -29,6 +29,7 @@ export interface NotebookFileServiceOptions {
 }
 
 export interface NotebookFileServiceShape {
+  readonly signal?: AbortSignal | undefined
   readonly read: (
     filePath: string
   ) => Effect.Effect<
@@ -113,6 +114,7 @@ const buildFileService = (
   })
 
   return {
+    signal: abortSignal,
     read: (filePath) =>
       Effect.gen(function* () {
         const text = yield* readText(filePath)

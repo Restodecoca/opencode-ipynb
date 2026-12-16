@@ -221,7 +221,8 @@ const makeExportImpl = (
 ): NotebookExportServiceShape => ({
   export: (filePath, options) =>
     Effect.gen(function* () {
-      yield* assertNotAborted(signal, filePath)
+      const effectiveSignal = signal ?? permSvc.signal ?? fileSvc.signal
+      yield* assertNotAborted(effectiveSignal, filePath)
       if (options.style !== undefined && options.format !== "python") {
         return yield* new NotebookValidationError({
           message: "style is only supported for python exports",
@@ -438,10 +439,10 @@ const makeExportImpl = (
             length: rendered.length
           }
         })
-        yield* assertNotAborted(signal, abs)
+        yield* assertNotAborted(effectiveSignal, abs)
         yield* pathSvc.writeFileSafe(writeTarget, rendered, {
           noFollowFinal: true,
-          ...(signal === undefined ? {} : { signal })
+          ...(effectiveSignal === undefined ? {} : { signal: effectiveSignal })
         })
         finalRendered = rendered
         writtenTo = pathSvc.toDisplay(outAbs)
