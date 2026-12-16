@@ -22,7 +22,7 @@ export const makeClearOutputs = (
         .withFileLock(
           pinned,
           Effect.gen(function* () {
-            const snapshot = yield* fileSvc.readWithText(pinned)
+            const snapshot = yield* fileSvc.readWithText(abs)
             const notebook = snapshot.notebook
             const revision = contentHash(snapshot.text)
             if (cellIndex < 0 || cellIndex >= notebook.cells.length) {
@@ -112,7 +112,7 @@ trusted: true
         .withFileLock(
           pinned,
           Effect.gen(function* () {
-            const snapshot = yield* fileSvc.readWithText(pinned)
+            const snapshot = yield* fileSvc.readWithText(abs)
             const notebook = snapshot.notebook
             const revision = contentHash(snapshot.text)
             let cleared = 0

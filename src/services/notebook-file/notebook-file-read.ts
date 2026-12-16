@@ -1,4 +1,5 @@
 import { constants as fsConstants, promises as fsp } from "node:fs"
+import * as path from "node:path"
 import { Effect } from "effect"
 import {
   NotebookNotFoundError,
@@ -13,6 +14,7 @@ import { realpathOrUndefined, realpathWithRetry } from "../../utils/fs/realpath.
 import {
   consumeReadIdentity,
   identitiesMatch,
+  identitiesMatchForRead,
   identityIsUsable,
   type ReadIdentity
 } from "../../utils/fs/read-identity.js"
@@ -27,6 +29,14 @@ export const reportLockFailure = (
 }
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+const samePath = (left: string, right: string): boolean => {
+  const a = path.resolve(left)
+  const b = path.resolve(right)
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b
+}
 
 export type BoundedRead =
   | { readonly kind: "read"; readonly text: string }
@@ -286,12 +296,18 @@ export const makeNotebookReadText = (options: {
               })
             }
             const expectedIdentity =
-              consumeReadIdentity(target, scope) ??
+              consumeReadIdentity(filePath, scope) ??
               consumeReadIdentity(openedReal, scope) ??
-              consumeReadIdentity(filePath, scope)
+              consumeReadIdentity(target, scope)
+            const sameApprovedPath =
+              samePath(filePath, target) || samePath(filePath, openedReal)
             if (
               expectedIdentity !== undefined &&
-              !identitiesMatch(expectedIdentity, openedIdentity)
+              !identitiesMatchForRead(
+                expectedIdentity,
+                openedIdentity,
+                sameApprovedPath
+              )
             ) {
               throw new NotebookValidationError({
                 message: "notebook changed after the read was approved",

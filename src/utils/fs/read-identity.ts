@@ -24,16 +24,35 @@ const isZero = (value: IdentityValue): boolean => componentKey(value) === "0"
 export const identityIsUsable = (identity: ReadIdentity): boolean =>
   !isZero(identity.ino)
 
+export const deviceIdsMatch = (
+  expected: ReadIdentity,
+  actual: ReadIdentity
+): boolean =>
+  isZero(expected.dev) ||
+  isZero(actual.dev) ||
+  componentKey(expected.dev) === componentKey(actual.dev)
+
 export const identitiesMatch = (
   expected: ReadIdentity,
   actual: ReadIdentity
 ): boolean => {
   if (!identityIsUsable(expected) || !identityIsUsable(actual)) return false
   if (componentKey(expected.ino) !== componentKey(actual.ino)) return false
-  if (!isZero(expected.dev) && !isZero(actual.dev)) {
-    return componentKey(expected.dev) === componentKey(actual.dev)
+  return deviceIdsMatch(expected, actual)
+}
+
+export const identitiesMatchForRead = (
+  expected: ReadIdentity,
+  actual: ReadIdentity,
+  sameApprovedPath: boolean
+): boolean => {
+  const expectedUsable = identityIsUsable(expected)
+  const actualUsable = identityIsUsable(actual)
+  if (expectedUsable && actualUsable) {
+    return identitiesMatch(expected, actual)
   }
-  return true
+  if (expectedUsable !== actualUsable) return false
+  return sameApprovedPath && deviceIdsMatch(expected, actual)
 }
 
 const identitiesFor = (scope?: object): Map<string, ReadIdentity> => {

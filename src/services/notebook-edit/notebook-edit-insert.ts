@@ -30,7 +30,7 @@ import type { CellType, InsertCellError, InsertResult } from "./NotebookEditServ
         .withFileLock(
           pinned,
           Effect.gen(function* () {
-            const snapshot = yield* fileSvc.readWithText(pinned)
+            const snapshot = yield* fileSvc.readWithText(abs)
             const notebook = snapshot.notebook
             const revision = contentHash(snapshot.text)
             const total = notebook.cells.length

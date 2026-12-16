@@ -4,6 +4,8 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
+import { ipynbReadTool } from "../../src/tools/read.js"
+import type { ToolContext } from "../../src/tool.js"
 
 const fsp = fs.promises
 
@@ -99,6 +101,83 @@ describe.skipIf(process.platform === "win32")("zero inode filesystems", () => {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(outside, { recursive: true, force: true })
     }
+    }
+  )
+
+  it.skipIf(process.platform !== "linux")(
+    "reads a zero-identity file approved by the read permission gate",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-zero-permission-"))
+      const file = path.join(dir, "n.ipynb")
+      fs.writeFileSync(file, notebook("secret = 1"))
+      const originalStat = fsp.stat
+      const originalOpen = fsp.open
+      const zeroStat = <T extends object>(stat: T): T =>
+        Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
+          dev: 0,
+          ino: 0,
+          devBig: 0n,
+          inoBig: 0n
+        })
+      const statSpy = spyOn(fsp, "stat").mockImplementation((async (
+        target: fs.PathLike,
+        ...rest: unknown[]
+      ) => {
+        const value = await (originalStat as any)(target, ...rest)
+        if (path.resolve(String(target)) === path.resolve(file)) {
+          return zeroStat(value)
+        }
+        return value
+      }) as any)
+      const openSpy = spyOn(fsp, "open").mockImplementation((async (
+        target: fs.PathLike,
+        ...rest: unknown[]
+      ) => {
+        const handle = await (originalOpen as any)(target, ...rest)
+        if (path.resolve(String(target)) !== path.resolve(file)) return handle
+        const wrapped = Object.create(handle) as fs.promises.FileHandle
+        Object.defineProperty(wrapped, "stat", {
+          value: async (options?: unknown) =>
+            zeroStat(await handle.stat(options as never))
+        })
+        Object.defineProperty(wrapped, "read", {
+          value: handle.read.bind(handle)
+        })
+        Object.defineProperty(wrapped, "close", {
+          value: handle.close.bind(handle)
+        })
+        return wrapped
+      }) as any)
+      const context = {
+        sessionID: "t",
+        messageID: "t",
+        agent: "t",
+        directory: dir,
+        worktree: dir,
+        abort: new AbortController().signal,
+        pluginScope: {},
+        metadata: () => {},
+        ask: async () => {}
+      } as unknown as ToolContext
+      try {
+        const result = (await ipynbReadTool.execute(
+          {
+            filePath: file,
+            cellIndex: 0,
+            includeOutputs: false,
+            includeErrors: true,
+            includeMetadata: false,
+            includeImages: false,
+            maxSourceChars: 12_000
+          },
+          context
+        )) as { output?: string }
+        expect(result.output).toContain("secret = 1")
+      } finally {
+        statSpy.mockRestore()
+        openSpy.mockRestore()
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
     }
   )
 })

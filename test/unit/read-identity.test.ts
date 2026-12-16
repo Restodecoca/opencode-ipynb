@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test"
 import {
   clearReadIdentities,
   consumeReadIdentity,
+  deviceIdsMatch,
   identitiesMatch,
+  identitiesMatchForRead,
   identityIsUsable,
   recordReadIdentity
 } from "../../src/utils/fs/read-identity.js"
@@ -21,6 +23,20 @@ describe("read identities", () => {
     expect(identitiesMatch({ dev: 0, ino: 5n }, { dev: 0, ino: 5n })).toBe(true)
     expect(identitiesMatch({ dev: 0, ino: 5n }, { dev: 0, ino: 6n })).toBe(false)
     expect(identitiesMatch({ dev: 1, ino: 5n }, { dev: 2, ino: 5n })).toBe(false)
+  })
+
+  it("accepts matching zero-inode identities only at the same approved path", () => {
+    const zeroIno = { dev: 5n, ino: 0n }
+    expect(identityIsUsable(zeroIno)).toBe(false)
+    expect(deviceIdsMatch({ dev: 5n, ino: 0n }, { dev: 5n, ino: 7n })).toBe(true)
+    expect(deviceIdsMatch({ dev: 5n, ino: 0n }, { dev: 6n, ino: 7n })).toBe(false)
+    expect(identitiesMatchForRead(zeroIno, { dev: 5n, ino: 0n }, true)).toBe(true)
+    expect(identitiesMatchForRead(zeroIno, { dev: 5n, ino: 0n }, false)).toBe(false)
+    expect(identitiesMatchForRead(zeroIno, { dev: 5n, ino: 8n }, true)).toBe(false)
+    expect(identitiesMatchForRead({ dev: 5n, ino: 8n }, zeroIno, true)).toBe(false)
+    expect(
+      identitiesMatchForRead({ dev: 5n, ino: 8n }, { dev: 5n, ino: 9n }, true)
+    ).toBe(false)
   })
 
   it("preserves full bigint file identities beyond 2^53", () => {

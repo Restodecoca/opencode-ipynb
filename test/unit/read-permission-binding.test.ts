@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { ipynbEditTool } from "../../src/tools/edit.js"
+import { ipynbCellDeleteTool } from "../../src/tools/cell_delete.js"
 import { ipynbReadTool } from "../../src/tools/read.js"
 import { ipynbOutputsTool } from "../../src/tools/outputs.js"
 import { ipynbRunTool } from "../../src/tools/run.js"
@@ -144,6 +145,35 @@ describe("read permission is bound to the approved canonical file", () => {
         expect(rendered).toContain("changed after the read was approved")
         expect(rendered).not.toContain(SECRET)
         expect(rendered).not.toContain("SECRET")
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
+    "rejects a pinned write when the approved path becomes a symlink during the read prompt",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-pinned-"))
+      const approved = path.join(dir, "approved.ipynb")
+      const secret = path.join(dir, "secret.ipynb")
+      fs.writeFileSync(approved, makeNotebook("approved = 1"))
+      const secretText = makeNotebook("SECRET_DELETE_PREVIEW_XYZ")
+      fs.writeFileSync(secret, secretText)
+      const asks: Array<{ permission: string; patterns: string[] }> = []
+      try {
+        const result = await ipynbCellDeleteTool.execute(
+          { filePath: approved, cellIndex: 0 },
+          context(dir, asks, (permission) => {
+            if (permission !== "read") return
+            fs.rmSync(approved)
+            fs.symlinkSync(secret, approved)
+          })
+        )
+        const rendered = outputOf(result)
+        expect(rendered).toContain("changed after the read was approved")
+        expect(JSON.stringify(result)).not.toContain("SECRET_DELETE_PREVIEW_XYZ")
+        expect(fs.readFileSync(secret, "utf8")).toBe(secretText)
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
       }
