@@ -5,12 +5,18 @@ import { runArgsSchema } from "../../src/tools/run.js"
 import type { Plugin } from "@opencode/plugin"
 
 interface JsonSchema {
-  readonly anyOf?: ReadonlyArray<Record<string, unknown>>
+  readonly type?: string | ReadonlyArray<string>
+  readonly enum?: ReadonlyArray<unknown>
+  readonly anyOf?: ReadonlyArray<JsonSchema>
+  readonly not?: JsonSchema
   readonly required?: ReadonlyArray<string>
-  readonly properties?: Record<
-    string,
-    { readonly enum?: ReadonlyArray<string>; readonly type?: string }
-  >
+  readonly properties?: Record<string, JsonSchema>
+  readonly additionalProperties?: boolean | JsonSchema
+  readonly items?: JsonSchema
+  readonly minimum?: number
+  readonly maximum?: number
+  readonly exclusiveMinimum?: number
+  readonly exclusiveMaximum?: number
 }
 
 const schemaFor = (name: string): JsonSchema => {
@@ -26,50 +32,108 @@ const schemaFor = (name: string): JsonSchema => {
   return info.input as unknown as JsonSchema
 }
 
-const validates = (
-  schema: JsonSchema,
-  value: Record<string, unknown>
-): boolean => {
-  const branches = schema.anyOf
-  if (branches === undefined) return true
-  return branches.some((branch) => {
-    const required = (branch.required ?? []) as ReadonlyArray<string>
-    for (const key of required) {
-      if (!(key in value)) return false
-    }
-    const not = branch.not as
-      | { required?: ReadonlyArray<string>; anyOf?: ReadonlyArray<{ required?: ReadonlyArray<string> }> }
-      | undefined
-    if (not?.required !== undefined && not.required.every((key) => key in value)) {
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+const matchesType = (type: string, value: unknown): boolean => {
+  switch (type) {
+    case "object":
+      return isPlainObject(value)
+    case "array":
+      return Array.isArray(value)
+    case "string":
+      return typeof value === "string"
+    case "boolean":
+      return typeof value === "boolean"
+    case "null":
+      return value === null
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value)
+    default:
+      return true
+  }
+}
+
+const validates = (schema: JsonSchema, value: unknown): boolean => {
+  if (schema.not !== undefined && validates(schema.not, value)) return false
+  if (
+    schema.anyOf !== undefined &&
+    !schema.anyOf.some((branch) => validates(branch, value))
+  ) {
+    return false
+  }
+  if (schema.type !== undefined) {
+    const types = typeof schema.type === "string" ? [schema.type] : schema.type
+    if (!types.some((type) => matchesType(type, value))) return false
+  }
+  if (
+    schema.enum !== undefined &&
+    !schema.enum.some((entry) => entry === value)
+  ) {
+    return false
+  }
+  if (typeof value === "number") {
+    if (schema.minimum !== undefined && value < schema.minimum) return false
+    if (schema.maximum !== undefined && value > schema.maximum) return false
+    if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) {
       return false
     }
-    if (not?.anyOf !== undefined) {
-      const excluded = not.anyOf.some((inner) =>
-        (inner.required ?? []).every((key) => key in value)
-      )
-      if (excluded) return false
+    if (schema.exclusiveMaximum !== undefined && value >= schema.exclusiveMaximum) {
+      return false
     }
-    const properties = branch.properties as
-      | Record<string, { enum?: ReadonlyArray<string>; type?: string }>
-      | undefined
-    if (properties !== undefined) {
-      for (const [key, constraint] of Object.entries(properties)) {
-        if (key in value) {
-          if (
-            constraint.enum !== undefined &&
-            !constraint.enum.includes(String(value[key]))
-          ) {
-            return false
-          }
-          if (constraint.type === "null" && value[key] !== null) return false
+  }
+  const items = schema.items
+  if (Array.isArray(value) && items !== undefined) {
+    if (!value.every((entry) => validates(items, entry))) return false
+  }
+  if (isPlainObject(value)) {
+    for (const key of schema.required ?? []) {
+      if (!Object.hasOwn(value, key)) return false
+    }
+    const properties = schema.properties ?? {}
+    for (const [key, propertySchema] of Object.entries(properties)) {
+      if (Object.hasOwn(value, key) && !validates(propertySchema, value[key])) {
+        return false
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!Object.hasOwn(properties, key)) return false
+      }
+    } else if (
+      schema.additionalProperties !== undefined &&
+      typeof schema.additionalProperties !== "boolean"
+    ) {
+      for (const key of Object.keys(value)) {
+        if (
+          !Object.hasOwn(properties, key) &&
+          !validates(schema.additionalProperties, value[key])
+        ) {
+          return false
         }
       }
     }
-    return true
-  })
+  }
+  return true
 }
 
 describe("generated schema expresses the runtime requirements", () => {
+  it("enforces top-level required, type, bounds, enum, and additionalProperties constraints", () => {
+    const schema = schemaFor("ipynb_run")
+    expect(validates(schema, { mode: "all" })).toBe(false)
+    expect(validates(schema, { filePath: 7, mode: "all" })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "bogus" })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", extra: true })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "all", cellIndex: -1 })).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 1.5 })).toBe(false)
+    expect(
+      validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0, start: 0 })
+    ).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb", mode: "cell", cellIndex: 0 })).toBe(true)
+  })
+
   it("requires a cell or range selection for ipynb_read", () => {
     const schema = schemaFor("ipynb_read")
     expect(validates(schema, { filePath: "n.ipynb" })).toBe(false)
@@ -217,5 +281,8 @@ describe("generated schema expresses the runtime requirements", () => {
   it("leaves tools without conditional requirements unchanged", () => {
     const schema = schemaFor("ipynb_inspect")
     expect(schema.anyOf).toBeUndefined()
+    expect(validates(schema, {})).toBe(false)
+    expect(validates(schema, { filePath: "n.ipynb" })).toBe(true)
+    expect(validates(schema, { filePath: "n.ipynb", extra: true })).toBe(false)
   })
 })
