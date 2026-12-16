@@ -45,8 +45,20 @@ describe("package and runtime documentation contract", () => {
       expect(readme).toContain(fixture)
     }
     const changelog = read("CHANGELOG.md")
-    expect(changelog).not.toContain("retries up to three times")
-    expect(changelog).not.toContain("greps `dist/index.js`")
+    const threeOneStart = changelog.indexOf("## 3.1.0")
+    expect(threeOneStart).toBeGreaterThan(0)
+    const currentChangelog = changelog.slice(0, threeOneStart)
+    expect(currentChangelog).not.toContain("retries up to three times")
+    expect(currentChangelog).not.toContain("greps `dist/index.js`")
+    expect(currentChangelog).toContain("once without retries")
+    expect(currentChangelog).toContain("without grepping `dist/index.js`")
+    const threeZeroStart = changelog.indexOf("## 3.0.0")
+    const twoZeroStart = changelog.indexOf("## 2.0.0")
+    expect(threeZeroStart).toBeGreaterThan(threeOneStart)
+    expect(twoZeroStart).toBeGreaterThan(threeZeroStart)
+    const historicalChangelog = changelog.slice(threeZeroStart, twoZeroStart)
+    expect(historicalChangelog).toContain("retries up to three times")
+    expect(historicalChangelog).toContain("greps `dist/index.js`")
     const assurance = read("docs/assurance.md")
     const serializationRow =
       assurance.split("\n").find((line) => line.startsWith("| Write serialization |")) ??

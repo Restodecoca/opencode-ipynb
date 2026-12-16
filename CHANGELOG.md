@@ -558,12 +558,11 @@ first so it is easy to find.
 
 - The silence guard also matches `.catch(() => identifier)` forms; every
   deliberately silent site is inventoried in `docs/contributing.md`.
-- `prepack` verifies the packed file set (`server.js`,
-  `python/ipynb_runner.py`, docs) and runs the tarball smoke test, so a stale
-  or incomplete package cannot ship.
-- CI runs the test job once (`bun test --coverage`), annotates failing tests,
-  and uploads the coverage report and `test-run.log` as one artifact; Windows
-  and macOS jobs run the suite.
+- `prepack` now verifies the packed file set (`server.js`,
+  `python/ipynb_runner.py`, docs) and greps `dist/index.js` for strings from the
+  current sources, so a stale or incomplete package cannot ship.
+- CI: the test job retries up to three times, annotates every failing test and
+  uploads every attempt's log; Windows and macOS jobs run the suite.
 - The LSP materialized sidecar is not rewritten when its content is unchanged,
   preserving its mtime. The diagnostics temp file is still rewritten per call.
 
