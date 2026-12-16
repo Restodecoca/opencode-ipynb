@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { pathToFileURL } from "node:url"
 import {
   buildNotebookDocument,
   buildNotebookDocumentOpenParams,
@@ -197,7 +198,7 @@ describe("LSP notebookDocument synchronization", () => {
       { id: "second", cell_type: "code", source: "y = 2" }
     ]
   } as unknown as NotebookRaw
-  const notebookUri = "file:///tmp/notebook.ipynb"
+  const notebookUri = pathToFileURL("/tmp/notebook.ipynb").href
   const introUri = `${notebookUri}#cell-id=intro`
   const firstUri = `${notebookUri}#cell-id=first`
   const rawUri = `${notebookUri}#cell-id=raw`
