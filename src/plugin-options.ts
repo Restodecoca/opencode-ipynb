@@ -117,7 +117,7 @@ export const resolvePythonPath = (
 ): string | undefined => {
   const env = process.env.OPENCODE_IPYNB_PYTHON
   const value =
-    env !== undefined && env.length > 0 ? env : options.pythonPath
+    env !== undefined && env.trim().length > 0 ? env : options.pythonPath
   if (value === undefined || value.trim().length === 0) return undefined
   const trimmed = value.trim()
   if (!path.isAbsolute(trimmed) && /[\\/]/.test(trimmed)) {

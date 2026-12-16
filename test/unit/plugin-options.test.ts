@@ -190,6 +190,12 @@ describe("resolvePythonPath", () => {
     delete process.env.OPENCODE_IPYNB_PYTHON
     expect(resolvePythonPath({ pythonPath: otherReal })).toBe(otherReal)
   })
+
+  it("treats a whitespace-only env var as unset and falls back to the option", () => {
+    process.env.OPENCODE_IPYNB_PYTHON = "   "
+    expect(resolvePythonPath({ pythonPath: otherReal })).toBe(otherReal)
+    expect(resolvePythonPath({})).toBeUndefined()
+  })
 })
 
 describe("PathService with allowOutsideWorktree", () => {

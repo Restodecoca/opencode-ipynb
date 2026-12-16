@@ -94,4 +94,67 @@ describe("ipynb_doctor interpreter source", () => {
     },
     20_000
   )
+
+  it.skipIf(python3 === null)(
+    "does not report env when OPENCODE_IPYNB_PYTHON is whitespace-only",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-blank-"))
+      const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+      const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
+      process.env.OPENCODE_IPYNB_OPTIONS = JSON.stringify({ pythonPath: "python3" })
+      process.env.OPENCODE_IPYNB_PYTHON = "   "
+      try {
+        const result = await ipynbDoctorTool.execute(
+          { includeSuggestions: true },
+          context(dir)
+        )
+        const output = typeof result === "string" ? result : result.output
+        expect(output).not.toContain("source: env")
+        expect(output).toContain("source: options")
+        if (typeof result !== "string") {
+          expect(result.metadata?.selected).toMatchObject({ from: "options" })
+        }
+      } finally {
+        if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+        else process.env.OPENCODE_IPYNB_PYTHON = previousPython
+        if (previousOptions === undefined) delete process.env.OPENCODE_IPYNB_OPTIONS
+        else process.env.OPENCODE_IPYNB_OPTIONS = previousOptions
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    20_000
+  )
+
+  it.skipIf(python3 === null)(
+    "falls back to PATH when OPENCODE_IPYNB_PYTHON is whitespace-only with no option",
+    async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-source-blank-path-"))
+      const previousPython = process.env.OPENCODE_IPYNB_PYTHON
+      const previousOptions = process.env.OPENCODE_IPYNB_OPTIONS
+      delete process.env.OPENCODE_IPYNB_OPTIONS
+      process.env.OPENCODE_IPYNB_PYTHON = "   "
+      try {
+        const result = await ipynbDoctorTool.execute(
+          { includeSuggestions: true },
+          context(dir)
+        )
+        const output = typeof result === "string" ? result : result.output
+        expect(output).not.toContain("source: env")
+        expect(output).toMatch(/source: path-python3?/)
+        if (typeof result !== "string") {
+          const selected = result.metadata?.selected as
+            | { from?: string }
+            | undefined
+          expect(selected?.from).not.toBe("env")
+        }
+      } finally {
+        if (previousPython === undefined) delete process.env.OPENCODE_IPYNB_PYTHON
+        else process.env.OPENCODE_IPYNB_PYTHON = previousPython
+        if (previousOptions === undefined) delete process.env.OPENCODE_IPYNB_OPTIONS
+        else process.env.OPENCODE_IPYNB_OPTIONS = previousOptions
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    20_000
+  )
 })
