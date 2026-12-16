@@ -57,6 +57,25 @@ describe("truncateText", () => {
     expect(truncateText("hello", 0)).toBe("")
     expect(truncateText("hello", -1)).toBe("")
   })
+
+  it("never leaks original content when the hint exceeds a tiny budget", () => {
+    const secret = "SECRET_TOKEN_VALUE" + "z".repeat(200)
+    for (const budget of [1, 10, 20, 40]) {
+      const result = truncateText(secret, budget) ?? ""
+      expect(result).not.toContain("SECRET_TOKEN_VALUE")
+      expect(result).not.toContain(secret.slice(0, 5))
+      expect(result).toContain("maxOutputChars")
+    }
+  })
+
+  it("truncates by code points without producing lone surrogates", () => {
+    for (const budget of [1, 2, 3, 48, 55, 60]) {
+      const result = truncateText("😀".repeat(100), budget) ?? ""
+      expect(result.isWellFormed()).toBe(true)
+      expect(result).not.toContain("\ud83d\n")
+      expect(result.length % 2 === 0 || result.includes("\n")).toBe(true)
+    }
+  })
 })
 
 describe("truncateTraceback", () => {
@@ -124,8 +143,9 @@ describe("truncateCellSummary", () => {
       ]
     })
     const out = truncateCellSummary(summary, 50)
-    expect(cellSummaryChars(out)).toBeLessThanOrEqual(50)
-    expect(out.errors?.[0]?.traceback.join("").length ?? 0).toBeLessThanOrEqual(50)
+    const traceback = out.errors?.[0]?.traceback.join("") ?? ""
+    expect(traceback).toContain("truncated")
+    expect(traceback).not.toContain("frame")
   })
 
 
@@ -289,5 +309,39 @@ describe("truncateRunResponse per-cell budget", () => {
       expect(stdout).toContain("truncated")
     }
     expect(out.outputs[39]?.stdout).not.toBe("")
+  })
+
+  it("does not collapse outputs to one character for large cell counts", () => {
+    for (const count of [600, 700, 1000]) {
+      const outputs = Array.from({ length: count }, (_, index) =>
+        makeSummary({ cellIndex: index, stdout: `cell-${index}:` + "x".repeat(500) })
+      )
+      const out = truncateRunResponse(makeResponse({ outputs }), 6_000)
+      expect(out.outputs).toHaveLength(count)
+      for (const [index, summary] of out.outputs.entries()) {
+        const stdout = summary.stdout ?? ""
+        expect(stdout).toContain(`cell-${index}:`)
+        expect(stdout).toContain("truncated")
+        expect(stdout).not.toBe("c")
+      }
+    }
+  })
+
+  it("does not collapse outputs for small maxOutputChars budgets", () => {
+    for (const budget of [1, 25, 100, 200]) {
+      const outputs = [
+        makeSummary({ cellIndex: 0, stdout: "cell-0:SECRET_TOKEN" + "x".repeat(500) }),
+        makeSummary({ cellIndex: 1, stdout: "cell-1:SECRET_TOKEN" + "x".repeat(500) })
+      ]
+      const out = truncateRunResponse(makeResponse({ outputs }), budget)
+      for (const [index, summary] of out.outputs.entries()) {
+        const stdout = summary.stdout ?? ""
+        expect(stdout).not.toBe("")
+        expect(stdout).not.toBe("c")
+        expect(stdout).toContain("truncated")
+        expect(stdout.length).toBeGreaterThan(1)
+        expect(index).toBeLessThan(2)
+      }
+    }
   })
 })

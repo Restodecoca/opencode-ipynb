@@ -1,6 +1,7 @@
-import { formatHint, type TruncationHintKey } from "../../utils/i18n.js"
+import type { TruncationHintKey } from "../../utils/i18n.js"
 import type { CellExecutionSummary, RunResponse } from "../../domain/execution.js"
 import { MAX_RUN_RESPONSE_CHARS } from "../../utils/limits.js"
+import { codePointLength, sliceCodePoints, truncate } from "../../utils/truncate.js"
 
 export const truncateText = (
   text: string | undefined,
@@ -10,38 +11,34 @@ export const truncateText = (
 ): string | undefined => {
   if (text === undefined) return undefined
   if (maxChars <= 0) return ""
-  if (text.length <= maxChars) return text
-  const suffix = "\n" + formatHint(
-    hintKey,
-    { paramName: "maxOutputChars", maxChars },
-    locale
-  )
-  if (suffix.length >= maxChars) return text.slice(0, maxChars)
-  const budget = Math.max(0, maxChars - suffix.length)
-  return text.slice(0, budget) + suffix
+  return truncate(text, maxChars, {
+    key: hintKey,
+    paramName: "maxOutputChars",
+    ...(locale === undefined ? {} : { locale })
+  }).text
 }
 
 export const truncateTraceback = (tb: ReadonlyArray<string>, maxChars: number): ReadonlyArray<string> => {
   const joined = tb.join("\n")
-  if (joined.length <= maxChars) return tb
+  if (codePointLength(joined) <= maxChars) return tb
   const truncated = truncateText(joined, maxChars) ?? ""
   return [truncated]
 }
 
 export const cellSummaryChars = (summary: CellExecutionSummary): number =>
-  (summary.stdout?.length ?? 0) +
-  (summary.stderr?.length ?? 0) +
-  (summary.resultPreview?.length ?? 0) +
+  codePointLength(summary.stdout ?? "") +
+  codePointLength(summary.stderr ?? "") +
+  codePointLength(summary.resultPreview ?? "") +
   (summary.errors?.reduce(
     (total, err) =>
       total +
-      err.ename.length +
-      err.evalue.length +
-      err.traceback.reduce((sum, line) => sum + line.length, 0),
+      codePointLength(err.ename) +
+      codePointLength(err.evalue) +
+      err.traceback.reduce((sum, line) => sum + codePointLength(line), 0),
     0
   ) ?? 0) +
   (summary.displayData?.reduce(
-    (total, item) => total + item.mime.length + 24,
+    (total, item) => total + codePointLength(item.mime) + 24,
     0
   ) ?? 0)
 
@@ -52,7 +49,7 @@ export const truncateCellSummary = (
   let remaining = Math.max(0, maxOutputChars)
   const take = (text: string | undefined): string | undefined => {
     const value = truncateText(text, remaining, undefined, "output")
-    remaining = Math.max(0, remaining - (value?.length ?? 0))
+    remaining = Math.max(0, remaining - codePointLength(value ?? ""))
     return value
   }
   const stdout = take(summary.stdout)
@@ -64,7 +61,7 @@ export const truncateCellSummary = (
     const traceback = [...truncateTraceback(err.traceback, remaining)]
     remaining = Math.max(
       0,
-      remaining - traceback.reduce((sum, line) => sum + line.length, 0)
+      remaining - traceback.reduce((sum, line) => sum + codePointLength(line), 0)
     )
     return { ename, evalue, traceback }
   })
@@ -75,8 +72,8 @@ export const truncateCellSummary = (
       : summary.displayData.slice(0, maxDisplayItems).map((item) => {
           const mime =
             take(
-              item.mime.length > 200
-                ? `${item.mime.slice(0, 200)}... (truncated)`
+              codePointLength(item.mime) > 200
+                ? `${sliceCodePoints(item.mime, 200)}... (truncated)`
                 : item.mime
             ) ?? ""
           remaining = Math.max(0, remaining - 24)
@@ -101,15 +98,20 @@ export const truncateRunResponse = (
 ): RunResponse => {
   const summaries = response.outputs.slice(0, 1_000)
   const perSummaryReserve = 200
+  const summaryCount = Math.max(1, summaries.length)
   const totalBudget = Math.min(
     MAX_RUN_RESPONSE_CHARS,
-    Math.max(0, maxOutputChars) * Math.max(1, summaries.length)
+    Math.max(0, maxOutputChars) * summaryCount
+  )
+  const metadataReserve = Math.min(
+    perSummaryReserve * summaries.length,
+    Math.floor(totalBudget / 4)
   )
   const available = Math.max(
     summaries.length,
-    totalBudget - perSummaryReserve * summaries.length
+    totalBudget - metadataReserve
   )
-  const fairShare = Math.max(1, Math.floor(available / Math.max(1, summaries.length)))
+  const fairShare = Math.max(1, Math.floor(available / summaryCount))
   let remaining = available
   const outputs = summaries.map((summary, index) => {
     const cellsLeft = Math.max(1, summaries.length - index)
@@ -125,9 +127,9 @@ export const truncateRunResponse = (
   let error: RunResponse["error"] | undefined
   if (response.error !== undefined) {
     const ename = truncateText(response.error.ename, errorBudget) ?? "Error"
-    errorBudget = Math.max(0, errorBudget - ename.length)
+    errorBudget = Math.max(0, errorBudget - codePointLength(ename))
     const evalue = truncateText(response.error.evalue, errorBudget) ?? ""
-    errorBudget = Math.max(0, errorBudget - evalue.length)
+    errorBudget = Math.max(0, errorBudget - codePointLength(evalue))
     const traceback = [...truncateTraceback(response.error.traceback, errorBudget)]
     error = {
       kind: response.error.kind,
