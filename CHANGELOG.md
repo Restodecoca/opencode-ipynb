@@ -125,10 +125,10 @@
 - Expanded mutation-testing coverage: Stryker now mutates ten deterministic
   TypeScript modules (`execution-order`, `paths`, `fs-errors`, JSON-patch
   failure/model/parse/equal/format, `truncate`, and `markdown-safe`) with
-  focused tests (1,036 mutants, 91.51% score, 75% break threshold), and mutmut
+  focused tests (1,040 mutants, 91.83% score, 75% break threshold), and mutmut
   now mutates six Python helper modules (`env`, `one_shot`, `outputs`,
   `protocol`, `serve_request`, and `validation`) with focused pytest tests
-  including error and boundary paths (1,779 mutants, 1,457 killed / 81.90%,
+  including error and boundary paths (1,784 mutants, 1,465 killed / 82.12%,
   no uncovered mutants, 75% gate); mutmut still reruns on dependency and
   helper-source changes, `test:mutation:python` clears the `mutants/` cache
   before runs, and `scripts/check-mutation.py` verifies every configured
