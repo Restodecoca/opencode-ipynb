@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { verifyThirdPartyNotices } from "../../scripts/third-party-notices.mjs"
 
 const root = path.resolve(__dirname, "..", "..")
 const read = (file: string): string => fs.readFileSync(path.join(root, file), "utf8")
@@ -125,14 +126,62 @@ describe("third-party notices", () => {
       expect(listed).toEqual(
         packages.map((pkg) => `${pkg.name}@${pkg.version} (${pkg.license})`)
       )
-      for (const pkg of packages) {
-        expect(notices).toContain(
-          `- \`${pkg.name}\` ${pkg.version} (${pkg.license})`
-        )
-        expect(notices).toContain(pkg.licenseText)
-      }
+      expect(verifyThirdPartyNotices(notices, packages)).toEqual([])
       expect(notices).not.toContain("node_modules/<package>")
       expect(notices).not.toContain("upstream repository")
+    },
+    20_000
+  )
+
+  it(
+    "binds each package version and SPDX identifier to its own license section",
+    async () => {
+      const packages = await bundledPackages()
+      const notices = read("THIRD_PARTY_NOTICES.md").replace(/\r\n/g, "\n")
+      expect(verifyThirdPartyNotices(notices, packages)).toEqual([])
+
+      const wrongHeader = notices.replace(
+        "## Bundled packages (29)",
+        "## Bundled packages (28)"
+      )
+      expect(wrongHeader).not.toBe(notices)
+      expect(
+        verifyThirdPartyNotices(wrongHeader, packages).join(" ")
+      ).toContain("header lists 28 packages")
+
+      const debug = packages.find((pkg) => pkg.name === "debug")
+      expect(debug).toBeDefined()
+      const debugReference = `- \`debug\` ${debug!.version} (${debug!.license})`
+      expect(notices).toContain(debugReference)
+
+      const wrongVersion = notices.replace(
+        debugReference,
+        `- \`debug\` 9.9.9 (${debug!.license})`
+      )
+      expect(
+        verifyThirdPartyNotices(wrongVersion, packages).join(" ")
+      ).toContain("unknown package debug")
+
+      const missingSection = notices.replace(`${debugReference}\n`, "")
+      expect(
+        verifyThirdPartyNotices(missingSection, packages).join(" ")
+      ).toContain("does not associate debug@")
+
+      const corruptedText = notices.replace(
+        debug!.licenseText,
+        debug!.licenseText.replace(
+          "Permission is hereby granted",
+          "Permission is denied"
+        )
+      )
+      expect(corruptedText).not.toBe(notices)
+      const withTextElsewhere = corruptedText.replace(
+        "# Third-party notices",
+        `# Third-party notices\n\n${debug!.licenseText}`
+      )
+      expect(
+        verifyThirdPartyNotices(withTextElsewhere, packages).join(" ")
+      ).toContain("does not match debug@")
     },
     20_000
   )
@@ -143,6 +192,7 @@ describe("third-party notices", () => {
     const prepack = read("scripts/prepack-check.ts")
     expect(prepack).toContain("verifyThirdPartyNotices")
     expect(prepack).toContain("bundledThirdPartyPackages")
+    expect(prepack).toContain("./third-party-notices.mjs")
     const smoke = read("scripts/tarball-smoke.mjs")
     expect(smoke).toContain("THIRD_PARTY_NOTICES.md")
     expect(smoke).toContain("installed THIRD_PARTY_NOTICES.md does not match")

@@ -8,6 +8,7 @@ import {
   hostNativeTag,
   verifyNativeFile
 } from "./native-binary.mjs"
+import { verifyThirdPartyNotices } from "./third-party-notices.mjs"
 
 const root = path.resolve(import.meta.dir, "..")
 
@@ -110,60 +111,6 @@ const bundledThirdPartyPackages = async () => {
       a.version.localeCompare(b.version) ||
       a.license.localeCompare(b.license)
   )
-}
-
-const verifyThirdPartyNotices = (
-  notices: string,
-  packages: ReadonlyArray<{
-    name: string
-    version: string
-    license: string
-    licenseText: string
-  }>
-): string[] => {
-  const failures: string[] = []
-  const normalizedNotices = notices.replace(/\r\n/g, "\n")
-  const inventory = /^## Bundled packages[^\n]*\n([\s\S]*?)^## License texts/m.exec(
-    normalizedNotices
-  )
-  if (inventory === null) {
-    return ["THIRD_PARTY_NOTICES.md is missing the Bundled packages section"]
-  }
-  const listed = [...inventory[1]!.matchAll(/^- `([^`]+)` (\S+) — (.+)$/gm)].map(
-    (match) => `${match[1]}@${match[2]} (${match[3]})`
-  )
-  const expected = packages.map(
-    (entry) => `${entry.name}@${entry.version} (${entry.license})`
-  )
-  const missing = expected.filter((entry) => !listed.includes(entry))
-  const extra = listed.filter((entry) => !expected.includes(entry))
-  if (missing.length > 0) {
-    failures.push(
-      `THIRD_PARTY_NOTICES.md is missing bundled packages: ${missing.join(", ")}`
-    )
-  }
-  if (extra.length > 0) {
-    failures.push(
-      `THIRD_PARTY_NOTICES.md lists packages that are not bundled: ${extra.join(", ")}`
-    )
-  }
-  if (new Set(listed).size !== listed.length) {
-    failures.push("THIRD_PARTY_NOTICES.md lists duplicate bundled packages")
-  }
-  for (const entry of packages) {
-    const reference = `- \`${entry.name}\` ${entry.version} (${entry.license})`
-    if (!normalizedNotices.includes(reference)) {
-      failures.push(
-        `THIRD_PARTY_NOTICES.md does not associate ${entry.name}@${entry.version} with its license text`
-      )
-    }
-    if (!normalizedNotices.includes(entry.licenseText)) {
-      failures.push(
-        `THIRD_PARTY_NOTICES.md is missing the license text for ${entry.name}@${entry.version}`
-      )
-    }
-  }
-  return failures
 }
 
 const helperDir = path.join(root, "python", "ipynb_helper")
