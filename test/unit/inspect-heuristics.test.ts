@@ -134,6 +134,46 @@ describe("analyzeReproducibility > non-deterministic patterns", () => {
     )
   })
 
+  it("does not flag random.seed when only np.random.seed is called", () => {
+    const notebook = buildNotebook([
+      codeCell("import numpy as np\nnp.random.seed(0)\nx = np.random.rand(3)")
+    ])
+    const warnings = analyzeReproducibility(notebook)
+    expect(warnings).not.toContain(
+      "cell 0: random.seed is called inside the notebook (deterministic only when re-executed in order)"
+    )
+  })
+
+  it("flags standalone random.seed in a cell that also calls np.random.seed", () => {
+    const notebook = buildNotebook([
+      codeCell(
+        "import random\nimport numpy as np\nrandom.seed(0)\nnp.random.seed(1)\nx = np.random.rand(3)"
+      )
+    ])
+    const warnings = analyzeReproducibility(notebook)
+    const seedWarnings = warnings.filter((warning) =>
+      warning.includes("random.seed is called inside the notebook")
+    )
+    expect(seedWarnings).toEqual([
+      "cell 0: random.seed is called inside the notebook (deterministic only when re-executed in order)"
+    ])
+    expect(warnings).not.toContain(
+      "cell 0: uses np.random without an explicit seed"
+    )
+  })
+
+  it("emits at most one random.seed warning per cell", () => {
+    const notebook = buildNotebook([
+      codeCell("import random\nrandom.seed(0)\nrandom.seed(1)")
+    ])
+    const warnings = analyzeReproducibility(notebook)
+    expect(
+      warnings.filter((warning) =>
+        warning.includes("random.seed is called inside the notebook")
+      )
+    ).toHaveLength(1)
+  })
+
   it("flags numpy.random with its own dedicated warning", () => {
     const notebook = buildNotebook([codeCell("import numpy\nx = numpy.random.rand(3)")])
     const warnings = analyzeReproducibility(notebook)

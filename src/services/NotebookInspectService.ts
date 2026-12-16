@@ -244,14 +244,13 @@ export const analyzeReproducibility = (notebook: NotebookRaw): ReadonlyArray<str
       }
     }
     const numpySeeded = /(?:np|numpy)\.random\.seed\s*\(/.test(source)
+    const standaloneRandomSeed = /(?<!\.)random\.seed\(/.test(source)
     for (const rule of NON_DETERMINISTIC_RULES) {
-      if (!source.includes(rule.pattern)) continue
-      if (
-        rule.pattern === "random.seed(" &&
-        /(?:np|numpy)\.random\.seed\s*\(/.test(source)
-      ) {
-        continue
-      }
+      const matched =
+        rule.pattern === "random.seed("
+          ? standaloneRandomSeed
+          : source.includes(rule.pattern)
+      if (!matched) continue
       if (
         (rule.pattern === "np.random" || rule.pattern === "numpy.random") &&
         numpySeeded
