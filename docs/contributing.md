@@ -185,9 +185,10 @@ read `process.env` for options inside tools/services.
   `json-patch-fuzz.test.ts`, `truncate.test.ts`, `i18n-hints.test.ts`, and
   `markdown-safe.test.ts`. Thresholds are `high: 90`, `low: 80`, `break: 75`;
   Stryker reports survivors with their location and diff; review them as
-  coverage gaps rather than assuming equivalence (the latest run's concrete
-  survivor cases are pinned by behavioral tests in
-  `test/unit/markdown-safe.test.ts`). Modules whose focused tests contain CPU-budget regression assertions
+  coverage gaps rather than assuming equivalence (the specifically reviewed
+  markdown-safe survivor cases are pinned by behavioral tests in
+  `test/unit/markdown-safe.test.ts`; other survivor locations remain visible
+  in the Stryker report for follow-up). Modules whose focused tests contain CPU-budget regression assertions
   (percent parsing/export and large JSON-patch performance cases) are not
   included because Stryker instrumentation inflates hot-loop CPU time past
   those budgets; `test/unit/json-patch-internals.test.ts` covers the

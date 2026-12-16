@@ -38,17 +38,69 @@ describe("release dependency policy", () => {
     expect(read("scripts/build-native.mjs")).not.toMatch(/npm_config_nodedir\s*:/)
   })
 
-  it("clears stale Python mutation cache and validates configured module metadata", () => {
+  it("clears stale Python mutation cache without swallowing deletion failures", () => {
     const pkg = JSON.parse(read("package.json")) as {
       scripts: Record<string, string>
     }
-    expect(pkg.scripts["test:mutation:python"]).toContain(
-      "shutil.rmtree('mutants', ignore_errors=True)"
+    const script = pkg.scripts["test:mutation:python"]
+    expect(script).toContain("pathlib.Path('mutants')")
+    expect(script).toContain("shutil.rmtree(p)")
+    expect(script).not.toContain("ignore_errors=True")
+  })
+
+  it("checks configured mutation-module metadata behaviorally", () => {
+    const pyproject = read("pyproject.toml")
+    const block = /only_mutate\s*=\s*\[(.*?)\]/s.exec(pyproject)
+    expect(block).not.toBeNull()
+    const modules = [...(block?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(
+      (match) => match[1]!
     )
-    const checker = read("scripts/check-mutation.py")
-    expect(checker).toContain("only_mutate")
-    expect(checker).toContain(".meta")
-    expect(checker).toContain("mutation metadata missing")
+    expect(modules.length).toBeGreaterThan(0)
+    const invoke = (setup: (dir: string, stats: string) => void) => {
+      const dir = temporaryRoot()
+      try {
+        const stats = path.join(dir, "mutmut-cicd-stats.json")
+        fs.writeFileSync(
+          stats,
+          JSON.stringify({ total: 10, killed: 10, survived: 0, no_tests: 0 })
+        )
+        setup(dir, stats)
+        return spawnSync(
+          python ?? "python3",
+          [path.join(root, "scripts", "check-mutation.py")],
+          {
+            cwd: root,
+            encoding: "utf8",
+            env: { ...process.env, MUTATION_STATS: stats }
+          }
+        )
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    const missing = invoke((dir) => {
+      fs.mkdirSync(path.join(dir, "python", "ipynb_helper"), { recursive: true })
+    })
+    expect(missing.status).not.toBe(0)
+    expect(String(missing.stderr)).toContain("mutation metadata missing")
+    expect(String(missing.stderr)).toContain(modules[0]!)
+    const empty = invoke((dir) => {
+      for (const module of modules) {
+        const target = path.join(dir, `${module}.meta`)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, "")
+      }
+    })
+    expect(empty.status).not.toBe(0)
+    expect(String(empty.stderr)).toContain(modules[0]!)
+    const present = invoke((dir) => {
+      for (const module of modules) {
+        const target = path.join(dir, `${module}.meta`)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, "{}")
+      }
+    })
+    expect(present.status).toBe(0)
   })
 
   it("derives the shipped helper file list from python/ipynb_helper/*.py", () => {
