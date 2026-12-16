@@ -4,6 +4,10 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { requirePythonExecutable } from "../helpers.js"
+import {
+  NATIVE_ADDON_EXPORTS,
+  verifyNativeAddonExports
+} from "../../scripts/native-exports.mjs"
 
 const root = path.resolve(__dirname, "..", "..")
 const bun = process.execPath
@@ -391,6 +395,74 @@ describe("native binary validation", () => {
     return Buffer.concat([header, x64, arm64])
   }
 
+  it("keeps the native export manifest identical to the C export table", () => {
+    const cSource = read("native/src/opencode_ipynb_native.c")
+    const init = /static napi_value init\([\s\S]*?napi_property_descriptor properties\[\] = \{([\s\S]*?)\n  \};/.exec(
+      cSource
+    )
+    expect(init).not.toBeNull()
+    const entries = [
+      ...init![1]!.matchAll(
+        /\{"([^"]+)", NULL, (js_[a-z0-9_]+), NULL, NULL, NULL, napi_default, NULL\}/g
+      )
+    ].map((match) => ({ name: match[1]!, handler: match[2]! }))
+    expect(entries.length).toBe(21)
+    expect(entries.map((entry) => entry.name)).toEqual([
+      ...NATIVE_ADDON_EXPORTS
+    ])
+    expect(new Set(NATIVE_ADDON_EXPORTS).size).toBe(
+      NATIVE_ADDON_EXPORTS.length
+    )
+    for (const entry of entries) {
+      expect(
+        cSource,
+        entry.handler
+      ).toContain(
+        `static napi_value ${entry.handler}(napi_env env, napi_callback_info info)`
+      )
+    }
+  })
+
+  it("checks every manifest export as a function at runtime", () => {
+    const complete = Object.fromEntries(
+      NATIVE_ADDON_EXPORTS.map((name) => [name, () => undefined])
+    )
+    expect(verifyNativeAddonExports(complete)).toEqual([])
+    const missing = { ...complete }
+    delete missing[NATIVE_ADDON_EXPORTS[0]!]
+    expect(verifyNativeAddonExports(missing)).toContain(
+      `loaded addon is missing ${NATIVE_ADDON_EXPORTS[0]}`
+    )
+    const wrongType = {
+      ...complete,
+      [NATIVE_ADDON_EXPORTS[1]!]: "not a function"
+    }
+    expect(verifyNativeAddonExports(wrongType)).toContain(
+      `loaded addon is missing ${NATIVE_ADDON_EXPORTS[1]}`
+    )
+    expect(read("scripts/verify-native.mjs")).toContain(
+      "verifyNativeAddonExports"
+    )
+    expect(read("scripts/tarball-smoke.mjs")).toContain(
+      "NATIVE_ADDON_EXPORTS"
+    )
+  })
+
+  it("keeps executable shebang scripts executable on POSIX", () => {
+    for (const script of [
+      "scripts/verify-native.mjs",
+      "scripts/tarball-smoke.mjs"
+    ]) {
+      expect(read(script).startsWith("#!/usr/bin/env ")).toBe(true)
+      if (process.platform !== "win32") {
+        expect(
+          fs.statSync(path.join(root, script)).mode & 0o111,
+          script
+        ).not.toBe(0)
+      }
+    }
+  })
+
   it("validates architecture, fat slices and deployment target", async () => {
     const { validateNativeBuffer, MACOS_DEPLOYMENT_TARGET } = await import(
       "../../scripts/native-binary.mjs"
@@ -557,7 +629,7 @@ describe("CI release gates", () => {
       "platform-linux-313"
     ]) {
       const job = ci.jobs[id] as {
-        steps: Array<{ name?: string; run?: string }>
+        steps: Array<{ name?: string; run?: string; uses?: string }>
       }
       expect(job).toBeDefined()
       expect(

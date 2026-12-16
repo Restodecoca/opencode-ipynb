@@ -6,6 +6,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import { NATIVE_PLATFORMS, hostNativeTag } from "./native-binary.mjs"
+import { NATIVE_ADDON_EXPORTS } from "./native-exports.mjs"
 
 if (process.versions.bun === undefined) {
   console.error(
@@ -123,8 +124,13 @@ import * as os from "node:os"
 import * as path from "node:path"
 const nativeRequire = createRequire(import.meta.url)
 const nativeAddon = nativeRequire(${JSON.stringify(path.join(installed, hostNative.path))})
-assert.equal(typeof nativeAddon.openDir, "function")
-assert.equal(typeof nativeAddon.renameAt, "function")
+for (const name of ${JSON.stringify(NATIVE_ADDON_EXPORTS)}) {
+  assert.equal(
+    typeof nativeAddon[name],
+    "function",
+    "native addon export " + name + " is not a function"
+  )
+}
 
 assert.equal(plugin.id, "opencode-ipynb")
 assert.equal(serverPlugin.id, "opencode-ipynb")

@@ -7,6 +7,7 @@ import {
   hostNativeTag,
   validateNativeBuffer
 } from "./native-binary.mjs"
+import { verifyNativeAddonExports } from "./native-exports.mjs"
 
 const [file, tag] = process.argv.slice(2)
 if (file === undefined || tag === undefined) {
@@ -32,10 +33,11 @@ if (hostTag !== tag) {
 }
 const require = createRequire(import.meta.url)
 const addon = require(absolute)
-for (const name of ["openDir", "openDirAt", "openExistingAt", "readAll", "renameAt", "unlinkAt", "listDir"]) {
-  if (typeof addon[name] !== "function") {
-    console.error(`verify-native: loaded addon is missing ${name}`)
-    process.exit(1)
+const exportFailures = verifyNativeAddonExports(addon)
+if (exportFailures.length > 0) {
+  for (const failure of exportFailures) {
+    console.error(`verify-native: ${failure}`)
   }
+  process.exit(1)
 }
 console.log(`verify-native: ${tag} binary format and load verified`)
