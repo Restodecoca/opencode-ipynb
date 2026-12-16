@@ -180,6 +180,19 @@ def serve_mode(
                 )
                 continue
 
+            if "__invalid_request__" in req:
+                write_response_fn(
+                    error_response_fn(
+                        None,
+                        time.time(),
+                        "PythonRunnerError",
+                        "InvalidRequest",
+                        "request must be a JSON object",
+                        -1,
+                    )
+                )
+                continue
+
             if not isinstance(req, dict):
                 write_response_fn(
                     error_response_fn(

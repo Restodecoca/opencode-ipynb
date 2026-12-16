@@ -98,6 +98,7 @@ def test_serve_mode_redirects_kernel_stdout_and_stderr(monkeypatch):
 
     responses = []
     incoming = queue.Queue()
+    incoming.put({"__invalid_request__": True})
     incoming.put(None)
     reads = []
 
@@ -131,4 +132,6 @@ def test_serve_mode_redirects_kernel_stdout_and_stderr(monkeypatch):
         )
     ]
     assert responses and responses[0]["ready"] is True
+    assert len(responses) == 2
+    assert responses[1]["error"]["ename"] == "InvalidRequest"
     assert reads == [(client_ref["client"], reads[0][1], reads[0][2])]
