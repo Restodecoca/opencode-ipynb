@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { resolveContainedCommand, resolveContainmentMode } from "../../src/utils/process/process-containment.js"
 import { killProcessTree } from "../../src/utils/process/process-tree.js"
 
@@ -36,6 +36,44 @@ describe("process containment", () => {
     } else if (process.platform === "darwin") {
       expect(mode).toBe("macos-best-effort")
     }
+  })
+
+  it.skipIf(linuxContainmentMode !== "linux-pidns")("maps the invoking uid and gid into the Linux user namespace", async () => {
+    const script = `
+      const fs = require("node:fs");
+      process.stdout.write(JSON.stringify({
+        uid: process.getuid(),
+        gid: process.getgid(),
+        pid: process.pid,
+        uidMap: fs.readFileSync("/proc/self/uid_map", "utf8").trim(),
+        gidMap: fs.readFileSync("/proc/self/gid_map", "utf8").trim()
+      }));
+    `
+    const contained = await resolveContainedCommand(process.execPath, ["-e", script])
+    expect(contained.containment).toBe("linux-pidns")
+    expect(contained.args).toContain("--map-current-user")
+    expect(contained.args).toContain("--kill-child=SIGKILL")
+    const result = spawnSync(contained.command, [...contained.args], {
+      encoding: "utf8",
+      timeout: 10_000
+    })
+    expect(result.status).toBe(0)
+    const observed = JSON.parse(result.stdout) as {
+      readonly uid: number
+      readonly gid: number
+      readonly pid: number
+      readonly uidMap: string
+      readonly gidMap: string
+    }
+    const uid = typeof process.getuid === "function" ? process.getuid() : -1
+    const gid = typeof process.getgid === "function" ? process.getgid() : -1
+    expect(uid).toBeGreaterThanOrEqual(0)
+    expect(gid).toBeGreaterThanOrEqual(0)
+    expect(observed.uid).toBe(uid)
+    expect(observed.gid).toBe(gid)
+    expect(observed.pid).toBe(1)
+    expect(observed.uidMap).toContain(`${uid} `)
+    expect(observed.gidMap).toContain(`${gid} `)
   })
 
   it.skipIf(linuxContainmentMode !== "linux-pidns")("kills setsid descendants when the contained helper exits", async () => {
