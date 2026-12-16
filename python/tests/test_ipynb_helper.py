@@ -1577,7 +1577,7 @@ def test_one_shot_executes_cells_and_builds_summaries(
             created.append(self)
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             setups.append((self, env))
             return _SetupContext(self)
 
@@ -1690,7 +1690,7 @@ def test_one_shot_deadline_equality_is_not_a_timeout(monkeypatch):
         def __init__(self, *args, **kwargs):
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             return _SetupContext(self)
 
         def execute_cell(self, cell, idx):
@@ -1731,7 +1731,7 @@ def test_one_shot_defaults_kernel_name_resource_path_and_no_executable(monkeypat
             created.append((args, kwargs))
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             return _SetupContext(self)
 
         def execute_cell(self, cell, idx):
@@ -1784,7 +1784,7 @@ def test_one_shot_defaults_kernel_name_resource_path_and_no_executable(monkeypat
             created_instances.append(self)
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             envs.append(env)
             return _SetupContext(self)
 
@@ -1830,7 +1830,7 @@ def test_one_shot_deadline_timeout_kills_kernel(monkeypatch):
         def __init__(self, *args, **kwargs):
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             return _SetupContext(self)
 
         def execute_cell(self, cell, idx):
@@ -1878,7 +1878,7 @@ def test_one_shot_error_index_resolution_and_kill_paths(monkeypatch):
             created.append(self)
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             return _SetupContext(self)
 
         def execute_cell(self, cell, idx):
@@ -1951,7 +1951,7 @@ def test_one_shot_error_index_resolution_and_kill_paths(monkeypatch):
     assert response["error"]["cellIndex"] == 1
 
     class SetupFailureClient(Client):
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             raise RuntimeError("setup failed")
 
     kill_calls.clear()
@@ -2478,7 +2478,7 @@ def test_whitespace_only_cell_does_not_match_every_error_message(monkeypatch):
             created.append(self)
             self.timeout = None
 
-        def setup_kernel(self, env=None):
+        def setup_kernel(self, env=None, **kwargs):
             return _SetupContext(self)
 
         def execute_cell(self, cell, idx):

@@ -1,4 +1,5 @@
 import os
+import subprocess
 import threading
 import time
 import traceback
@@ -117,7 +118,11 @@ def serve_mode(
         )
         set_active_client_fn(client)
         client.km = client.create_kernel_manager()
-        client.start_new_kernel(env=kernel_env_fn(init_req))
+        client.start_new_kernel(
+            env=kernel_env_fn(init_req),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         client.start_new_kernel_client()
     except Exception as exc:
         try:

@@ -1,5 +1,6 @@
 import math
 import os
+import subprocess
 import time
 import traceback
 from typing import Any, Dict, List, Optional
@@ -106,7 +107,11 @@ def run_nbclient(
 
             set_active_client_fn(client)
             kernel_pid: Optional[int] = None
-            with client.setup_kernel(env=kernel_env_fn(req)):
+            with client.setup_kernel(
+                env=kernel_env_fn(req),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ):
                 kernel_pid = get_kernel_pid_fn(client)
                 try:
                     for idx in executable_cells:
