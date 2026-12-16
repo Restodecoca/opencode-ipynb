@@ -1288,6 +1288,48 @@ exit 1
     )
   })
 
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("checks cancellation after the fallback permission and skips the fallback write", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-cancel-fallback-"))
+    const fallback = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-cancel-fallback-tmp-"))
+    const previousTmp = process.env.TMPDIR
+    process.env.TMPDIR = fallback
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, "{}")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const controller = new AbortController()
+    const permissionCalls: number[] = []
+    const hookTargets: string[] = []
+    setBeforeRenameHook((target) => {
+      hookTargets.push(target)
+    })
+    const originalMode = fs.statSync(dir).mode
+    try {
+      fs.chmodSync(dir, 0o555)
+      const result = await diagnoseNotebook({
+        filePath: file,
+        document,
+        displayPath: "notebook.ipynb",
+        pyrightPath: "definitely-not-pyright",
+        signal: controller.signal,
+        requestFallbackPermission: async () => {
+          permissionCalls.push(Date.now())
+          controller.abort()
+        }
+      })
+      expect(permissionCalls).toHaveLength(1)
+      expect(result.skipped).toBe("aborted")
+      expect(hookTargets).toEqual([])
+      expect(fs.readdirSync(fallback)).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.chmodSync(dir, originalMode)
+      if (previousTmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmp
+      fs.rmSync(fallback, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("warns when a configured absolute pyright path is missing", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-abs-missing-"))
     const file = path.join(dir, "notebook.ipynb")

@@ -223,6 +223,9 @@ export const diagnoseNotebook = async (
         if (options.requestFallbackPermission !== undefined) {
           await options.requestFallbackPermission()
         }
+        if (options.signal?.aborted) {
+          return { filePath, diagnostics: [], text: "", skipped: "aborted" as const }
+        }
         tempFile = diagnosticFallbackTempPath(filePath)
         try {
           tempDirectory = await openTemp(tempFile, text)
@@ -261,6 +264,9 @@ export const diagnoseNotebook = async (
       })
       return outcome
     } catch (error) {
+      if (options.signal?.aborted) {
+        return { filePath, diagnostics: [], text: "", skipped: "aborted" as const }
+      }
       if (error instanceof PermissionDeniedError) throw error
       if (error instanceof ShellCommandError) {
         record(warningFrom("shell-command", error, "running pyright for diagnostics"))

@@ -466,4 +466,205 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it("stops after the read prompt when diagnostics is cancelled there", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-read-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const asks: Array<{ permission: string; operation?: string }> = []
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        asks.push({ permission: input.permission, operation: input.metadata?.operation })
+        if (input.permission === "read") controller.abort()
+      }
+    }
+    try {
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(asks).toEqual([{ permission: "read", operation: undefined }])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("stops after the diagnostics lsp prompt when cancelled there", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-lsp-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const asks: Array<{ permission: string; operation?: string }> = []
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        asks.push({ permission: input.permission, operation: input.metadata?.operation })
+        if (input.metadata?.operation === "diagnostics") controller.abort()
+      }
+    }
+    try {
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(asks).toEqual([
+        { permission: "read", operation: undefined },
+        { permission: "lsp", operation: "diagnostics" }
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("stops after the pyright binary prompt when cancelled there", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-pyright-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const asks: Array<{ permission: string; operation?: string }> = []
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        asks.push({ permission: input.permission, operation: input.metadata?.operation })
+        if (input.metadata?.operation === "diagnostics-pyright") controller.abort()
+      }
+    }
+    try {
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(asks).toEqual([
+        { permission: "read", operation: undefined },
+        { permission: "lsp", operation: "diagnostics" },
+        { permission: "lsp", operation: "diagnostics-pyright" }
+      ])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("stops before diagnostics when cancelled in the temp-file prompt", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-temp-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const asks: Array<{ permission: string; operation?: string }> = []
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        asks.push({ permission: input.permission, operation: input.metadata?.operation })
+        if (input.metadata?.operation === "diagnostics-temp") controller.abort()
+      }
+    }
+    try {
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(asks.map((ask) => ask.operation)).toEqual([
+        undefined,
+        "diagnostics",
+        "diagnostics-pyright",
+        "diagnostics-temp"
+      ])
+      expect(
+        fs.readdirSync(dir).filter((entry) => entry.startsWith("opencode-ipynb-diag-"))
+      ).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("writes no fallback temp when the fallback prompt is cancelled", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-fallback-"))
+    const fallback = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-fallback-tmp-"))
+    const previousTmp = process.env.TMPDIR
+    process.env.TMPDIR = fallback
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const asks: Array<{ permission: string; operation?: string }> = []
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        asks.push({ permission: input.permission, operation: input.metadata?.operation })
+        if (input.metadata?.operation === "diagnostics-temp-fallback") {
+          controller.abort()
+        }
+      }
+    }
+    const originalMode = fs.statSync(dir).mode
+    try {
+      fs.chmodSync(dir, 0o555)
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(result.metadata?.skipped).toBe("aborted")
+      expect(asks.map((ask) => ask.operation)).toEqual([
+        undefined,
+        "diagnostics",
+        "diagnostics-pyright",
+        "diagnostics-temp",
+        "diagnostics-temp-fallback"
+      ])
+      expect(fs.readdirSync(fallback)).toEqual([])
+    } finally {
+      fs.chmodSync(dir, originalMode)
+      if (previousTmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmp
+      fs.rmSync(fallback, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("writes no fallback temp when the fallback host prompt rejects after cancellation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-fallback-reject-"))
+    const fallback = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-fallback-reject-tmp-"))
+    const previousTmp = process.env.TMPDIR
+    process.env.TMPDIR = fallback
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const script = fakePyright(dir, 'echo \'{"generalDiagnostics":[],"summary":{"filesAnalyzed":1}}\'')
+    process.env[ENV] = JSON.stringify({ pyrightPath: script })
+    const controller = new AbortController()
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string; metadata?: { operation?: string } }) => {
+        if (input.metadata?.operation === "diagnostics-temp-fallback") {
+          controller.abort()
+          throw new Error("host aborted the prompt")
+        }
+      }
+    }
+    const originalMode = fs.statSync(dir).mode
+    try {
+      fs.chmodSync(dir, 0o555)
+      const result = (await runTool(file, context)) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(result.metadata?.error).toBe(true)
+      expect(result.metadata?.skipped).toBe("aborted")
+      expect(fs.readdirSync(fallback)).toEqual([])
+    } finally {
+      fs.chmodSync(dir, originalMode)
+      if (previousTmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmp
+      fs.rmSync(fallback, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

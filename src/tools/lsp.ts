@@ -55,34 +55,29 @@ export const ipynbLspTool = tool({
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     context.abort.throwIfAborted()
     const pluginOpts = resolveToolOptions(context)
-    let approvedPath: string
     try {
-      approvedPath = await assertReadPermission(context, input.filePath)
-    } catch (error) {
-      rethrowPermissionDenied(error)
-      throw error
-    }
-    let pythonPath: string | undefined
-    if (input.operation !== "materialize") {
-      const pythonProbe = probePythonPath(pluginOpts)
-      if (!pythonProbe.ok) {
-        const message = pythonProbe.error.message
-        return {
-          title: `ipynb_lsp ${input.filePath} (error)`,
-          output: truncateMarkdown(
-            `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
-            Math.min(
-              input.maxOutputChars ?? 6_000,
-              MAX_READ_RESPONSE_CHARS
+      const approvedPath = await assertReadPermission(context, input.filePath)
+      context.abort.throwIfAborted()
+      let pythonPath: string | undefined
+      if (input.operation !== "materialize") {
+        const pythonProbe = probePythonPath(pluginOpts)
+        if (!pythonProbe.ok) {
+          const message = pythonProbe.error.message
+          return {
+            title: `ipynb_lsp ${input.filePath} (error)`,
+            output: truncateMarkdown(
+              `Error: ${sanitizeErrorText(`Invalid pythonPath: ${message}`)}`,
+              Math.min(
+                input.maxOutputChars ?? 6_000,
+                MAX_READ_RESPONSE_CHARS
+              ),
+              "\n... (truncated)"
             ),
-            "\n... (truncated)"
-          ),
-          metadata: { error: true, message }
+            metadata: { error: true, message }
+          }
         }
+        pythonPath = pythonProbe.path
       }
-      pythonPath = pythonProbe.path
-    }
-    try {
       const document = await loadNotebookDocument(
         {
           directory: context.directory,
@@ -95,11 +90,13 @@ export const ipynbLspTool = tool({
           assertReadPermission: async (canonicalPath) => {
             if (canonicalPath !== approvedPath) {
               await assertReadPermission(context, canonicalPath)
+              context.abort.throwIfAborted()
             }
           }
         },
         approvedPath
       )
+      context.abort.throwIfAborted()
       const absolute = document.filePath
       if (document.languageId !== "python") {
         return {
@@ -243,6 +240,7 @@ export const ipynbLspTool = tool({
           cause: err
         })
       }
+      context.abort.throwIfAborted()
       const pyrightProbe = probePyrightCommand(pluginOpts.pyrightPath)
       const pyrightBinary = pyrightProbe.ok ? pyrightProbe.command : undefined
       const pyrightExists =
@@ -271,15 +269,16 @@ export const ipynbLspTool = tool({
             cause: err
           })
         }
+        context.abort.throwIfAborted()
       }
-      if (
-        !(await isPyrightAvailable(
-          pluginOpts.pyrightPath,
-          pluginOpts.diagnosticsTimeoutMs,
-          context.abort,
-          context.warningSink === undefined ? undefined : { warningSink: context.warningSink }
-        ))
-      ) {
+      const pyrightAvailable = await isPyrightAvailable(
+        pluginOpts.pyrightPath,
+        pluginOpts.diagnosticsTimeoutMs,
+        context.abort,
+        context.warningSink === undefined ? undefined : { warningSink: context.warningSink }
+      )
+      context.abort.throwIfAborted()
+      if (!pyrightAvailable) {
         return {
           title: `ipynb_lsp ${input.filePath}`,
           output:
@@ -312,6 +311,7 @@ export const ipynbLspTool = tool({
           cause: err
         })
       }
+      context.abort.throwIfAborted()
       const fallbackPaths = await permissionAliases(
         fallbackTemp,
         [context.directory, context.worktree],
@@ -338,12 +338,14 @@ export const ipynbLspTool = tool({
               }
             })
           } catch (err) {
+            context.abort.throwIfAborted()
             throw new PermissionDeniedError({
               message: err instanceof Error ? err.message : String(err),
               action: "edit",
               cause: err
             })
           }
+          context.abort.throwIfAborted()
         },
         ...(pythonPath === undefined ? {} : { pythonPath }),
         pyrightPath: pluginOpts.pyrightPath,
