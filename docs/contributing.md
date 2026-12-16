@@ -101,10 +101,14 @@ read `process.env` for options inside tools/services.
   zero-based internally and one-based in user-facing diagnostic text.
 - `buildNotebookDocument`/`buildNotebookDocumentOpenParams`/`diffNotebookDocuments`
   implement the LSP 3.17 notebook snapshot/diff contract: cells carry string
-  document URIs, `cells.data` carries kind/language changes, `textContent`
-  documents include a version, and cell document versions must increase on
-  content/language changes; never emit unchanged cell text or reopen unchanged
-  cell documents. Legacy `document` output keeps index-fragment URIs. Keep
+  document URIs, `cells.data` carries cell kind changes, `textContent` documents
+  include a version, and cell document versions must increase on
+  content/language changes; language-only changes (including raw↔markdown) emit
+  data plus a versioned full-text update because LSP 3.17 has no in-place
+  languageId field, and consumers must reopen the cell if they need the new
+  languageId; never emit unchanged cell text except that language-only case or
+  reopen unchanged cell documents. Legacy `document` output keeps
+  index-fragment URIs. Keep
   `test/unit/lsp.test.ts` and the RPC coverage in `test/unit/v2-plugin.test.ts`
   green.
 - Diagnostics must keep the wrapper shape used by `opencode-v2-lsp-support`:

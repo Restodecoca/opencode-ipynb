@@ -16,14 +16,21 @@
   with parent-death signal, Windows host and helper kill-on-close Job Objects,
   bounded cancel IDs, and explicit containment mode in `ipynb_doctor`; macOS
   remains documented best-effort.
-- Windows parent-side containment now assigns spawned helpers to a parent-owned
-  kill-on-close Job Object through the native N-API addon, terminating and
-  closing on kill/exit/error and reporting assignment/termination/close failures
-  through warning callbacks; the helper retains its own Job Object as a fallback.
-  macOS now enumerates descendants via libproc with a bounded `ps` fallback and
-  warnings, and watches the parent via kqueue `EVFILT_PROC`/`NOTE_EXIT` with a
-  short timeout and polling fallback; macOS cleanup remains best-effort because
-  no unprivileged kernel containment primitive exists.
+- Windows parent-side containment now creates a uniquely named kill-on-close
+  Job Object through the native N-API addon before spawning the helper, passes
+  its name through the environment, and has the helper join and assign itself
+  before serving so the host retains the sole handle; there is no post-spawn
+  PID assignment or PID-reuse kill race, kill/exit/error paths terminate and
+  close (retrying unsuccessful closes), and failures are reported through
+  warning callbacks. The helper retains its own Job Object as a fallback when
+  the parent job is absent/unavailable/restricted; an outer job that forbids
+  nesting can defeat both assignments and remains an OS job boundary.
+  macOS now enumerates descendants via libproc `PROC_PIDT_SHORTBSDINFO` with
+  cross-UID permission errors aggregated into one warning and a bounded `/bin/ps`
+  fallback (5 s and 1 MB output cap), and watches the parent via kqueue
+  `EVFILT_PROC`/`NOTE_EXIT` with a short timeout and polling fallback; macOS
+  cleanup remains best-effort because no unprivileged kernel containment
+  primitive exists.
 - Replaced heuristic Jupytext percent parsing with an explicit scanner and safe
   JSON/Python-literal metadata parser, preserving preambles, trailing newlines,
   marker-like code lines, and rejecting malformed/polluting metadata.
@@ -36,14 +43,17 @@
   instead of skipping every oversized cell: inputs within the original
   full-parser guard keep exact behavior, while larger inputs up to 2,000,000
   characters, 50,000 lines, and 64 segments split only at top-level blank-line
-  block boundaries outside top-level fenced code and HTML block types 1-5
-  (never inside indented/list/blockquote continuations), revalidate each segment
+  block boundaries outside top-level fenced code and HTML block types 1-7
+  (never inside indented/list/blockquote continuations or list-item fences),
+  preserve raw-text inline state across segments, revalidate each segment
   against the per-segment 300,000-character/10,000-line/delimiter/container/
-  indent/link/image-marker budgets, collect link reference definitions globally
-  in source order (including cross-segment forward references and one-time
-  definition rewrites), preserve BOM/CRLF/CR offsets, and return the original
-  source unchanged when safe segmentation or budgets cannot be met. Added
-  focused segmented conformance and fail-fast tests.
+  indent/link/image-marker budgets, fall back to smaller greedy-packed segments
+  when a maximal segment exceeds a structural budget, collect link reference
+  definitions globally in source order (including cross-segment forward
+  references and one-time definition rewrites), preserve BOM/CRLF/CR offsets,
+  and return the original source unchanged when safe segmentation or budgets
+  cannot be met. Added focused segmented conformance and fail-fast tests,
+  including HTML 6/7 and indented list-continuation regressions.
 - Revision checks before rename now read through the pinned directory handle;
   abort is rechecked before commit but never reported after a completed rename;
   directory-sync failures after rename are warned instead of reported as write
@@ -97,12 +107,14 @@
   cell-document URIs from nbformat cell ids (`#cell-id=...`) with
   `#cell-index=...` fallbacks and duplicate-id disambiguation,
   `diffNotebookDocuments` emits `cells.structure` array/didOpen/didClose only
-  for added/removed cell documents, `cells.data` for changed kind/language
-  properties, and versioned `cells.textContent` only for changed cells while
-  validating cell-document versions. The RPC exposes
-  `notebookDocument({ filePath })` with monotonic per-plugin versions without
-  concatenating the virtual text; legacy `document`/`changed` shapes and
-  index-fragment cell URIs remain compatible. Built-in pyright CLI diagnostics
+  for added/removed cell documents, `cells.data` for changed kind properties,
+  and versioned `cells.textContent` only for changed cells (language-only
+  changes such as raw↔markdown emit a versioned full-text update and require a
+  consumer reopen when the new languageId is needed, because LSP 3.17 has no
+  in-place languageId field) while validating LSP-integer cell-document
+  versions. The RPC exposes `notebookDocument({ filePath })` with monotonic
+  per-plugin versions without concatenating the virtual text; legacy
+  `document`/`changed` shapes and index-fragment cell URIs remain compatible. Built-in pyright CLI diagnostics
   and external file materialization remain whole-file fallbacks; notebook-aware
   servers can consume the cell-level sync path.
 

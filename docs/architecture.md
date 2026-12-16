@@ -108,10 +108,13 @@ link/image closers, and 2,048 `![` image markers) use the exact existing
 `fromMarkdown` path. Larger inputs up to 2,000,000 characters, 50,000 lines,
 and 64 segments are split only at safe top-level block boundaries (a blank line
 followed by a column-0 non-whitespace line) while tracking top-level fenced code
-blocks and HTML block types 1-5 that can span blank lines, never inside
-indented/list/blockquote continuations. Every segment is revalidated against the
-same per-segment budgets; link reference definitions are collected globally in
-source order, each segment is parsed with the existing `mdast`/`micromark`
+blocks, HTML block types 1-7, and list/continuation indentation so indented
+list-item fences/HTML openers are not treated as top-level; HTML 6/7 interior
+fence-like/HTML1-5 openers fail closed and raw-text inline state is threaded
+across segments. Every segment is revalidated against the same per-segment
+budgets; a maximal greedy segment that exceeds a structural budget falls back
+to earlier valid boundaries; link reference definitions are collected globally
+in source order, each segment is parsed with the existing `mdast`/`micromark`
 pipeline seeded with those global identifiers so references can cross segments,
 and replacements are sorted/applied against the full source with BOM/CRLF/CR
 offsets preserved. Any global limit, unsafe segmentation boundary, or
@@ -130,11 +133,13 @@ entries before spawning; relative configured paths are rejected.
 
 Helper process trees are contained per OS: Linux uses probed
 `setpriv`/`unshare` user/PID namespaces with a parent-death signal; Windows
-host-spawned helpers are assigned to a parent-owned kill-on-close Job Object via
-the native addon (`windows-job`) with the helper's self-job fallback; macOS uses
-bounded libproc descendant discovery and kqueue parent-exit watching and remains
-best-effort. Containment failures are routed through warning callbacks, and the
-exact OS boundaries are recorded in `docs/assurance.md`.
+creates a uniquely named parent-owned kill-on-close Job Object via the native
+addon (`windows-job`) before spawn, passes its name through the environment, and
+the helper joins/assigns itself before serving while the host keeps the sole
+handle (helper self-job fallback); macOS uses bounded libproc
+`PROC_PIDT_SHORTBSDINFO` descendant discovery and kqueue parent-exit watching and
+remains best-effort. Containment failures are routed through warning callbacks,
+and the exact OS boundaries are recorded in `docs/assurance.md`.
 
 ## LSP
 
@@ -173,7 +178,7 @@ There are two virtual-document consumers:
 `ipynb_lsp` diagnostics is a built-in fallback; materialization is deliberately
 a two-step workflow (`ipynb_lsp` → external `lsp`) because OpenCode 2 has no
 native LSP runtime and the external plugin only understands real files.
-Third-party notebook-aware servers can consume `notebookDocument` snapshots
+Third-party notebook-aware servers can consume `notebookDocument` open params
 and `diffNotebookDocuments` changes over the RPC instead of the concatenated
 file.
 
@@ -262,13 +267,17 @@ These are boundary conventions, not conflicting values; conversions happen in
   the session root); if that journal write itself fails, the cleanup aborts
   the quarantine with a warning instead of risking an unregistered `.tmp`.
 - Linux process containment requires `unshare` and `setpriv` to be present and
-  usable (probed; reported as `containment: none` otherwise). Windows
-  host-spawned helpers are assigned to a parent-owned kill-on-close Job Object
-  through the native addon (`windows-job`), terminated and closed on
-  kill/exit/error; the helper's self-assigned Job Object remains the fallback
-  for standalone use or host assignment failure, and unrelated WMI/provider
-  launch paths can remain outside the job boundary. macOS uses bounded libproc
-  descendant discovery and a kqueue (`EVFILT_PROC`/`NOTE_EXIT`) parent watch,
-  both with `ps`/polling fallbacks and warnings; it remains
-  `macos-best-effort` because no unprivileged kernel containment primitive
-  exists.
+  usable (probed; reported as `containment: none` otherwise). Windows creates a
+  uniquely named parent-owned kill-on-close Job Object through the native addon
+  (`windows-job`) before spawning an `ipynb_runner` helper, passes its name via
+  the environment, and the helper joins/assigns itself before serving while the
+  host keeps the sole handle; kill/exit/error terminate and close it (retrying
+  failed closes). The helper's self-assigned Job Object is the fallback when the
+  parent job is absent or restricted; an outer job forbidding nesting can defeat
+  both assignments and remains an OS boundary, as do unrelated WMI/provider
+  launches. Python dependency probes and pyright are outside that parent-job
+  scope and rely on timeout/taskkill cleanup. macOS uses bounded libproc
+  `PROC_PIDT_SHORTBSDINFO` enumeration with aggregated cross-UID warnings and a
+  bounded `/bin/ps` fallback, plus a kqueue (`EVFILT_PROC`/`NOTE_EXIT`) parent
+  watch with polling fallback; it remains `macos-best-effort` because no
+  unprivileged kernel containment primitive exists.
