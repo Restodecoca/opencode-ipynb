@@ -164,7 +164,10 @@ export const resolveImage = (
   if (nodeStart === undefined || nodeEnd === undefined) return undefined
   const start = nodeStart + positionOffset
   const end = nodeEnd + positionOffset
-  const decoded = decodeAttachmentNameResult(url.slice("attachment:".length))
+  const decoded = decodeAttachmentNameResult(
+    url.slice("attachment:".length),
+    false
+  )
   if (!decoded.ok) return undefined
   const name = decoded.value
   const resolved = resolve(name)

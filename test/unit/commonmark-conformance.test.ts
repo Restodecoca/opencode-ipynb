@@ -533,6 +533,76 @@ describe("CommonMark image conformance", () => {
     expect(names).toEqual(["a\\_b.png"])
   })
 
+  it("does not double-unescape CommonMark escapes in Markdown attachment names", () => {
+    const cases: ReadonlyArray<{
+      readonly source: string
+      readonly name: string
+    }> = [
+      {
+        source: String.raw`![x](attachment:a\_b.png)`,
+        name: "a_b.png"
+      },
+      {
+        source: String.raw`![x](attachment:a\\_b.png)`,
+        name: String.raw`a\_b.png`
+      },
+      {
+        source: String.raw`<img src="attachment:a\_b.png">`,
+        name: String.raw`a\_b.png`
+      },
+      {
+        source: String.raw`<img src="attachment:a\\_b.png">`,
+        name: String.raw`a\\_b.png`
+      }
+    ]
+    for (const entry of cases) {
+      const names: string[] = []
+      const rendered = expandMarkdownAttachments(entry.source, (name) => {
+        names.push(name)
+        return "resolved"
+      })
+      expect(names, entry.source).toEqual([entry.name])
+      expect(rendered, entry.source).toContain("resolved")
+    }
+  })
+
+  it("keeps escaped attachment backslashes through reference definitions and export offsets", () => {
+    const inlineNames: string[] = []
+    const source = String.raw`before ![x](attachment:a\\_b.png "caption") after`
+    const rendered = expandMarkdownAttachments(source, (name) => {
+      inlineNames.push(name)
+      return "resolved.png"
+    })
+    expect(inlineNames).toEqual([String.raw`a\_b.png`])
+    expect(rendered).toBe('before ![x](resolved.png "caption") after')
+
+    const definitionSource =
+      String.raw`[r]: attachment:a\\_b.png "caption"` + "\n\n![y][r]\n"
+    const definitionNames: string[] = []
+    const rewritten = expandMarkdownAttachments(definitionSource, (name) => {
+      definitionNames.push(name)
+      return "https://example.test/p.png"
+    })
+    expect(definitionNames).toEqual([String.raw`a\_b.png`])
+    expect(rewritten).toBe(
+      '[r]: https://example.test/p.png "caption"\n\n![y][r]\n'
+    )
+  })
+
+  it("keeps percent-decoded backslashes in Markdown and HTML attachment names", () => {
+    for (const source of [
+      "![x](attachment:a%5C_b.png)",
+      '<img src="attachment:a%5C_b.png">'
+    ]) {
+      const names: string[] = []
+      expandMarkdownAttachments(source, (name) => {
+        names.push(name)
+        return "resolved"
+      })
+      expect(names, source).toEqual([String.raw`a\_b.png`])
+    }
+  })
+
   it("bounds pathological one-megabyte inputs", () => {
     const cases = [
       "[".repeat(300_000) + "](x)".repeat(100_000) + ")".repeat(300_000),
