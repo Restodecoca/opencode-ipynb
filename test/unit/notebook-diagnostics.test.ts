@@ -15,6 +15,7 @@ import {
 } from "../../src/diagnostic-temp.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
+import { mkfifoAvailable } from "../helpers.js"
 
 const notebook = {
   metadata: {
@@ -127,15 +128,14 @@ describe("notebook diagnostics", () => {
     }
   })
 
-  it.skipIf(process.platform === "win32")("rejects a FIFO at the deterministic temp path without blocking", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("rejects a FIFO at the deterministic temp path without blocking", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-diag-fifo-"))
     const file = path.join(dir, "notebook.ipynb")
     const document = buildNotebookVirtualDocument(notebook, { filePath: file })
     const temp = diagnosticTempPath(file)
     const made = Bun.spawnSync(["mkfifo", temp])
     if (made.exitCode !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true })
-      return
+      throw new Error(`mkfifo failed: ${made.stderr.toString()}`)
     }
     try {
       const started = Date.now()

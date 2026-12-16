@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { loadNotebookDocument } from "../../src/load-document.js"
 import { parsePluginOptions } from "../../src/plugin-options.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
+import { symlinkAvailable } from "../helpers.js"
 
 const notebook = {
   nbformat: 4,
@@ -112,22 +113,14 @@ describe("loadNotebookDocument pythonPath", () => {
     }
   })
 
-  it("returns the canonical notebook path for an alias", async () => {
+  it.skipIf(process.platform !== "win32" && !symlinkAvailable)("returns the canonical notebook path for an alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-loaddoc-alias-"))
     const file = path.join(dir, process.platform === "win32" ? "Real.ipynb" : "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
     const input = process.platform === "win32" ? file.toLowerCase() : alias
     fs.writeFileSync(file, JSON.stringify(notebook))
     if (process.platform !== "win32") {
-      try {
-        fs.symlinkSync(file, alias)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EPERM") {
-          fs.rmSync(dir, { recursive: true, force: true })
-          return
-        }
-        throw error
-      }
+      fs.symlinkSync(file, alias)
     }
     try {
       const doc = await loadNotebookDocument(context(dir, {}), input)

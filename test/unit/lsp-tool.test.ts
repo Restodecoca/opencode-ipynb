@@ -5,6 +5,7 @@ import * as path from "node:path"
 import { ipynbLspTool } from "../../src/tools/lsp.js"
 import type { ToolContext } from "../../src/tool.js"
 import { makeWarningSink, type WarningSink } from "../../src/utils/warnings.js"
+import { symlinkAvailable } from "../helpers.js"
 
 type ObjectToolResult = { output: string; metadata?: Record<string, unknown> }
 const runTool = async (
@@ -124,22 +125,14 @@ describe("ipynb_lsp tool", () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
-  it("binds the read gate to the canonical target of an alias", async () => {
+  it.skipIf(process.platform !== "win32" && !symlinkAvailable)("binds the read gate to the canonical target of an alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-alias-read-"))
     const file = path.join(dir, process.platform === "win32" ? "Real.ipynb" : "real.ipynb")
     const alias = path.join(dir, "alias.ipynb")
     const input = process.platform === "win32" ? file.toLowerCase() : alias
     fs.writeFileSync(file, makeNotebook())
     if (process.platform !== "win32") {
-      try {
-        fs.symlinkSync(file, alias)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EPERM") {
-          fs.rmSync(dir, { recursive: true, force: true })
-          return
-        }
-        throw error
-      }
+      fs.symlinkSync(file, alias)
     }
     process.env[ENV] = JSON.stringify({ pyrightPath: path.join(dir, "missing-pyright") })
     const asks: Array<{ permission: string; patterns: string[] }> = []

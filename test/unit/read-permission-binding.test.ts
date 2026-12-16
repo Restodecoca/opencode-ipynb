@@ -8,6 +8,7 @@ import { ipynbOutputsTool } from "../../src/tools/outputs.js"
 import { ipynbRunTool } from "../../src/tools/run.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
 import type { ToolContext } from "../../src/tool.js"
+import { symlinkAvailable } from "../helpers.js"
 
 const SECRET = "AWS_SECRET_ACCESS_KEY_BINDING_SUPERSECRET_999"
 const brokenNotebook = `{ "cells": [ ${SECRET} `
@@ -113,7 +114,7 @@ describe("read permission is bound to the approved canonical file", () => {
     }
   })
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
     "edits the approved target even if the alias is swapped during the prompt",
     async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-"))
@@ -123,15 +124,7 @@ describe("read permission is bound to the approved canonical file", () => {
     fs.writeFileSync(real, makeNotebook("a = 1"))
     fs.writeFileSync(other, brokenNotebook)
     if (process.platform !== "win32") {
-      try {
-        fs.symlinkSync(real, alias)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EPERM") {
-          fs.rmSync(dir, { recursive: true, force: true })
-          return
-        }
-        throw error
-      }
+      fs.symlinkSync(real, alias)
     }
     const asks: Array<{ permission: string; patterns: string[] }> = []
     try {
@@ -156,22 +149,14 @@ describe("read permission is bound to the approved canonical file", () => {
 })
 
 describe("downstream permission patterns keep the approved alias", () => {
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
     "denies an edit rule written against the alias",
     async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-alias-"))
       const real = path.join(dir, "a.ipynb")
       const alias = path.join(dir, "link.ipynb")
       fs.writeFileSync(real, makeNotebook("a = 1"))
-      try {
-        fs.symlinkSync(real, alias)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EPERM") {
-          fs.rmSync(dir, { recursive: true, force: true })
-          return
-        }
-        throw error
-      }
+      fs.symlinkSync(real, alias)
       const asks: Array<{ permission: string; patterns: string[] }> = []
       try {
         let surfaced = ""
@@ -207,22 +192,14 @@ describe("downstream permission patterns keep the approved alias", () => {
     }
   )
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
     "denies a relative edit rule written against the relative alias",
     async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-bind-rel-"))
       const real = path.join(dir, "a.ipynb")
       const alias = path.join(dir, "link.ipynb")
       fs.writeFileSync(real, makeNotebook("a = 1"))
-      try {
-        fs.symlinkSync(real, alias)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EPERM") {
-          fs.rmSync(dir, { recursive: true, force: true })
-          return
-        }
-        throw error
-      }
+      fs.symlinkSync(real, alias)
       const asks: Array<{ permission: string; patterns: string[] }> = []
       try {
         let surfaced = ""
@@ -258,7 +235,7 @@ describe("downstream permission patterns keep the approved alias", () => {
     }
   )
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32" || !symlinkAvailable)(
     "keeps absolute and normalized relative alias spellings",
     async () => {
       const cases: Array<{
@@ -277,15 +254,7 @@ describe("downstream permission patterns keep the approved alias", () => {
         const real = path.join(dir, "a.ipynb")
         const alias = path.join(dir, "link.ipynb")
         fs.writeFileSync(real, makeNotebook("a = 1"))
-        try {
-          fs.symlinkSync(real, alias)
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EPERM") {
-            fs.rmSync(dir, { recursive: true, force: true })
-            return
-          }
-          throw error
-        }
+        fs.symlinkSync(real, alias)
         const asks: Array<{ permission: string; patterns: string[] }> = []
         const forbidden = entry.forbidden(dir, alias)
         const inputPath = entry.input(dir, alias)

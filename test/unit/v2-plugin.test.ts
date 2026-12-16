@@ -12,6 +12,7 @@ import { ipynbEditTool } from "../../src/tools/edit.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
+import { symlinkAvailable } from "../helpers.js"
 
 const TOOL_NAMES = [
   "ipynb_inspect",
@@ -1032,7 +1033,7 @@ describe("LSP integration", () => {
     }
   })
 
-  it("refreshes from the canonical result path, not a swapped alias", async () => {
+  it.skipIf(!symlinkAvailable)("refreshes from the canonical result path, not a swapped alias", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-alias-"))
     const real = path.join(dir, "a.ipynb")
     const other = path.join(dir, "b.ipynb")
@@ -1051,15 +1052,7 @@ describe("LSP integration", () => {
       })
     fs.writeFileSync(real, notebookFor("x = 1"))
     fs.writeFileSync(other, '{ "cells": [ AWS_SECRET_ACCESS_KEY_HOOK_SUPERSECRET_999 ]')
-    try {
-      fs.symlinkSync(real, link)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EPERM") {
-        fs.rmSync(dir, { recursive: true, force: true })
-        return
-      }
-      throw error
-    }
+    fs.symlinkSync(real, link)
     const captured: CapturedTool[] = []
     const setup: CapturedSetup = {
       rpc: [],

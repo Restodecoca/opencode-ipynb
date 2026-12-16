@@ -5,6 +5,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { makePathService } from "../../src/services/path/PathService.js"
+import { mkfifoAvailable } from "../helpers.js"
 
 const notebook = JSON.stringify({
   nbformat: 4,
@@ -219,13 +220,12 @@ describe.skipIf(process.platform === "win32")("NotebookFileService realpath pinn
     }
   })
 
-  it.skipIf(process.platform === "win32")("rejects a FIFO that masquerades as a notebook", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("rejects a FIFO that masquerades as a notebook", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-fifo-"))
     const file = path.join(dir, "notebook.ipynb")
     const made = Bun.spawnSync(["mkfifo", file])
     if (made.exitCode !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true })
-      return
+      throw new Error(`mkfifo failed: ${made.stderr.toString()}`)
     }
     const svc = makeNotebookFileService({ worktree: dir })
     try {

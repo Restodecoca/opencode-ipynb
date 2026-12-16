@@ -10,6 +10,7 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import type { KernelManagerShape } from "../../src/services/kernel/KernelManager.js"
 import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
+import { mkfifoAvailable } from "../helpers.js"
 
 const makeContext = (dir: string): ToolContext =>
   ({
@@ -176,13 +177,12 @@ describe("ipynb_run save race", () => {
     }
   })
 
-  it.skipIf(process.platform === "win32")("rejects a FIFO instead of blocking before execution", async () => {
+  it.skipIf(process.platform === "win32" || !mkfifoAvailable)("rejects a FIFO instead of blocking before execution", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-save-fifo-"))
     const file = path.join(dir, "n.ipynb")
     const made = Bun.spawnSync(["mkfifo", file])
     if (made.exitCode !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true })
-      return
+      throw new Error(`mkfifo failed: ${made.stderr.toString()}`)
     }
     const pathSvc = makePathService({ directory: dir, worktree: dir, platform: process.platform })
     const fileSvc = makeNotebookFileService()
