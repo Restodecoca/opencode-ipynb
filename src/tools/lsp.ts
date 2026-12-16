@@ -136,6 +136,7 @@ export const ipynbLspTool = tool({
             cause: err
           })
         }
+        context.abort.throwIfAborted()
         const virtualPath = materializedPath(absolute, context.directory)
         const sidecarPaths = await permissionAliases(
           virtualPath,
@@ -171,10 +172,12 @@ export const ipynbLspTool = tool({
             cause: err
           })
         }
+        context.abort.throwIfAborted()
         const materialized = await materializeVirtualDocument(
           document,
           context.directory,
           {
+            signal: context.abort,
             ...(context.warningSink === undefined
               ? {}
               : { warningSink: context.warningSink }),

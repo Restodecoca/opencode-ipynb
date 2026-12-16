@@ -11,14 +11,17 @@ import {
   visiblePath
 } from "./sidecar.js"
 import { writeFileAtRootNative } from "../utils/fs/native-fs.js"
+import { throwIfCancelled } from "../utils/abort.js"
 
 export const writeSidecar = async (
   worktree: string,
   filePath: string,
   text: string,
   sink: WarningSink | undefined,
-  scope: object
+  scope: object,
+  signal?: AbortSignal
 ): Promise<string> => {
+  throwIfCancelled(signal)
   const rootReal = await fsp.realpath(worktree)
   const target = materializedPath(filePath, worktree)
   const directoryReal = await fsp.realpath(path.dirname(target))
@@ -47,6 +50,7 @@ export const writeSidecar = async (
             return undefined
           }))?.mode
     if (mode !== undefined && (mode & 0o777) === 0o600) {
+      throwIfCancelled(signal)
       const tracked = trackSidecar(
         scope,
         rootReal,
@@ -54,10 +58,11 @@ export const writeSidecar = async (
         await visiblePath(target, actual, sink),
         text
       )
-      await syncScopeLease(scope, rootReal, sink)
+      await syncScopeLease(scope, rootReal, sink, signal)
       return tracked
     }
   }
+  throwIfCancelled(signal)
   let writtenPath = safeTarget
   try {
     const result = await writeFileAtRootNative({
@@ -65,12 +70,14 @@ export const writeSidecar = async (
       targetPath: safeTarget,
       content: text,
       mode: 0o600,
+      beforeRename: () => throwIfCancelled(signal),
       notify: (context, error) => {
         sink?.add(warningFrom("sidecar-cleanup", error, context))
       }
     })
     writtenPath = result.path
   } catch (error) {
+    if (signal?.aborted === true) throw error
     if (isMissingPathError(error)) {
       throw error
     }
@@ -80,6 +87,7 @@ export const writeSidecar = async (
       }`
     )
   }
+  throwIfCancelled(signal)
   const tracked = trackSidecar(
     scope,
     rootReal,
@@ -87,6 +95,6 @@ export const writeSidecar = async (
     await visiblePath(target, writtenPath, sink),
     text
   )
-  await syncScopeLease(scope, rootReal, sink)
+  await syncScopeLease(scope, rootReal, sink, signal)
   return tracked
 }

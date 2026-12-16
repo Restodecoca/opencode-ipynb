@@ -214,6 +214,65 @@ describe("virtual notebook materialization", () => {
     }
   })
 
+  it("writes neither sidecar nor lease when cancelled before starting", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-cancel-start-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const controller = new AbortController()
+    controller.abort()
+    try {
+      await expect(
+        materializeVirtualDocument(document, dir, { signal: controller.signal })
+      ).rejects.toThrow("cancelled")
+      expect(fs.existsSync(materializedPath(file, dir))).toBe(false)
+      expect(fs.existsSync(path.join(dir, ".opencode"))).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("leaves no sidecar or temp when cancelled before rename", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-cancel-rename-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const controller = new AbortController()
+    setBeforeRenameHook(() => {
+      controller.abort()
+    })
+    try {
+      await expect(
+        materializeVirtualDocument(document, dir, { signal: controller.signal })
+      ).rejects.toThrow("cancelled")
+      expect(fs.existsSync(materializedPath(file, dir))).toBe(false)
+      expect(fs.readdirSync(dir).filter((entry) => entry.endsWith(".tmp"))).toEqual([])
+      expect(fs.existsSync(path.join(dir, ".opencode"))).toBe(false)
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("writes the sidecar but no lease when cancelled before the lease rename", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-cancel-lease-"))
+    const file = path.join(dir, "nav.ipynb")
+    const document = buildNotebookVirtualDocument(notebook, { filePath: file })
+    const controller = new AbortController()
+    setBeforeRenameHook((target) => {
+      if (target.endsWith(".json")) controller.abort()
+    })
+    try {
+      await expect(
+        materializeVirtualDocument(document, dir, { signal: controller.signal })
+      ).rejects.toThrow("cancelled")
+      expect(fs.existsSync(materializedPath(file, dir))).toBe(true)
+      const owners = path.join(dir, ".opencode", "ipynb-lsp", "owners")
+      expect(fs.existsSync(owners) ? fs.readdirSync(owners) : []).toEqual([])
+    } finally {
+      setBeforeRenameHook(undefined)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("refreshes an existing sidecar after the notebook changes", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-materialize-"))
     const file = path.join(dir, "nav.ipynb")

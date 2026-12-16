@@ -25,6 +25,7 @@ export interface MaterializedDocument {
 export interface MaterializeOptions {
   readonly warningSink?: WarningSink | undefined
   readonly scope?: object | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface CleanupOptions {

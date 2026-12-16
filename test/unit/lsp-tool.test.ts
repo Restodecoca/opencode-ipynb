@@ -244,6 +244,37 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it("does not materialize when cancelled during the edit permission prompt", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-cancel-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const controller = new AbortController()
+    let asks = 0
+    const context = {
+      ...makeContext(dir),
+      abort: controller.signal,
+      ask: async (input: { permission: string }) => {
+        asks += 1
+        if (input.permission === "edit") controller.abort()
+      }
+    }
+    try {
+      const result = (await ipynbLspTool.execute(
+        { filePath: file, operation: "materialize" },
+        context
+      )) as ObjectToolResult
+      expect(controller.signal.aborted).toBe(true)
+      expect(asks).toBe(3)
+      expect(result.metadata?.error).toBe(true)
+      expect(
+        fs.readdirSync(dir).filter((entry) => entry.startsWith("opencode-ipynb-lsp-"))
+      ).toEqual([])
+      expect(fs.existsSync(path.join(dir, ".opencode"))).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("materializes under the session directory when the worktree is a parent", async () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-sub-"))
     const sub = path.join(project, "sub")

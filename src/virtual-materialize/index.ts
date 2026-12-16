@@ -45,7 +45,8 @@ export const materializeVirtualDocument = async (
       document.filePath,
       text,
       sink,
-      options?.scope ?? defaultSidecarScope
+      options?.scope ?? defaultSidecarScope,
+      options?.signal
     )
     const warnings = forward()
     return {
@@ -108,7 +109,8 @@ export const refreshMaterializedDocument = async (
     document.filePath,
     sanitizeNotebookText(document),
     options?.warningSink,
-    options?.scope ?? defaultSidecarScope
+    options?.scope ?? defaultSidecarScope,
+    options?.signal
   )
   return true
 }

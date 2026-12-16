@@ -11,6 +11,7 @@ import {
   writeFileAtRootNative
 } from "../utils/fs/native-fs.js"
 import { type WarningSink, warningFrom } from "../utils/warnings.js"
+import { throwIfCancelled } from "../utils/abort.js"
 import {
   activeSidecars,
   QUARANTINE_FILE,
@@ -324,8 +325,10 @@ const writeOwnedLeaseUnlocked = async (
   rootReal: string,
   identity: OwnerIdentity,
   entries: ReadonlyArray<SidecarLeaseEntry>,
-  sink: WarningSink | undefined
+  sink: WarningSink | undefined,
+  signal?: AbortSignal
 ): Promise<boolean> => {
+  throwIfCancelled(signal)
   const registry = await openRegistryDirectory(rootReal, sink, true)
   if (registry.kind !== "opened") return false
   closePinned(registry.dir, sink)
@@ -344,6 +347,7 @@ const writeOwnedLeaseUnlocked = async (
     `${identity.token}.json`
   )
   try {
+    throwIfCancelled(signal)
     await writeFileAtRootNative({
       rootPath: rootReal,
       targetPath: target,
@@ -351,12 +355,14 @@ const writeOwnedLeaseUnlocked = async (
       mode: 0o600,
       directoryMode: 0o700,
       noFollowFinal: true,
+      beforeRename: () => throwIfCancelled(signal),
       notify: (context, error) => {
         sink?.add(warningFrom("sidecar-cleanup", error, context))
       }
     })
     return true
   } catch (error) {
+    if (signal?.aborted === true) throw error
     sink?.add(
       warningFrom("sidecar-cleanup", error, `writing sidecar lease ${target}`)
     )
@@ -368,11 +374,13 @@ export const writeOwnedLease = (
   rootReal: string,
   identity: OwnerIdentity,
   entries: ReadonlyArray<SidecarLeaseEntry>,
-  sink: WarningSink | undefined
+  sink: WarningSink | undefined,
+  signal?: AbortSignal
 ): Promise<boolean> =>
-  withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), () =>
-    writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
-  )
+  withLeaseLock(path.resolve(leaseFileForToken(rootReal, identity.token)), () => {
+    throwIfCancelled(signal)
+    return writeOwnedLeaseUnlocked(rootReal, identity, entries, sink, signal)
+  })
 
 const readLeaseEntriesForToken = async (
   rootReal: string,
@@ -705,11 +713,14 @@ export const removeLeaseFile = (
 export const syncScopeLease = async (
   scope: object,
   rootReal: string,
-  sink: WarningSink | undefined
+  sink: WarningSink | undefined,
+  signal?: AbortSignal
 ): Promise<void> => {
+  throwIfCancelled(signal)
   const identity = await ownerIdentityFor(scope, sink)
   const file = leaseFileForToken(rootReal, identity.token)
   await withLeaseLock(path.resolve(file), async () => {
+    throwIfCancelled(signal)
     const tracked = activeSidecars.get(scope)?.get(rootReal)
     const entries: SidecarLeaseEntry[] = []
     if (tracked !== undefined) {
@@ -721,11 +732,12 @@ export const syncScopeLease = async (
         entries.push({ path: relative, hash })
       }
     }
+    throwIfCancelled(signal)
     if (withPendingEntries(rootReal, identity.token, entries).length === 0) {
       await removeLeaseFileInRoot(rootReal, `${identity.token}.json`, sink)
       return
     }
-    await writeOwnedLeaseUnlocked(rootReal, identity, entries, sink)
+    await writeOwnedLeaseUnlocked(rootReal, identity, entries, sink, signal)
   })
 }
 
