@@ -113,6 +113,103 @@ describe("ipynb_lsp tool", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("reports a configured non-executable pyright as pyright-not-executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-noexec-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const configured = path.join(dir, "not-executable-pyright")
+    fs.writeFileSync(configured, "#!/bin/sh\necho '{}'\n", "utf8")
+    fs.chmodSync(configured, 0o644)
+    process.env[ENV] = JSON.stringify({ pyrightPath: configured })
+    const sink = makeWarningSink()
+    const asks: Array<{ permission: string }> = []
+    const context = {
+      ...makeContext(dir, sink),
+      ask: async (input: { permission: string }) => {
+        asks.push(input)
+      }
+    }
+    try {
+      const result = await runTool(file, context)
+      expect(result.metadata?.skipped).toBe("pyright-not-executable")
+      expect(result.metadata?.error).toBe(true)
+      expect(result.output).toContain("could not be executed")
+      expect(result.output).toContain("executable file")
+      expect(result.output).not.toContain("Install it")
+      expect(result.output).not.toContain("pyright was not found")
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
+      expect(
+        sink.drain().some((warning) => (warning.detail ?? "").includes(configured))
+      ).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("reports a configured non-regular pyright path as pyright-not-executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-nonregular-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const configured = path.join(dir, "pyright-directory")
+    fs.mkdirSync(configured)
+    process.env[ENV] = JSON.stringify({ pyrightPath: configured })
+    const sink = makeWarningSink()
+    const asks: Array<{ permission: string }> = []
+    const context = {
+      ...makeContext(dir, sink),
+      ask: async (input: { permission: string }) => {
+        asks.push(input)
+      }
+    }
+    try {
+      const result = await runTool(file, context)
+      expect(result.metadata?.skipped).toBe("pyright-not-executable")
+      expect(result.metadata?.error).toBe(true)
+      expect(result.output).toContain("could not be executed")
+      expect(result.output).not.toContain("Install it")
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
+      expect(
+        sink.drain().some((warning) => (warning.detail ?? "").includes(configured))
+      ).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("reports stat permission errors as pyright-not-executable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-stat-eacces-"))
+    const file = path.join(dir, "notebook.ipynb")
+    fs.writeFileSync(file, makeNotebook())
+    const locked = path.join(dir, "locked")
+    fs.mkdirSync(locked)
+    const configured = path.join(locked, "pyright")
+    fs.writeFileSync(configured, "#!/bin/sh\necho '{}'\n", "utf8")
+    fs.chmodSync(configured, 0o755)
+    fs.chmodSync(locked, 0o000)
+    process.env[ENV] = JSON.stringify({ pyrightPath: configured })
+    const sink = makeWarningSink()
+    const asks: Array<{ permission: string }> = []
+    const context = {
+      ...makeContext(dir, sink),
+      ask: async (input: { permission: string }) => {
+        asks.push(input)
+      }
+    }
+    try {
+      const result = await runTool(file, context)
+      expect(result.metadata?.skipped).toBe("pyright-not-executable")
+      expect(result.metadata?.error).toBe(true)
+      expect(result.output).not.toContain("Install it")
+      expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
+      expect(
+        sink.drain().some((warning) => (warning.detail ?? "").includes(configured))
+      ).toBe(true)
+    } finally {
+      fs.chmodSync(locked, 0o700)
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("refuses non-Python notebooks", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-lsp-r-"))
     const file = path.join(dir, "notebook.ipynb")

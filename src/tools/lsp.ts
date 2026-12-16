@@ -10,10 +10,10 @@ import {
   type ToolContext
 } from "../tool.js"
 import {
+  checkPyrightAvailability,
   diagnoseNotebook,
   diagnosticFallbackTempPath,
   diagnosticTempPath,
-  isPyrightAvailable,
   probePyrightCommand
 } from "../notebook-diagnostics.js"
 import { loadNotebookDocument } from "../load-document.js"
@@ -27,9 +27,15 @@ import { resolveToolOptions } from "./_resolveOptions.js"
 import { errorToMessage, PermissionDeniedError } from "../domain/errors.js"
 import { assertReadPermission } from "./_readPermission.js"
 import { permissionAliases } from "../services/PermissionService.js"
-import { isRegularFile } from "../utils/fs/fs-probe.js"
+import { isExecutableFile } from "../utils/fs/fs-probe.js"
 import { MAX_READ_RESPONSE_CHARS } from "../utils/limits.js"
 import { capDiagnosticMetadata } from "../utils/metadata.js"
+
+const PYRIGHT_NOT_FOUND_MESSAGE =
+  "pyright was not found. Install it (for example `uv tool install pyright` or `npm i -g pyright`) or set the plugin `pyrightPath` option."
+
+const PYRIGHT_NOT_EXECUTABLE_MESSAGE =
+  "pyright could not be executed. Check that the configured `pyrightPath` points to an executable file and that its permissions allow execution."
 
 const args = {
   filePath: z.string().describe("Absolute or relative path to the .ipynb file"),
@@ -244,7 +250,7 @@ export const ipynbLspTool = tool({
       const pyrightProbe = probePyrightCommand(pluginOpts.pyrightPath)
       const pyrightBinary = pyrightProbe.ok ? pyrightProbe.command : undefined
       const pyrightExists =
-        pyrightBinary !== undefined && isRegularFile(pyrightBinary)
+        pyrightBinary !== undefined && isExecutableFile(pyrightBinary)
       if (
         pyrightExists &&
         pyrightBinary !== undefined &&
@@ -271,22 +277,26 @@ export const ipynbLspTool = tool({
         }
         context.abort.throwIfAborted()
       }
-      const pyrightAvailable = await isPyrightAvailable(
+      const pyrightAvailability = await checkPyrightAvailability(
         pluginOpts.pyrightPath,
         pluginOpts.diagnosticsTimeoutMs,
         context.abort,
         context.warningSink === undefined ? undefined : { warningSink: context.warningSink }
       )
       context.abort.throwIfAborted()
-      if (!pyrightAvailable) {
+      if (!pyrightAvailability.ok) {
+        const skipped = pyrightAvailability.skipped
         return {
           title: `ipynb_lsp ${input.filePath}`,
           output:
-            "pyright was not found. Install it (for example `uv tool install pyright` or `npm i -g pyright`) or set the plugin `pyrightPath` option.",
+            skipped === "pyright-not-found"
+              ? PYRIGHT_NOT_FOUND_MESSAGE
+              : PYRIGHT_NOT_EXECUTABLE_MESSAGE,
           metadata: {
             filePath: absolute,
             notebookDiagnostics: [],
-            skipped: "pyright-not-found"
+            skipped,
+            ...(skipped === "pyright-not-found" ? {} : { error: true })
           }
         }
       }
@@ -355,8 +365,10 @@ export const ipynbLspTool = tool({
       if (result.skipped !== undefined) {
         const message =
           result.skipped === "pyright-not-found"
-            ? "pyright was not found. Install it (for example `uv tool install pyright` or `npm i -g pyright`) or set the plugin `pyrightPath` option."
-            : result.skipped === "timeout"
+            ? PYRIGHT_NOT_FOUND_MESSAGE
+            : result.skipped === "pyright-not-executable"
+              ? PYRIGHT_NOT_EXECUTABLE_MESSAGE
+              : result.skipped === "timeout"
               ? `Diagnostics timed out after ${pluginOpts.diagnosticsTimeoutMs}ms; no conclusion was reached.`
               : result.skipped === "aborted"
                 ? "Diagnostics were aborted; no conclusion was reached."

@@ -20,13 +20,16 @@ import {
 } from "./utils/fs/native-fs.js"
 
 export {
+  checkPyrightAvailability,
   ShellCommandError,
   hasShellMetacharacters,
   isPyrightAvailable,
   probePyrightCommand,
   resolvePyrightCommand,
   shellCommandRefusal,
-  type PyrightAvailabilityOptions
+  type PyrightAvailabilityOptions,
+  type PyrightAvailabilityResult,
+  type PyrightUnavailableReason
 } from "./notebook-pyright.js"
 export { sanitizeNotebookText } from "./notebook-sanitize.js"
 export { diagnosticFallbackTempPath, diagnosticTempPath } from "./diagnostic-temp.js"

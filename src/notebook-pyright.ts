@@ -4,6 +4,7 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { isExecutableFile } from "./utils/fs/fs-probe.js"
+import { isMissingPathError } from "./utils/fs/fs-errors.js"
 import { killProcessTree } from "./utils/process/process-tree.js"
 import { type WarningSink, warningFrom } from "./utils/warnings.js"
 
@@ -274,35 +275,55 @@ export interface PyrightAvailabilityOptions {
   readonly warningSink?: WarningSink | undefined
 }
 
-export const isPyrightAvailable = async (
+export type PyrightUnavailableReason =
+  | "pyright-not-found"
+  | "pyright-not-executable"
+
+export type PyrightAvailabilityResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly skipped: PyrightUnavailableReason }
+
+const absolutePyrightAvailability = (
+  configured: string,
+  sink: WarningSink | undefined
+): PyrightAvailabilityResult => {
+  try {
+    if (!fs.statSync(configured).isFile()) {
+      sink?.add(
+        warningFrom(
+          "python-probe",
+          new Error("the configured pyright path is not a file"),
+          `pyrightPath=${configured}`
+        )
+      )
+      return { ok: false, skipped: "pyright-not-executable" }
+    }
+    if (process.platform !== "win32") {
+      fs.accessSync(configured, fsConstants.X_OK)
+    }
+    return { ok: true }
+  } catch (error) {
+    sink?.add(
+      warningFrom("python-probe", error, `pyrightPath=${configured}`)
+    )
+    return {
+      ok: false,
+      skipped: isMissingPathError(error)
+        ? "pyright-not-found"
+        : "pyright-not-executable"
+    }
+  }
+}
+
+export const checkPyrightAvailability = async (
   configured: string | undefined,
   timeoutMs = 5_000,
   signal?: AbortSignal,
   options?: PyrightAvailabilityOptions
-): Promise<boolean> => {
+): Promise<PyrightAvailabilityResult> => {
   const sink = options?.warningSink
   if (configured !== undefined && path.isAbsolute(configured)) {
-    try {
-      if (!fs.statSync(configured).isFile()) {
-        sink?.add(
-          warningFrom(
-            "python-probe",
-            new Error("the configured pyright path is not a file"),
-            `pyrightPath=${configured}`
-          )
-        )
-        return false
-      }
-      if (process.platform !== "win32") {
-        fs.accessSync(configured, fsConstants.X_OK)
-      }
-      return true
-    } catch (error) {
-      sink?.add(
-        warningFrom("python-probe", error, `pyrightPath=${configured}`)
-      )
-      return false
-    }
+    return absolutePyrightAvailability(configured, sink)
   }
   const probe = probePyrightCommand(configured)
   if (!probe.ok) {
@@ -311,7 +332,7 @@ export const isPyrightAvailable = async (
         warningFrom("python-probe", probe.error, `pyrightPath=${configured}`)
       )
     }
-    return false
+    return { ok: false, skipped: "pyright-not-found" }
   }
   const command = probe.command
   const shell = probe.shell
@@ -319,6 +340,8 @@ export const isPyrightAvailable = async (
   const cached = pyrightAvailability.get(key)
   if (cached !== undefined && Date.now() - cached.at < PYRIGHT_AVAILABILITY_TTL_MS) {
     return cached.ok
+      ? { ok: true }
+      : { ok: false, skipped: "pyright-not-found" }
   }
   let ok = false
   let cacheable = true
@@ -340,5 +363,15 @@ export const isPyrightAvailable = async (
   }
   if (cacheable) rememberPyrightAvailability(key, ok)
   return ok
+    ? { ok: true }
+    : { ok: false, skipped: "pyright-not-found" }
 }
+
+export const isPyrightAvailable = async (
+  configured: string | undefined,
+  timeoutMs = 5_000,
+  signal?: AbortSignal,
+  options?: PyrightAvailabilityOptions
+): Promise<boolean> =>
+  (await checkPyrightAvailability(configured, timeoutMs, signal, options)).ok
 
