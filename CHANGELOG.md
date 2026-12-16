@@ -47,8 +47,11 @@
   full-parser guard keep exact behavior, while larger inputs up to 2,000,000
   characters, 50,000 lines, and 64 segments split only at top-level blank-line
   block boundaries outside top-level fenced code and HTML block types 1-7
-  (never inside indented/list/blockquote continuations or list-item fences),
-  preserve raw-text inline state across segments, revalidate each segment
+  (never inside indented/list/blockquote continuations or list-item fences;
+  empty list markers and non-paragraph list content are classified, type-6/7
+  HTML interiors are ignored until their terminating blank line, and type-7
+  blocks are not started inside paragraphs), preserve raw-text inline state
+  across segments, revalidate each segment
   against the per-segment 300,000-character/10,000-line/delimiter/container/
   indent/link/image-marker budgets, fall back to smaller greedy-packed segments
   when a maximal segment exceeds a structural budget, collect link reference
@@ -137,7 +140,11 @@
   `protocol`, `serve_request`, and `validation`) with focused pytest tests
   including error and boundary paths (1,721 mutants, 1,428 killed / 82.98%,
   no uncovered mutants, 75% gate); mutmut still reruns on dependency and
-  helper-source changes. Added `test/unit/json-patch-internals.test.ts`,
+  helper-source changes, `test:mutation:python` clears the `mutants/` cache
+  before runs, and `scripts/check-mutation.py` verifies every configured
+  module has mutation metadata. Also fixed the whitespace-only source fallback
+  in one-shot/serve-request error index mapping and pinned additional
+  markdown-safe survivors with behavioral tests. Added `test/unit/json-patch-internals.test.ts`,
   extended truncation and markdown-safety tests, and expanded the Python
   helper oracle so every selected helper module has covering tests.
 - Packaging checks derive the shipped `python/ipynb_helper/*.py` manifest from

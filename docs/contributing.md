@@ -184,9 +184,10 @@ read `process.env` for options inside tools/services.
   `json-patch-failure.test.ts`, `json-patch-internals.test.ts`,
   `json-patch-fuzz.test.ts`, `truncate.test.ts`, `i18n-hints.test.ts`, and
   `markdown-safe.test.ts`. Thresholds are `high: 90`, `low: 80`, `break: 75`;
-  the measured run is 1,036 mutants at 91.12%. Remaining survivors are
-  behavior-preserving guards, unreachable limits, or the oversized-string
-  cap. Modules whose focused tests contain CPU-budget regression assertions
+  Stryker reports survivors with their location and diff; review them as
+  coverage gaps rather than assuming equivalence (the latest run's concrete
+  survivor cases are pinned by behavioral tests in
+  `test/unit/markdown-safe.test.ts`). Modules whose focused tests contain CPU-budget regression assertions
   (percent parsing/export and large JSON-patch performance cases) are not
   included because Stryker instrumentation inflates hot-loop CPU time past
   those budgets; `test/unit/json-patch-internals.test.ts` covers the
@@ -200,11 +201,13 @@ read `process.env` for options inside tools/services.
   pytest oracle and covers the selected modules' error and boundary paths;
   the measured run is 1,721 mutants with 1,428 killed (82.98%) and no
   uncovered mutants. `python/requirements-mutation.txt` pins
-  `mutmut`/`pytest`. If you change `only_mutate` locally after an earlier run,
-  remove `mutants/` first so freshly selected files are not mistaken for
-  cached unmodified copies.
+  `mutmut`/`pytest`. `bun run test:mutation:python` clears `mutants/` before
+  running mutmut so newly selected modules cannot be mistaken for cached
+  unmodified copies from an earlier configuration.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
-  below the 75% threshold or when any mutant has no covering test.
+  below the 75% threshold, when any mutant has no covering test, or when any
+  configured `only_mutate` source lacks mutation metadata in the results
+  directory.
 
 ## Known debt
 
