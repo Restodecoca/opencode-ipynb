@@ -11,6 +11,7 @@ export interface PathIdentitySnapshot {
   readonly identity: ReadIdentity
   readonly isFile: boolean
   readonly nlink: bigint
+  readonly realPath: string
 }
 
 export const samePath = (left: string, right: string): boolean => {
@@ -25,11 +26,13 @@ export const readPathIdentity = (target: string, filePath: string) =>
   Effect.tryPromise({
     try: async () => {
       const stat = await fsp.stat(target, { bigint: true })
+      const realPath = await fsp.realpath(target)
       const identity: ReadIdentity = { dev: stat.dev, ino: stat.ino }
       return {
         identity,
         isFile: stat.isFile(),
-        nlink: stat.nlink
+        nlink: stat.nlink,
+        realPath
       } satisfies PathIdentitySnapshot
     },
     catch: (err) =>
@@ -60,7 +63,7 @@ export const assertApprovedPathUnchanged = (
     if (
       !current.isFile ||
       current.nlink > 1n ||
-      !samePath(target, currentReal) ||
+      !samePath(approved.realPath, currentReal) ||
       !identitiesMatchForRead(approved.identity, current.identity, true)
     ) {
       return yield* new NotebookValidationError({
