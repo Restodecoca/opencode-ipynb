@@ -200,7 +200,7 @@ read `process.env` for options inside tools/services.
   changes (`on_dependency_change = "rerun"` plus `cache_invalidation_files`
   for the runner/helper modules). `python/tests/test_ipynb_helper.py` is the
   pytest oracle and covers the selected modules' error and boundary paths;
-  the measured run is 1,721 mutants with 1,428 killed (82.98%) and no
+  the measured run is 1,729 mutants with 1,436 killed (83.05%) and no
   uncovered mutants. `python/requirements-mutation.txt` pins
   `mutmut`/`pytest`. `bun run test:mutation:python` clears `mutants/` before
   running mutmut so newly selected modules cannot be mistaken for cached
