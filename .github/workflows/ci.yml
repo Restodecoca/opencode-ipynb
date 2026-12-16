@@ -305,6 +305,9 @@ jobs:
       - name: Typecheck tests
         run: bun run typecheck:tests
 
+      - name: Python helper tests
+        run: python -m pytest python/tests -q
+
       - name: Test
         env:
           SKIP_LOCK_BENCH: "1"
@@ -352,6 +355,9 @@ jobs:
 
       - name: Typecheck tests
         run: bun run typecheck:tests
+
+      - name: Python helper tests
+        run: python -m pytest python/tests -q
 
       - name: Test
         env:

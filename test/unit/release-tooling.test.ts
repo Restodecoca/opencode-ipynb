@@ -548,6 +548,40 @@ describe("CI release gates", () => {
     }
   })
 
+  it("runs Python pytest in every platform job", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    for (const id of [
+      "platform-windows",
+      "platform-macos",
+      "platform-linux-310",
+      "platform-linux-313"
+    ]) {
+      const job = ci.jobs[id] as {
+        steps: Array<{ name?: string; run?: string }>
+      }
+      expect(job).toBeDefined()
+      expect(
+        job.steps.some(
+          (step) =>
+            step.run?.includes("python -m pytest python/tests") === true
+        ),
+        id
+      ).toBe(true)
+      expect(
+        job.steps.some((step) =>
+          step.uses?.startsWith("actions/setup-python@")
+        ),
+        id
+      ).toBe(true)
+      expect(
+        job.steps.some((step) =>
+          step.run?.includes("requirements-test.txt")
+        ),
+        id
+      ).toBe(true)
+    }
+  })
+
   it("names every CI job exactly as branch protection requires", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const policy = JSON.parse(read(".github/branch-protection.json")) as {
