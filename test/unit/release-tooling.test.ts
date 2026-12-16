@@ -106,7 +106,7 @@ describe("release dependency policy", () => {
       command: "C:\\Windows\\System32\\cmd.exe",
       args: ["/d", "/s", "/c", "npm.cmd", "install", "pkg.tgz"]
     })
-    expect(npmInvocation(["pack"], "win32", undefined)).toEqual({
+    expect(npmInvocation(["pack"], "win32", "")).toEqual({
       command: "cmd.exe",
       args: ["/d", "/s", "/c", "npm.cmd", "pack"]
     })

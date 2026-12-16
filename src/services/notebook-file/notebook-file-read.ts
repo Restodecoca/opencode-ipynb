@@ -249,10 +249,11 @@ export const makeNotebookReadText = (options: {
           try {
             const opened = await handle.stat()
             const openedBig = await handle.stat({ bigint: true })
-            const openedIdentity: ReadIdentity = {
-              dev: openedBig.dev,
-              ino: openedBig.ino
-            }
+            const openedHasBig =
+              typeof openedBig.dev === "bigint" && typeof openedBig.ino === "bigint"
+            const openedIdentity: ReadIdentity = openedHasBig
+              ? { dev: openedBig.dev, ino: openedBig.ino }
+              : { dev: opened.dev, ino: opened.ino }
             if (!opened.isFile()) {
               throw new NotebookValidationError({
                 message: "notebook path is not a regular file",
@@ -301,15 +302,15 @@ export const makeNotebookReadText = (options: {
               })
             }
             const currentBig = await fsp.stat(openedReal, { bigint: true })
-            const currentIdentity: ReadIdentity = {
-              dev: currentBig.dev,
-              ino: currentBig.ino
-            }
+            const currentIdentity: ReadIdentity = openedHasBig
+              ? { dev: currentBig.dev, ino: currentBig.ino }
+              : { dev: opened.dev, ino: opened.ino }
             const identityAvailable =
               identityIsUsable(openedIdentity) &&
               identityIsUsable(currentIdentity)
             if (
               identityAvailable &&
+              openedHasBig &&
               !identitiesMatch(openedIdentity, currentIdentity)
             ) {
               throw new NotebookValidationError({

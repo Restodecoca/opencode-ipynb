@@ -407,8 +407,9 @@ describe("Jupytext percent format", () => {
       try {
         const result = spawnSync(python, [script], { encoding: "utf8" })
         expect(result.status).toBe(0)
-        expect(result.stdout).toContain("\n# %%\nend\n")
-        expect(result.stdout).toContain("#\\literal\nraw end\n")
+        const stdout = result.stdout.replace(/\r\n/g, "\n")
+        expect(stdout).toContain("\n# %%\nend\n")
+        expect(stdout).toContain("#\\literal\nraw end\n")
         expect(result.stderr).not.toContain("SyntaxWarning")
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
