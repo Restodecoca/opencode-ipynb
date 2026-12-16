@@ -360,16 +360,28 @@ const makeExecutionImpl = (
             feature: "notebook execution"
           })
         }
-        if (kernelPathResolved) {
-          const currentReal = yield* Effect.tryPromise({
-            try: () => fsp.realpath(kernelPath),
-            catch: (err) =>
-              new NotebookValidationError({
-                message: "failed to resolve notebook path",
-                filePath: abs,
-                issues: [err instanceof Error ? err.message : String(err)]
-              })
-          })
+        const realResult = yield* Effect.promise(async () => {
+          try {
+            return { ok: true as const, value: await fsp.realpath(kernelPath) }
+          } catch (error) {
+            return { ok: false as const, error }
+          }
+        })
+        if (!realResult.ok) {
+          const code = (realResult.error as NodeJS.ErrnoException | undefined)?.code
+          if (kernelPathResolved || (code !== "ENOENT" && code !== "ENOTDIR")) {
+            return yield* new NotebookValidationError({
+              message: "failed to resolve notebook path",
+              filePath: abs,
+              issues: [
+                realResult.error instanceof Error
+                  ? realResult.error.message
+                  : String(realResult.error)
+              ]
+            })
+          }
+        } else {
+          const currentReal = realResult.value
           yield* pathSvc.ensureInsideWorktree(currentReal)
           const current = yield* readIdentityAt(kernelPath, abs)
           if (

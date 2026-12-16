@@ -548,6 +548,113 @@ JSON
     }
   })
 
+  it.skipIf(process.platform === "win32")("rejects a symlink swap after the initial kernel realpath fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-run-realpath-swap-"))
+    const approved = path.join(dir, "approved.ipynb")
+    const secret = path.join(dir, "secret.ipynb")
+    fs.writeFileSync(approved, JSON.stringify(notebook("approved = 1")))
+    const secretText = JSON.stringify(notebook("SECRET_EXECUTED = 1"))
+    fs.writeFileSync(secret, secretText)
+    let removed = false
+    let swapped = false
+    const context = {
+      ...makeContext(dir),
+      pluginScope: {},
+      ask: async (request: { permission: string }) => {
+        if (!swapped && request.permission === "shell") {
+          swapped = true
+          fs.rmSync(approved, { force: true })
+          fs.symlinkSync(secret, approved)
+        }
+      }
+    } as unknown as ToolContext
+    const pathSvc = makePathService({
+      directory: dir,
+      worktree: dir,
+      platform: process.platform
+    })
+    const realFileSvc = makeNotebookFileService({ worktree: dir })
+    const fileSvc = {
+      ...realFileSvc,
+      read: (target: string) =>
+        Effect.flatMap(realFileSvc.read(target), (value) => {
+          if (!removed && path.resolve(target) === path.resolve(approved)) {
+            removed = true
+            fs.rmSync(approved, { force: true })
+          }
+          return Effect.succeed(value)
+        })
+    }
+    const permSvc = makePermissionService(context)
+    const pythonSvc = {
+      probe: () =>
+        Effect.succeed({
+          pythonPath: "/usr/bin/python3",
+          version: "3",
+          executable: "/usr/bin/python3",
+          from: "options" as const
+        }),
+      findHelper: () => Effect.succeed("/tmp/ipynb_runner.py"),
+      checkDependencies: () => Effect.succeed([]),
+      candidates: () => Effect.succeed([]),
+      checkImport: () => Effect.succeed({ name: "x", available: true, detail: "ok" }),
+      doctor: () => Effect.succeed({} as never)
+    } as unknown as PythonServiceShape
+    let kernelCalled = false
+    const kernel = {
+      execute: () => {
+        kernelCalled = true
+        return Effect.succeed({
+          success: true,
+          executedCells: [0],
+          durationMs: 1,
+          outputs: []
+        })
+      }
+    } as unknown as KernelManagerShape
+    const exec = makeExecutionImpl(pathSvc, fileSvc, permSvc, pythonSvc, {
+      kernelManager: kernel,
+      warmKernel: true,
+      defaultTimeoutMs: 30_000
+    })
+    try {
+      const readPath = await assertReadPermission(context, approved)
+      const exit = await Effect.runPromiseExit(
+        exec.execute(
+          readPath,
+          {
+            mode: "cell",
+            cellIndex: 0,
+            start: undefined,
+            end: undefined,
+            kernel: undefined,
+            timeoutMs: 30_000,
+            save: false,
+            workingDirectory: undefined,
+            maxOutputChars: 4_000
+          },
+          { signal: context.abort }
+        )
+      )
+      expect(removed).toBe(true)
+      expect(swapped).toBe(true)
+      expect(exit._tag).toBe("Failure")
+      expect(kernelCalled).toBe(false)
+      expect(fs.readFileSync(secret, "utf8")).toBe(secretText)
+      if (exit._tag === "Failure") {
+        const failure = Cause.findErrorOption(exit.cause)
+        expect(failure._tag).toBe("Some")
+        if (failure._tag === "Some") {
+          expect((failure.value as { message: string }).message).toContain(
+            "changed after the run was approved"
+          )
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("refuses to save when raw outputs were omitted by the size cap", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-raw-omitted-"))
     const file = path.join(dir, "n.ipynb")
