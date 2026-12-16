@@ -193,7 +193,7 @@ Notebooks can be enormous. By default the plugin never dumps a full notebook int
 - `ipynb_read` defaults to **not** including outputs. Set `includeOutputs: true` to opt in. Images/base64 are omitted by default; set `includeImages: true` to receive them as file attachments (the text block still only contains a size notice).
 - `maxSourceChars` (default 12 000) and `maxOutputChars` (default 6 000) cap per-cell source/output; tracebacks have their own 8 000-character cap.
 - `ipynb_export` markdown without outputs prepends YAML front matter (`source`, `kernel`, `language`, cell counts). Its attachment budget is cumulative across the export: data URIs are inlined until 4 MiB, then replaced by an omission notice.
-- Markdown cell attachment expansion uses one bounded full CommonMark parse for cells up to 2,000,000 characters and 50,000 lines within the same structural marker/delimiter/container/indentation/link/image/angle budgets; inputs exceeding any budget are returned unchanged (fail-closed).
+- Markdown cell attachment expansion uses one bounded full CommonMark parse for cells up to 2,000,000 characters and 50,000 lines within the same structural marker/delimiter/container/indentation/link/image budgets, plus an angle-marker budget applied only to cells over 300,000 characters; inputs exceeding any applicable budget are returned unchanged (fail-closed).
 - Notebook reads are limited to 50 MB and `ipynb_read` ranges to 500 cells; use `ipynb_inspect` for a compact summary of very large notebooks.
 - `ipynb_run save=true` reports `saved:false` when no code cell was actually written (for example a markdown-only target).
 - Error tracebacks are capped internally at 8 000 characters.

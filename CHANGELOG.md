@@ -397,7 +397,7 @@ first so it is easy to find.
 - Writes are byte-stable (issue #2): the zod schemas validate only, and the raw
   `JSON.parse` object is passed through unchanged (`applyNotebookDefaults` is
   pure and returns a clone), so no write re-emits the notebook in
-  schema-declaration order. `src/utils/json-patch.ts` splices only the changed
+  schema-declaration order. `src/utils/json-patch/index.ts` splices only the changed
   values into the stored text, so untouched bytes keep their key order, layout,
   escapes, and number literals.
 - `ipynb_edit` mirrors the stored `source` shape: a notebook that stores line
