@@ -414,6 +414,24 @@ describe("inspectCell > source lines", () => {
       expect(inspected.firstLine).toBe(firstLine)
     }
   })
+
+  it("reports image payload bytes rather than unrelated text output bytes", () => {
+    const inspected = inspectCell(
+      codeCell("x", [
+        {
+          output_type: "display_data",
+          data: {
+            "image/png": "QUJD",
+            "text/plain": "x".repeat(20_000)
+          },
+          metadata: {}
+        }
+      ]),
+      0
+    )
+    expect(inspected.outputSummary).toContain("1 image (3 B)")
+    expect(inspected.outputSummary).not.toContain("KB")
+  })
 })
 
 describe("formatInspectSummary > bounded metadata", () => {

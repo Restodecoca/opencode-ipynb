@@ -32,6 +32,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
     const hasOutputs = outputs.length > 0
     const hasError = outputs.some((o) => o["output_type"] === "error")
     let totalBytes = 0
+    let imageBytes = 0
     let hasLarge = false
     let hasImg = false
     let imageCount = 0
@@ -60,7 +61,9 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
               hasImg = true
               imageCount++
               if (typeof value === "string") {
-                totalBytes += imagePayloadBytes(mime, value)
+                const bytes = imagePayloadBytes(mime, value)
+                totalBytes += bytes
+                imageBytes += bytes
               }
             } else {
               const s = typeof value === "string" ? value : JSON.stringify(value)
@@ -91,7 +94,7 @@ export const inspectCell = (cell: CellRaw, index: number): CellInspection => {
     if (hasImg) {
       const shown = Math.min(imageCount, DEFAULT_MAX_IMAGE_NOTICE_COUNT)
       const suffix = imageCount > shown ? "+" : ""
-      summaryParts.push(`${imageCount} image${imageCount > 1 ? "s" : ""} (${humanBytes(totalBytes)})${suffix}`)
+      summaryParts.push(`${imageCount} image${imageCount > 1 ? "s" : ""} (${humanBytes(imageBytes)})${suffix}`)
     }
     if (hasLarge) {
       summaryParts.push("large")
