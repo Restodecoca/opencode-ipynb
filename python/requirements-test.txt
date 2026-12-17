@@ -5,5 +5,5 @@ numpy
 matplotlib
 scikit-learn
 
-markdown-it-py>=3
+markdown-it-py>=4.3.0
 pytest==9.2.0
