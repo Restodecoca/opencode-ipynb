@@ -99,7 +99,7 @@ describe("ipynb_run workingDirectory", () => {
         })
       )
       expect(result.response.success).toBe(true)
-      expect(fs.readFileSync(cwdFile, "utf8").trim()).toBe(fs.realpathSync(sub))
+      expect(fs.readFileSync(cwdFile, "utf8").trim()).toBe(fs.realpathSync.native(sub))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

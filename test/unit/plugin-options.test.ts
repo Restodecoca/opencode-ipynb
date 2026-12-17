@@ -176,8 +176,8 @@ describe("resolvePythonPath", () => {
     else process.env.OPENCODE_IPYNB_PYTHON = original
   })
 
-  const realPython = fs.realpathSync(process.execPath)
-  const otherReal = fs.realpathSync(
+  const realPython = fs.realpathSync.native(process.execPath)
+  const otherReal = fs.realpathSync.native(
     process.platform === "win32" ? (process.env.ComSpec ?? "C:\\Windows\\System32\\cmd.exe") : "/bin/sh"
   )
 

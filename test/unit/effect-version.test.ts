@@ -18,8 +18,8 @@ describe("Effect version alignment", () => {
     expect(dev.effect).toBe("4.1.5")
     expect(installed.version).toBe(dev.effect)
     expect(sdk.dependencies).toEqual(expect.objectContaining({ effect: expect.any(String) }))
-    expect(fs.realpathSync(Bun.resolveSync("effect/package.json", path.dirname(sdkPath)))).toBe(
-      fs.realpathSync(installedPath)
+    expect(fs.realpathSync.native(Bun.resolveSync("effect/package.json", path.dirname(sdkPath)))).toBe(
+      fs.realpathSync.native(installedPath)
     )
   })
 })

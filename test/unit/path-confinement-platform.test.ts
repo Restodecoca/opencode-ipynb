@@ -29,7 +29,7 @@ const probeMacCaseInsensitiveAlias = (): boolean => {
     const lower = path.join(dir, "probe.ipynb")
     fs.writeFileSync(upper, "{}")
     if (!fs.existsSync(lower)) return false
-    return fs.realpathSync(upper) === fs.realpathSync(lower)
+    return fs.realpathSync.native(upper) === fs.realpathSync.native(lower)
   } catch {
     return false
   } finally {

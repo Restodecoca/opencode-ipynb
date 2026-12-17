@@ -426,7 +426,7 @@ describe("virtual notebook materialization", () => {
     fs.symlinkSync(target, link)
     try {
       const sidecar = materializedPath(link)
-      expect(path.dirname(sidecar)).toBe(fs.realpathSync(targetDir))
+      expect(path.dirname(sidecar)).toBe(fs.realpathSync.native(targetDir))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(targetDir, { recursive: true, force: true })
@@ -597,7 +597,7 @@ describe("virtual notebook materialization", () => {
             swapped = true
             fs.renameSync(sub, parked)
             fs.symlinkSync(outside, sub)
-            quarantineDir = fs.realpathSync(parked)
+            quarantineDir = fs.realpathSync.native(parked)
             dir.rename(from, to, replace)
             return
           }
@@ -617,7 +617,7 @@ describe("virtual notebook materialization", () => {
         const sink = makeWarningSink()
         await cleanupVirtualDocuments(root, { warningSink: sink })
         expect(swapped).toBe(true)
-        expect(quarantineDir).toBe(fs.realpathSync(parked))
+        expect(quarantineDir).toBe(fs.realpathSync.native(parked))
         expect(fs.readdirSync(outside)).toEqual([])
         expect(
           sink

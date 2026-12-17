@@ -96,7 +96,7 @@ describe("loadNotebookDocument pythonPath", () => {
         caught = error
       }
       expect(caught).toBe(denial)
-      expect(authorizedPath).toBe(fs.realpathSync(file))
+      expect(authorizedPath).toBe(fs.realpathSync.native(file))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -114,7 +114,7 @@ describe("loadNotebookDocument pythonPath", () => {
     )
     try {
       const doc = await loadNotebookDocument(context(dir, {}), file)
-      const notebookUri = pathToFileURL(fs.realpathSync(file)).href
+      const notebookUri = pathToFileURL(fs.realpathSync.native(file)).href
       expect("id" in (doc.cells[0] ?? {})).toBe(false)
       expect(doc.cells[0]?.uri).toBe(`${notebookUri}#cell=0`)
     } finally {
@@ -133,8 +133,8 @@ describe("loadNotebookDocument pythonPath", () => {
     }
     try {
       const doc = await loadNotebookDocument(context(dir, {}), input)
-      expect(doc.filePath).toBe(fs.realpathSync(file))
-      expect(doc.notebookUri).toBe(pathToFileURL(fs.realpathSync(file)).href)
+      expect(doc.filePath).toBe(fs.realpathSync.native(file))
+      expect(doc.notebookUri).toBe(pathToFileURL(fs.realpathSync.native(file)).href)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -167,7 +167,7 @@ describe("loadNotebookDocument pythonPath", () => {
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
     const sink = makeWarningSink()
-    const realDir = fs.realpathSync(dir)
+    const realDir = fs.realpathSync.native(dir)
     const original = fs.promises.realpath
     const spy = spyOn(fs.promises, "realpath").mockImplementation(((
       target: fs.PathLike,

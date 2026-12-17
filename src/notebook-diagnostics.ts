@@ -114,7 +114,7 @@ export const diagnoseNotebook = async (
   let resolvedFile = lexicalFile
   if (!useLexical) {
     try {
-      resolvedFile = realpathSync(filePath)
+      resolvedFile = realpathSync.native(filePath)
     } catch (error) {
       record(warningFrom("path-resolution", error, `resolving ${filePath}`))
     }

@@ -166,7 +166,7 @@ describe("native filesystem writes", () => {
       fs.symlinkSync(real, link)
       try {
         const target = await resolveNativeTarget(link, path.join(link, "nested", "notes.md"))
-        expect(target).toBe(path.join(fs.realpathSync(real), "nested", "notes.md"))
+        expect(target).toBe(path.join(fs.realpathSync.native(real), "nested", "notes.md"))
         await expect(
           resolveNativeTarget(real, path.join(real, "..", "escape.txt"))
         ).rejects.toMatchObject({ code: "EXDEV" })

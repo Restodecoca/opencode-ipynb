@@ -335,8 +335,8 @@ describe("ipynb_lsp tool", () => {
       expect(result.metadata?.skipped).toBe("pyright-not-found")
       expect(asks.map((ask) => ask.permission)).toEqual(["read", "lsp"])
       expect(asks[0]?.patterns).toContain(input)
-      expect(asks[0]?.patterns).toContain(fs.realpathSync(file))
-      expect(asks[1]?.patterns).toContain(fs.realpathSync(file))
+      expect(asks[0]?.patterns).toContain(fs.realpathSync.native(file))
+      expect(asks[1]?.patterns).toContain(fs.realpathSync.native(file))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

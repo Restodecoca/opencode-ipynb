@@ -34,7 +34,7 @@ export const isExecutableFile = (
 
 export const realpathSyncOrUndefined = (target: string): string | undefined => {
   try {
-    return realpathSync(target)
+    return realpathSync.native(target)
   } catch (error) {
     if (isMissingPathError(error)) return undefined
     throw error

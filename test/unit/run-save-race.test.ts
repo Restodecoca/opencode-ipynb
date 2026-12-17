@@ -271,7 +271,7 @@ describe("ipynb_run save race", () => {
         })
       )
       expect(result.saved).toBe(true)
-      expect(payloadPath).toBe(fs.realpathSync(real))
+      expect(payloadPath).toBe(fs.realpathSync.native(real))
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
       const onDisk = JSON.parse(fs.readFileSync(real, "utf8")) as {
         cells: Array<{ execution_count: number | null; outputs: unknown[] }>

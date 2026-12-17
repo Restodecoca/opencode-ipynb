@@ -543,7 +543,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     }
     const key = (() => {
       try {
-        return realpathSync(filePath)
+        return realpathSync.native(filePath)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           currentSink()?.add(

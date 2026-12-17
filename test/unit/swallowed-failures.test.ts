@@ -762,13 +762,13 @@ printf '{"id": %s, "nonce": "%s", "success": true, "executedCells": [], "duratio
     const file = path.join(dir, "n.ipynb")
     fs.writeFileSync(file, JSON.stringify(notebook))
     const pyright = writeScript(dir, "fake-pyright", '#!/bin/sh\necho \'{"generalDiagnostics":[]}\'\n')
-    const original = fs.realpathSync
-    const spy = spyOn(fs, "realpathSync").mockImplementation(((target: fs.PathLike) => {
+    const original = fs.realpathSync.native
+    const spy = spyOn(fs.realpathSync, "native").mockImplementation(((target: fs.PathLike) => {
       if (path.resolve(String(target)) === path.resolve(file)) {
         throw Object.assign(new Error("cannot resolve"), { code: "EACCES" })
       }
       return original(target)
-    }) as unknown as typeof fs.realpathSync)
+    }) as unknown as typeof fs.realpathSync.native)
     restore.push(() => spy.mockRestore())
     try {
       const result = await diagnoseNotebook({

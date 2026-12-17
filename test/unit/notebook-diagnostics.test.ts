@@ -865,7 +865,7 @@ sys.stdout.buffer.flush()
     try {
       // The temp file lands next to the real notebook, which is the resolved
       // directory; on macOS the lexical temp dir spells it through a symlink.
-      expect(path.dirname(diagnosticTempPath(alias))).toBe(fs.realpathSync(dir))
+      expect(path.dirname(diagnosticTempPath(alias))).toBe(fs.realpathSync.native(dir))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
       fs.rmSync(aliasDir, { recursive: true, force: true })

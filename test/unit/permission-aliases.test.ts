@@ -16,7 +16,7 @@ describe("permissionAliases", () => {
       expect(paths).toContain(alias)
       // The real alias comes back resolved; on macOS the temp dir itself is a
       // symlink (/tmp -> /private/tmp), so the resolved spelling differs.
-      expect(paths).toContain(fs.realpathSync(real))
+      expect(paths).toContain(fs.realpathSync.native(real))
       expect(paths).toContain("alias.ipynb")
       expect(paths).toContain("real.ipynb")
     } finally {
@@ -36,7 +36,7 @@ describe("permissionAliases", () => {
       // The file does not exist yet, so resolve its parent: on macOS the temp
       // dir itself is a symlink (/tmp -> /private/tmp) and a lexical compare
       // reports a spurious mismatch.
-      expect(fs.realpathSync(path.dirname(paths[1]!))).toBe(fs.realpathSync(real))
+      expect(fs.realpathSync.native(path.dirname(paths[1]!))).toBe(fs.realpathSync.native(real))
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
@@ -69,7 +69,7 @@ describe("permissionAliases", () => {
       expect(paths).toContain(file)
       // The file does not exist yet, but its parent does: expect the resolved
       // spelling of the parent (macOS spells the temp dir through a symlink).
-      expect(paths).toContain(path.join(fs.realpathSync(real), "new", "out.py"))
+      expect(paths).toContain(path.join(fs.realpathSync.native(real), "new", "out.py"))
       expect(paths).toContain(path.join("real", "new", "out.py"))
     } finally {
       fs.rmSync(root, { recursive: true, force: true })

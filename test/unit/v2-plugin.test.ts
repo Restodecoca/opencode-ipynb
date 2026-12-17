@@ -782,7 +782,7 @@ describe("LSP integration", () => {
           lineCount: number
         }>
       }
-      const notebookUri = pathToFileURL(fs.realpathSync(file)).href
+      const notebookUri = pathToFileURL(fs.realpathSync.native(file)).href
       expect(document.notebookUri).toBe(notebookUri)
       expect(document.languageId).toBe("python")
       expect(document.fileExtension).toBe(".py")
@@ -830,7 +830,7 @@ describe("LSP integration", () => {
           text: string
         }>
       }
-      expect(firstNotebook.filePath).toBe(fs.realpathSync(file))
+      expect(firstNotebook.filePath).toBe(fs.realpathSync.native(file))
       expect(firstNotebook.notebookDocument).toEqual({
         uri: notebookUri,
         notebookType: "jupyter-notebook",
@@ -1703,13 +1703,13 @@ EOF
           action: "lsp",
           resources: expect.arrayContaining([
             aliasPyright,
-            fs.realpathSync(realPyright),
+            fs.realpathSync.native(realPyright),
             path.join("bin", "fake-pyright"),
             path.join("real", "fake-pyright")
           ]),
           save: expect.arrayContaining([
             aliasPyright,
-            fs.realpathSync(realPyright),
+            fs.realpathSync.native(realPyright),
             path.join("bin", "fake-pyright"),
             path.join("real", "fake-pyright")
           ])
