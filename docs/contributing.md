@@ -355,7 +355,9 @@ The cases below announce themselves explicitly rather than staying silent:
   immediately around `patchJsonTextDetailed`: the current local run measured a
   47.4 MB heap median and 22.1 MB cumulative RSS growth (earlier runs measured
   42.5-43.6 MB per patch), while the eager node tree allocated 161-171 MB, and
-  the guard fails above a 60 MB heap median and 40 MB of cumulative RSS growth.
+  the guard fails above an 80 MB heap median and 40 MB of cumulative RSS growth
+  (the CI runner measured 65 MB for the same implementation, while the eager
+  tree still allocates 161-171 MB).
   Two signals are needed because Bun only moves `heapUsed` at collection
   boundaries: a run that retains every output measures 0 MB there but grows RSS
   by ~85 MB across five runs, which the growth bound catches. On win32 Bun

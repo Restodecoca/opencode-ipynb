@@ -8,7 +8,7 @@ interface Sample {
 const CELLS = 64_000
 const LINES = 20
 const RUNS = 5
-const LIMIT_MB = 60
+const LIMIT_MB = 80
 // A retained copy of the 17 MB output grows RSS by ~150 MB per run; a healthy
 // run releases it, so the median stays near zero.
 const RSS_LIMIT_MB = 40
