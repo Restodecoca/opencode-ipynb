@@ -89,7 +89,7 @@ describe("release dependency policy", () => {
     expect(pkg.scripts.prepack).toBe(
       "bun run build:native && bun run build && bun run scripts/prepack-check.ts"
     )
-    expect(pkg.devDependencies["node-gyp"]).toBe("12.4.0")
+    expect(pkg.devDependencies["node-gyp"]).toBe("13.2.0")
     expect(read("scripts/prepack-check.ts")).toContain("tarball-smoke.mjs")
     expect(read("scripts/prepack-check.ts")).not.toContain("staleMarkers")
     expect(read("scripts/build-native.mjs")).not.toMatch(/npm_config_nodedir\s*:/)
