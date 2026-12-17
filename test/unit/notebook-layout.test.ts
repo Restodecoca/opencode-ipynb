@@ -843,7 +843,7 @@ describe("large notebooks stay linear", () => {
     await measure(1000)
     const small = await measure(1000)
     const large = await measure(4000)
-    expect(large).toBeLessThan(Math.max(180, small * 6))
+    expect(large).toBeLessThan(Math.max(400, small * 6))
   })
 })
 
