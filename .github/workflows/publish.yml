@@ -73,7 +73,7 @@ jobs:
         run: node scripts/verify-native.mjs native-dist/opencode_ipynb_native.node "${{ matrix.tag }}"
 
       - name: Upload native addon
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.tag }}
           path: native-dist/opencode_ipynb_native.node
