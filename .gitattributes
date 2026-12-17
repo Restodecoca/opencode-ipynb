@@ -1,0 +1,3 @@
+# Keep text files LF on every platform: Windows checkouts otherwise turn
+# scripts, changelogs, and fixtures into CRLF and break shebang/regex checks.
+* text=auto eol=lf
