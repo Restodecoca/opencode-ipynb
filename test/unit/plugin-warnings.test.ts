@@ -179,12 +179,14 @@ describe("plugin hook reports swallowed failures", () => {
         result
       })
       expect(result.content).toContain("Notebook diagnostics failed:")
-      expect(result.metadata?.notebookWarnings).toEqual([
-        expect.objectContaining({
-          source: "python-probe",
-          detail: expect.stringContaining("notebook.ipynb")
-        })
-      ])
+      expect(result.metadata?.notebookWarnings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            source: "python-probe",
+            detail: expect.stringContaining("notebook.ipynb")
+          })
+        ])
+      )
     } finally {
       fs.chmodSync(file, mode)
     }

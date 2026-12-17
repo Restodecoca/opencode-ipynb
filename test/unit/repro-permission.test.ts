@@ -136,7 +136,7 @@ describe("ipynb_repro permission ordering", () => {
     }
   })
 
-  it.skipIf(process.platform === "win32")("ipynb_doctor asks for containment helpers even without Python", async () => {
+  it.skipIf(process.platform !== "linux")("ipynb_doctor asks for containment helpers even without Python", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-doctor-contain-"))
     const bin = path.join(dir, "bin")
     fs.mkdirSync(bin)

@@ -124,7 +124,7 @@ describe("virtual notebook materialization", () => {
     let largestRead = 0
     const spy = spyOn(fs.promises, "open").mockImplementation((async (...args: any[]) => {
       const handle = await (original as any)(...args)
-      if (path.resolve(String(args[0])) !== path.resolve(target)) return handle
+      if (!samePhysicalPath(String(args[0]), target)) return handle
       const stat = await handle.stat()
       return {
         stat: async () => ({ ...stat, size: 1, isFile: () => stat.isFile() }),

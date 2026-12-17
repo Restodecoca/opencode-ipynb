@@ -6,6 +6,7 @@ import * as path from "node:path"
 import { NotebookValidationError } from "../../src/domain/errors.js"
 import { makeNotebookFileService } from "../../src/services/notebook-file/NotebookFileService.js"
 import { setAfterRenameHook } from "../native-write-hooks.js"
+import { samePhysicalPath } from "../helpers.js"
 
 const notebook = (source: string): string =>
   `${JSON.stringify(
@@ -73,7 +74,7 @@ describe("concurrent replacement detection", () => {
     let inodeBefore: number | undefined
     let inodeAfter: number | undefined
     setAfterRenameHook((target) => {
-      if (target === file) {
+      if (samePhysicalPath(target, file)) {
         inodeBefore = fs.statSync(file).ino
         fs.writeFileSync(file, notebook("# IN-PLACE"))
         inodeAfter = fs.statSync(file).ino
@@ -116,7 +117,7 @@ describe("concurrent replacement detection", () => {
       trailingNewline: true
     }
     setAfterRenameHook((target) => {
-      if (target === file) {
+      if (samePhysicalPath(target, file)) {
         const competitor = path.join(dir, "competitor.tmp")
         fs.writeFileSync(competitor, notebook("# COMPETITOR"))
         fs.renameSync(competitor, file)

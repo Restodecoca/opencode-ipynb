@@ -20,7 +20,7 @@ import { makeWarningSink } from "../../src/utils/warnings.js"
 import { inspectCell } from "../../src/format/diagnostics.js"
 import { formatOutputs } from "../../src/format/outputs.js"
 import type { ToolContext } from "../../src/tool.js"
-import { cpuMsSince } from "../helpers.js"
+import { cpuMsSince, samePhysicalPath } from "../helpers.js"
 
 const FIXTURES = path.resolve(__dirname, "..", "fixtures")
 
@@ -152,7 +152,7 @@ describe("NotebookSchema validation", () => {
         read: (...args: unknown[]) => Promise<{ bytesRead: number }>
         close: () => Promise<void>
       }>)(target, ...rest)
-      if (path.resolve(String(target)) !== path.resolve(file)) return handle
+      if (!samePhysicalPath(String(target), file)) return handle
       wrapped = true
       const real = await handle.stat()
       return {
@@ -194,7 +194,7 @@ describe("NotebookSchema validation", () => {
         read: (...args: unknown[]) => Promise<{ bytesRead: number }>
         close: () => Promise<void>
       }>)(target, ...rest)
-      if (path.resolve(String(target)) !== path.resolve(file)) return handle
+      if (!samePhysicalPath(String(target), file)) return handle
       wrapped = true
       const real = await handle.stat()
       return {

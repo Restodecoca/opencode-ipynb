@@ -70,7 +70,8 @@ export const materializedPath = (filePath: string, root?: string): string => {
   }
   const lexicalDir = path.dirname(path.resolve(filePath))
   const realDir = path.dirname(realFile)
-  if (realpathSyncOrUndefined(lexicalDir) === realDir) {
+  const resolvedLexicalDir = realpathSyncOrUndefined(lexicalDir)
+  if (resolvedLexicalDir === undefined || resolvedLexicalDir === realDir) {
     return path.join(lexicalDir, fileNameFor(filePath))
   }
   return path.join(realDir, fileNameFor(filePath))

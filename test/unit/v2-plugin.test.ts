@@ -782,7 +782,7 @@ describe("LSP integration", () => {
           lineCount: number
         }>
       }
-      const notebookUri = pathToFileURL(file).href
+      const notebookUri = pathToFileURL(fs.realpathSync(file)).href
       expect(document.notebookUri).toBe(notebookUri)
       expect(document.languageId).toBe("python")
       expect(document.fileExtension).toBe(".py")
@@ -1703,13 +1703,13 @@ EOF
           action: "lsp",
           resources: expect.arrayContaining([
             aliasPyright,
-            realPyright,
+            fs.realpathSync(realPyright),
             path.join("bin", "fake-pyright"),
             path.join("real", "fake-pyright")
           ]),
           save: expect.arrayContaining([
             aliasPyright,
-            realPyright,
+            fs.realpathSync(realPyright),
             path.join("bin", "fake-pyright"),
             path.join("real", "fake-pyright")
           ])

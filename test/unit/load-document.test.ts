@@ -185,7 +185,7 @@ describe("loadNotebookDocument pythonPath", () => {
     }) as unknown as typeof fs.promises.realpath)
     try {
       const doc = await loadNotebookDocument(
-        { ...context(dir, {}), warningSink: sink },
+        { ...context(realDir, {}), warningSink: sink },
         file
       )
       expect(doc.text).toContain("x = 1")

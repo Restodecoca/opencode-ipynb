@@ -11,7 +11,7 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import type { KernelManagerShape } from "../../src/services/kernel/KernelManager.js"
 import type { PythonServiceShape } from "../../src/services/python/PythonService.js"
 import type { ToolContext } from "../../src/tool.js"
-import { mkfifoAvailable } from "../helpers.js"
+import { mkfifoAvailable, samePhysicalPath } from "../helpers.js"
 
 const makeContext = (dir: string): ToolContext =>
   ({
@@ -578,7 +578,7 @@ JSON
       ...realFileSvc,
       read: (target: string) =>
         Effect.flatMap(realFileSvc.read(target), (value) => {
-          if (!removed && path.resolve(target) === path.resolve(approved)) {
+          if (!removed && samePhysicalPath(target, approved)) {
             removed = true
             fs.rmSync(approved, { force: true })
           }

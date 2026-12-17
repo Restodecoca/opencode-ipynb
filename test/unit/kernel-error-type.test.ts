@@ -73,7 +73,7 @@ describe("warm kernel cell errors", () => {
         const error = Cause.squash(exit.cause)
         expect(error).toBeInstanceOf(NotebookExecutionError)
         expect((error as NotebookExecutionError).cellIndex).toBe(0)
-        expect((error as NotebookExecutionError).filePath).toBe(fs.realpathSync(file))
+        expect((error as NotebookExecutionError).filePath).toBe(file)
         expect((error as NotebookExecutionError).message).toBe("ValueError: boom")
       }
       expect(manager.isRunning(file)).toBe(true)

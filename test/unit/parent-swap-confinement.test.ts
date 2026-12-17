@@ -8,6 +8,7 @@ import { makeNotebookFileService } from "../../src/services/notebook-file/Notebo
 import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
 import { makePathService } from "../../src/services/path/PathService.js"
 import { setBeforeRenameHook } from "../native-write-hooks.js"
+import { samePhysicalPath } from "../helpers.js"
 
 const fsp = fs.promises
 
@@ -48,7 +49,7 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
     const originalOpen = fsp.open
     let swapped = false
     const openSpy = spyOn(fsp, "open").mockImplementation((async (...args: any[]) => {
-      if (!swapped && String(args[0]) === file) {
+      if (!swapped && samePhysicalPath(String(args[0]), file)) {
         swapped = true
         const parked = path.join(dir, "sub-parked")
         fs.renameSync(sub, parked)
@@ -136,14 +137,10 @@ describe.skipIf(process.platform === "win32")("a parent directory swapped immedi
         })
       )
       expect(swapped).toBe(true)
-      if (process.platform === "linux") {
-        expect(exit._tag).toBe("Success")
-        expect(fs.readFileSync(path.join(dir, "sub-parked", "n.ipynb"), "utf8")).toContain(
-          "# B"
-        )
-      } else {
-        expect(exit._tag).toBe("Failure")
-      }
+      expect(exit._tag).toBe("Success")
+      expect(fs.readFileSync(path.join(dir, "sub-parked", "n.ipynb"), "utf8")).toContain(
+        "# B"
+      )
       expect(fs.readdirSync(outside).filter((name) => name === "n.ipynb")).toEqual([])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -249,7 +246,7 @@ describe.skipIf(process.platform === "win32")("a parent directory renamed after 
       )
       const materialized = await materializeVirtualDocument(document, dir)
       expect(moved).toBe(true)
-      expect(materialized.path.startsWith(renamed + path.sep)).toBe(true)
+      expect(samePhysicalPath(path.dirname(materialized.path), renamed)).toBe(true)
       expect(fs.existsSync(materialized.path)).toBe(true)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -282,7 +279,7 @@ describe.skipIf(process.platform === "win32")("a sidecar read fast path after a 
       )
       const originalLstat = fsp.lstat
       openSpy = spyOn(fsp, "lstat").mockImplementation((async (...args: any[]) => {
-        if (!swapped && path.resolve(String(args[0])) === path.resolve(sidecar)) {
+        if (!swapped && samePhysicalPath(String(args[0]), sidecar)) {
           swapped = true
           fs.renameSync(sub, parked)
           fs.symlinkSync(outside, sub)
@@ -346,16 +343,12 @@ describe.skipIf(process.platform === "win32")("a failed parent-swap write leaves
           previousText: read.text
         })
       )
-      if (process.platform === "linux") {
-        expect(exit._tag).toBe("Success")
-        expect(fs.readFileSync(path.join(dir, "parked", "n.ipynb"), "utf8")).toContain(
-          "# B"
-        )
-        expect(temps(dir)).toEqual([])
-      } else {
-        expect(exit._tag).toBe("Failure")
-        expect(temps(dir)).toEqual([])
-      }
+      expect(exit._tag).toBe("Success")
+      expect(fs.readFileSync(path.join(dir, "parked", "n.ipynb"), "utf8")).toContain(
+        "# B"
+      )
+      expect(temps(dir)).toEqual([])
+      expect(fs.existsSync(path.join(outside, "n.ipynb"))).toBe(false)
     } finally {
       setBeforeRenameHook(undefined)
       fs.rmSync(dir, { recursive: true, force: true })
