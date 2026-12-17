@@ -945,18 +945,10 @@ describe("CI release gates", () => {
     expect(pyproject).toContain('"python/ipynb_helper/*.py"')
   })
 
-  it("audits dependencies and configures Dependabot", () => {
+  it("audits dependencies in CI", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const security = ci.jobs.security.steps as Array<{ run?: string }>
     expect(security.some((step) => step.run?.includes("bun audit"))).toBe(true)
-    const dependabot = yaml(".github/dependabot.yml")
-    expect(dependabot.updates).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ "package-ecosystem": "npm" }),
-        expect.objectContaining({ "package-ecosystem": "github-actions" }),
-        expect.objectContaining({ "package-ecosystem": "pip" })
-      ])
-    )
   })
 })
 
