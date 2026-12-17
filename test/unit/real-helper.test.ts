@@ -190,13 +190,34 @@ describeIf(
     it("reports per-cell durationMs for every cell in mode=all (not just the first)", async () => {
       // Use the warm-kernel path so we exercise the serve loop's per-cell
       // timing (the one-shot path runs the whole notebook via client.execute()
-      // and has no per-cell clock to read).
+      // and has no per-cell clock to read). Each cell sleeps briefly so the
+      // millisecond-resolution duration is nonzero on every platform.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-per-cell-duration-"))
+      const file = path.join(dir, "timing.ipynb")
+      fs.writeFileSync(
+        file,
+        JSON.stringify({
+          nbformat: 4,
+          nbformat_minor: 5,
+          metadata: {
+            kernelspec: { display_name: "Python 3", language: "python", name: "python3" },
+            language_info: { name: "python", file_extension: ".py" }
+          },
+          cells: [0, 1, 2].map((index) => ({
+            cell_type: "code",
+            execution_count: null,
+            metadata: {},
+            outputs: [],
+            source: `import time\ntime.sleep(0.03)\nvalue = ${index}`
+          }))
+        })
+      )
       const pathSvc = makePathService({
-        directory: FIXTURES,
-        worktree: FIXTURES,
+        directory: dir,
+        worktree: dir,
         platform: process.platform
       })
-      const permSvc = makePermissionService(makeContext(FIXTURES))
+      const permSvc = makePermissionService(makeContext(dir))
       const fileSvc = makeNotebookFileService()
       const pythonPath = requirePythonExecutable()
       const pythonSvc = makePythonService({
@@ -207,7 +228,7 @@ describeIf(
       const kernelMgr = makeKernelManager({
         pythonPath,
         helperPath: path.resolve("python", "ipynb_runner.py"),
-        workingDirectory: FIXTURES,
+        workingDirectory: dir,
         defaultTimeoutMs: 60_000
       })
       const exec = makeExecutionImpl(pathSvc, fileSvc, permSvc, pythonSvc, {
@@ -217,7 +238,7 @@ describeIf(
       })
       try {
         const result = await Effect.runPromise(
-          exec.execute(path.join(FIXTURES, "simple.ipynb"), {
+          exec.execute(file, {
             mode: "all",
             cellIndex: undefined,
             start: undefined,
@@ -230,31 +251,21 @@ describeIf(
           })
         )
         const codeCellOutputs = result.response.outputs
-        expect(codeCellOutputs.length).toBeGreaterThanOrEqual(2)
+        expect(codeCellOutputs.length).toBe(3)
         for (const out of codeCellOutputs) {
           expect(typeof out.durationMs).toBe("number")
-          // The previous implementation only recorded the batch total on the
-          // first cell and left the rest at 0. We assert each non-first cell
-          // has its OWN measurement (not the batch total) by checking that
-          // cell 0's duration is less than the sum of all cells' durations.
-          // We use `>= 0` for the per-cell value because the helper truncates
-          // to integer ms (`int(... * 1000)`) — trivial cells in `simple.ipynb`
-          // (3-line arithmetic, 5-line function def) complete in well under
-          // 1 ms and legitimately report 0.
-          expect(out.durationMs).toBeGreaterThanOrEqual(0)
+          expect(out.durationMs).toBeGreaterThan(0)
         }
         const totalDuration = codeCellOutputs.reduce((sum, o) => sum + (o.durationMs ?? 0), 0)
         const firstDuration = codeCellOutputs[0]?.durationMs ?? 0
         // The first cell's duration must be strictly less than the sum of all
         // durations (otherwise it carries the batch total, which is the bug
-        // we are guarding against). This holds for any notebook with >= 2
-        // code cells where cell 0 is not vastly slower than the rest.
+        // we are guarding against).
         expect(firstDuration).toBeLessThanOrEqual(totalDuration)
-        if (codeCellOutputs.length >= 2) {
-          expect(firstDuration < totalDuration || totalDuration === 0).toBe(true)
-        }
+        expect(firstDuration < totalDuration).toBe(true)
       } finally {
         await Effect.runPromise(kernelMgr.disposeAll())
+        fs.rmSync(dir, { recursive: true, force: true })
       }
     }, 120_000)
 

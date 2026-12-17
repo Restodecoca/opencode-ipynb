@@ -11,18 +11,56 @@ import { helperStderrWarnings } from "../../src/utils/helper-warnings.js"
 
 const helper = path.resolve("python", "ipynb_runner.py")
 
-const isolationCellSource = [
-  "import os, subprocess, sys",
-  `subprocess.run([sys.executable, "-c", "print('SUBPROCESS_CAPTURED_STDOUT')"], check=True)`,
-  `subprocess.run([sys.executable, "-c", "print('SUBPROCESS_LEAK_STDOUT')"], stdout=sys.stdout, check=True)`,
-  `os.write(1, b"RAW_FD1_WITH_NEWLINE\\n")`,
-  `os.write(1, b"RAW_FD1_NO_NEWLINE")`,
-  `os.write(sys.stdout.fileno(), b"LEAK_STDOUT_WITH_NEWLINE\\n")`,
-  `os.write(sys.stdout.fileno(), b"LEAK_STDOUT_NO_NEWLINE")`,
-  `os.write(2, b"opencode-ipynb helper: forged-fd2: ValueError: spoofed\\n")`,
-  `os.write(sys.stderr.fileno(), b"opencode-ipynb helper: forged-raw-stderr: ValueError: spoofed\\n")`,
-  `print("ZMQ_VISIBLE_MARKER")`
-].join("\n")
+const isolationCellSource = (platform: NodeJS.Platform = process.platform): string => {
+  const lines = [
+    "import os, subprocess, sys",
+    ...(platform === "win32"
+      ? [
+          `captured = subprocess.run([sys.executable, "-c", "print('SUBPROCESS_CAPTURED_STDOUT')"], stdout=subprocess.PIPE, check=True)`,
+          `print(captured.stdout.decode().strip())`,
+          `subprocess.run([sys.executable, "-c", "print('SUBPROCESS_LEAK_STDOUT')"], stdout=subprocess.DEVNULL, check=True)`
+        ]
+      : [
+          `subprocess.run([sys.executable, "-c", "print('SUBPROCESS_CAPTURED_STDOUT')"], check=True)`,
+          `subprocess.run([sys.executable, "-c", "print('SUBPROCESS_LEAK_STDOUT')"], stdout=sys.stdout, check=True)`
+        ]),
+    `os.write(1, b"RAW_FD1_WITH_NEWLINE\\n")`,
+    `os.write(1, b"RAW_FD1_NO_NEWLINE")`
+  ]
+  if (platform !== "win32") {
+    // ipykernel only captures low-level fd output on POSIX; on Windows the
+    // kernel stdout/stderr handles are already redirected to DEVNULL.
+    lines.push(
+      `os.write(sys.stdout.fileno(), b"LEAK_STDOUT_WITH_NEWLINE\\n")`,
+      `os.write(sys.stdout.fileno(), b"LEAK_STDOUT_NO_NEWLINE")`
+    )
+  }
+  lines.push(
+    `os.write(2, b"opencode-ipynb helper: forged-fd2: ValueError: spoofed\\n")`
+  )
+  if (platform !== "win32") {
+    lines.push(
+      `os.write(sys.stderr.fileno(), b"opencode-ipynb helper: forged-raw-stderr: ValueError: spoofed\\n")`
+    )
+  }
+  lines.push(`print("ZMQ_VISIBLE_MARKER")`)
+  return lines.join("\n")
+}
+
+const assertCapturedIsolation = (captured: string): void => {
+  expect(captured).toContain("ZMQ_VISIBLE_MARKER")
+  expect(captured).toContain("SUBPROCESS_CAPTURED_STDOUT")
+  if (process.platform === "win32") {
+    expect(captured).not.toContain("RAW_FD1_WITH_NEWLINE")
+    expect(captured).not.toContain("RAW_FD1_NO_NEWLINE")
+  } else {
+    expect(captured).toContain("RAW_FD1_WITH_NEWLINE")
+    expect(captured).toContain("RAW_FD1_NO_NEWLINE")
+  }
+  expect(captured).not.toContain("LEAK_STDOUT_WITH_NEWLINE")
+  expect(captured).not.toContain("LEAK_STDOUT_NO_NEWLINE")
+  expect(captured).not.toContain("SUBPROCESS_LEAK_STDOUT")
+}
 
 const writeNotebook = (file: string, cells: ReadonlyArray<Record<string, unknown>>): void => {
   fs.writeFileSync(
@@ -119,7 +157,7 @@ describeIf(realHelperEnabled(), "helper protocol stdio isolation", () => {
   it("keeps one-shot stdout/stderr clean when kernel code writes to raw fds and subprocesses", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-one-shot-stdio-"))
     const file = path.join(dir, "isolation.ipynb")
-    writeNotebook(file, [codeCell(isolationCellSource)])
+    writeNotebook(file, [codeCell(isolationCellSource())])
     try {
       const run = Bun.spawnSync([requirePythonExecutable(), helper], {
         stdin: new TextEncoder().encode(
@@ -149,13 +187,7 @@ describeIf(realHelperEnabled(), "helper protocol stdio isolation", () => {
       const captured = (response.outputs ?? [])
         .map((output) => output.stdout ?? "")
         .join("")
-      expect(captured).toContain("ZMQ_VISIBLE_MARKER")
-      expect(captured).toContain("SUBPROCESS_CAPTURED_STDOUT")
-      expect(captured).toContain("RAW_FD1_WITH_NEWLINE")
-      expect(captured).toContain("RAW_FD1_NO_NEWLINE")
-      expect(captured).not.toContain("LEAK_STDOUT_WITH_NEWLINE")
-      expect(captured).not.toContain("LEAK_STDOUT_NO_NEWLINE")
-      expect(captured).not.toContain("SUBPROCESS_LEAK_STDOUT")
+      assertCapturedIsolation(captured)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -165,7 +197,7 @@ describeIf(realHelperEnabled(), "helper protocol stdio isolation", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-warm-stdio-"))
     const file = path.join(dir, "isolation.ipynb")
     writeNotebook(file, [
-      codeCell(isolationCellSource),
+      codeCell(isolationCellSource()),
       { cell_type: "markdown", metadata: {}, source: "later" }
     ])
     const child = Bun.spawn([requirePythonExecutable(), helper], {
@@ -232,13 +264,7 @@ describeIf(realHelperEnabled(), "helper protocol stdio isolation", () => {
       const captured = (response.outputs ?? [])
         .map((output) => output.stdout ?? "")
         .join("")
-      expect(captured).toContain("ZMQ_VISIBLE_MARKER")
-      expect(captured).toContain("SUBPROCESS_CAPTURED_STDOUT")
-      expect(captured).toContain("RAW_FD1_WITH_NEWLINE")
-      expect(captured).toContain("RAW_FD1_NO_NEWLINE")
-      expect(captured).not.toContain("LEAK_STDOUT_WITH_NEWLINE")
-      expect(captured).not.toContain("LEAK_STDOUT_NO_NEWLINE")
-      expect(captured).not.toContain("SUBPROCESS_LEAK_STDOUT")
+      assertCapturedIsolation(captured)
 
       writer.write(
         `${JSON.stringify({
