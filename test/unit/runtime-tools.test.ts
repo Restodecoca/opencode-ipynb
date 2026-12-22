@@ -13,6 +13,13 @@ describe("notebook runtime tools", () => {
   let dir: string
   let ctx: ToolContext
   let asks: ToolAskInput[]
+  const canonicalPath = (value: string): string => {
+    try {
+      return fs.realpathSync.native(value)
+    } catch {
+      return fs.realpathSync(value)
+    }
+  }
   const invoke = async (name: string, args: object, context = ctx) => {
     const definition = toolDefinitions[`ipynb_${name}`]
     expect(definition).toBeDefined()
@@ -92,7 +99,7 @@ describe("notebook runtime tools", () => {
   it("asks for access to the connection file, without including its contents", async () => {
     const connectionFile = path.join(dir, "kernel-test.json")
     fs.writeFileSync(connectionFile, JSON.stringify({ key: "SECRET" }))
-    const canonicalConnectionFile = fs.realpathSync(connectionFile)
+    const canonicalConnectionFile = canonicalPath(connectionFile)
     const context = { ...ctx, ask: async (input: ToolAskInput) => {
       asks.push(input)
       if (input.permission === "shell") throw new Error("denied")
@@ -111,9 +118,9 @@ describe("notebook runtime tools", () => {
       fs.writeFileSync(connectionFile, '{"key":"SECRET"}')
       fs.writeFileSync(path.join(dir, "other.json"), "{}")
       const result = await invoke("kernel", { action: "discover" })
-      expect(result.metadata?.available).toEqual([{ connectionFile: fs.realpathSync(connectionFile) }])
+      expect(result.metadata?.available).toEqual([{ connectionFile: canonicalPath(connectionFile) }])
       expect(asks[0]?.permission).toBe("read")
-      expect(asks[0]?.patterns).toContain(fs.realpathSync(dir))
+      expect(asks[0]?.patterns).toContain(canonicalPath(dir))
       expect(JSON.stringify(result)).not.toContain("SECRET")
     } finally {
       if (previous === undefined) delete process.env.JUPYTER_RUNTIME_DIR
