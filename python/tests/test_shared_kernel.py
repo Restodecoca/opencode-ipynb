@@ -32,6 +32,29 @@ def test_windows_managed_interrupt_awaits_async_manager(monkeypatch):
     assert calls == ["managed"]
 
 
+def test_connection_file_accepts_canonical_path_and_rejects_symlink_alias(tmp_path):
+    data = {
+        "transport": "tcp",
+        "ip": "127.0.0.1",
+        "key": "",
+        "shell_port": 3000,
+        "iopub_port": 3001,
+        "stdin_port": 3002,
+        "control_port": 3003,
+        "hb_port": 3004,
+    }
+    path = tmp_path / "kernel.json"
+    path.write_text(json.dumps(data))
+    alias = tmp_path / "kernel-alias.json"
+    try:
+        alias.symlink_to(path)
+    except OSError:
+        pytest.skip("symlinks are unavailable on this platform")
+    assert _connection_file(str(path)) == data
+    with pytest.raises(ValueError, match="changed after approval"):
+        _connection_file(str(alias))
+
+
 def test_connection_file_identity_rejects_replacement(tmp_path):
     path = tmp_path / "kernel.json"
     data = {
@@ -203,7 +226,7 @@ def test_helper_protocol_attaches_executes_observes_interrupts_and_detaches(tmp_
                 "id": 10,
                 "connection": {
                     "kind": "attached",
-                    "connectionFile": os.path.abspath(manager.connection_file),
+                    "connectionFile": os.path.realpath(manager.connection_file),
                 },
             }
         )
@@ -298,7 +321,7 @@ def test_attached_local_kernel_death_emits_disconnected(tmp_path):
                 "id": 30,
                 "connection": {
                     "kind": "attached",
-                    "connectionFile": os.path.abspath(manager.connection_file),
+                    "connectionFile": os.path.realpath(manager.connection_file),
                 },
             }
         )
