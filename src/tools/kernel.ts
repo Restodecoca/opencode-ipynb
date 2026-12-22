@@ -212,7 +212,11 @@ export const ipynbKernelTool = tool({
           const { result } = await executeRuntime(services, context, { filePath }, {
             action: action === "interrupt" ? "interrupt" : "status"
           }, connection)
-          const current = services.kernel.list().find(k => k.filePath === result.kernelPath || k.filePath === result.absPath)
+          const current = services.kernel.list().find(k =>
+            k.filePath === result.kernelPath ||
+            k.filePath === result.absPath ||
+            k.canonicalPath === result.kernelPath
+          )
           const metadata = { action, filePath, ...(current ? { kernel: kernelItem(current) } : {}) }
           return { output: JSON.stringify(metadata), metadata }
         }

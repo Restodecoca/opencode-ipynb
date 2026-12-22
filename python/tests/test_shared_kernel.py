@@ -207,6 +207,10 @@ def test_helper_protocol_managed_kernel_starts_executes_and_reports_identity(tmp
         session.close()
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="external kernel interrupts are not supported on Windows",
+)
 def test_helper_protocol_attaches_executes_observes_interrupts_and_detaches(tmp_path):
     from jupyter_client import KernelManager
 
