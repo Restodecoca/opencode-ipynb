@@ -154,6 +154,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
+
       - name: Typecheck tests
         run: bun run typecheck:tests
 

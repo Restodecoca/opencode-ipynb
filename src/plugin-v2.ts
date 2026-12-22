@@ -6,6 +6,7 @@ import {
   type WarningSink
 } from "./utils/warnings.js"
 import type { Plugin } from "@opencode/plugin"
+import { callWithAbort, combineAbortSignals } from "./utils/abort.js"
 import type {
   AnyToolDefinition,
   ToolAttachment,
@@ -33,6 +34,7 @@ export interface V2ToolLifecycle {
   disposed: boolean
   readonly active?: Set<Promise<unknown>>
   readonly disposeSignal?: Promise<void>
+  readonly abort?: AbortController
 }
 
 export interface V2FileContent {
@@ -57,13 +59,13 @@ const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>>
   ipynb_read: [
     {
       properties: {
-        start: { type: "null" },
-        end: { type: "null" }
+        start: { maximum: -1 },
+        end: { maximum: -1 }
       },
       required: ["cellIndex"]
     },
     {
-      properties: { cellIndex: { type: "null" } },
+      properties: { cellIndex: { maximum: -1 } },
       required: ["start", "end"]
     }
   ],
@@ -82,36 +84,61 @@ const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>>
     {
       properties: {
         mode: { enum: ["cell", "from"] },
-        start: { type: "null" },
-        end: { type: "null" }
+        start: { maximum: -1 },
+        end: { maximum: -1 }
       },
       required: ["mode", "cellIndex"]
     },
     {
       properties: {
         mode: { enum: ["range"] },
-        cellIndex: { type: "null" }
+        cellIndex: { maximum: -1 }
       },
       required: ["mode", "start", "end"]
     },
     {
       properties: {
         mode: { enum: ["all"] },
-        cellIndex: { type: "null" },
-        start: { type: "null" },
-        end: { type: "null" }
+        cellIndex: { maximum: -1 },
+        start: { maximum: -1 },
+        end: { maximum: -1 }
       },
       required: ["mode"]
     }
   ],
   ipynb_kernel: [
     {
-      properties: { action: { enum: ["restart", "shutdown"] } },
+      properties: { action: { enum: ["restart", "shutdown", "start", "interrupt", "detach"] } },
       required: ["action", "filePath"]
     },
     {
-      properties: { action: { enum: ["list", "status"] } },
+      properties: {
+        action: { enum: ["attach"] },
+        serverUrl: { enum: [""] },
+        kernelId: { enum: [""] }
+      },
+      required: ["action", "filePath", "connectionFile"]
+    },
+    {
+      properties: {
+        action: { enum: ["attach"] },
+        connectionFile: { enum: [""] }
+      },
+      required: ["action", "filePath", "serverUrl", "kernelId"]
+    },
+    {
+      properties: { action: { enum: ["list", "status", "discover"] } },
       required: ["action"]
+    }
+  ],
+  ipynb_debug: [
+    {
+      properties: { operation: { enum: ["start", "breakpoints"] } },
+      required: ["operation", "cellIndex"]
+    },
+    {
+      properties: { operation: { enum: ["postmortem", "status", "stack", "variables", "next", "stepIn", "stepOut", "continue", "stop"] } },
+      required: ["operation"]
     }
   ],
   ipynb_export: [
@@ -122,7 +149,7 @@ const conditionalSchemas: Record<string, ReadonlyArray<Record<string, unknown>>>
     {
       properties: {
         format: { enum: ["markdown", "summary"] },
-        style: { type: "null" }
+        style: { enum: [""] }
       },
       required: ["filePath", "format"]
     }
@@ -249,16 +276,18 @@ export const toToolContext = async (
   context: V2ToolContext,
   pluginOptions: unknown,
   warningSink?: WarningSink,
-  onProgress?: (task: Promise<void>) => void
+  onProgress?: (task: Promise<void>) => void,
+  abortSignal?: AbortSignal
 ): Promise<ToolContext> => {
   const location = await resolveSessionLocation(pluginContext, context.sessionID)
+  const signal = abortSignal ?? context.signal
   return {
     sessionID: context.sessionID,
     messageID: context.messageID,
     agent: context.agent,
     directory: location.directory,
     worktree: location.worktree,
-    abort: context.signal,
+    abort: signal,
     pluginOptions,
     pluginScope: pluginContext,
     warningSink,
@@ -280,7 +309,7 @@ export const toToolContext = async (
     },
     ask: async (input) => {
       const action = input.permission === "bash" ? "shell" : input.permission
-      await pluginContext.permission.assert({
+      await callWithAbort(signal, () => pluginContext.permission.assert({
         sessionID: context.sessionID as PermissionAssertInput["sessionID"],
         agent: context.agent as PermissionAssertInput["agent"],
         source: {
@@ -292,7 +321,7 @@ export const toToolContext = async (
         resources: [...input.patterns],
         save: [...input.always],
         metadata: input.metadata
-      })
+      }))
     }
   }
 }
@@ -378,12 +407,13 @@ export const toV2Tool = (
         : { permission: registration.permission })
     },
     async execute(rawInput, context) {
+      const abort = combineAbortSignals([context.signal, lifecycle?.abort?.signal])
       const run = (async (): Promise<V2ToolResult> => {
       if (isDisposed()) {
         const message = "the plugin registration was disposed; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
-      if (context.signal?.aborted) {
+      if (abort.signal?.aborted) {
         const message = "the request was cancelled; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
@@ -404,14 +434,15 @@ export const toV2Tool = (
         (task) => {
           progressTasks.add(task)
           void task.finally(() => progressTasks.delete(task))
-        }
+        },
+        abort.signal
       )
       const settleProgress = async (): Promise<void> => {
         while (progressTasks.size > 0) {
           await Promise.all([...progressTasks])
         }
       }
-      const abortWatch = watchAbort(context.signal)
+      const abortWatch = watchAbort(abort.signal)
       const waits: Array<Promise<ToolContext | undefined | typeof ABORTED>> = [
         pendingContext
       ]
@@ -428,12 +459,12 @@ export const toV2Tool = (
       } finally {
         abortWatch?.cleanup()
       }
-      if (raced === ABORTED || context.signal?.aborted) {
-        const message = "the request was cancelled; nothing was changed"
-        return { content: `Error: ${message}`, metadata: { error: true, message } }
-      }
       if (raced === undefined || isDisposed()) {
         const message = "the plugin registration was disposed; nothing was changed"
+        return { content: `Error: ${message}`, metadata: { error: true, message } }
+      }
+      if (raced === ABORTED || abort.signal?.aborted) {
+        const message = "the request was cancelled; nothing was changed"
         return { content: `Error: ${message}`, metadata: { error: true, message } }
       }
       const toolContext = raced as ToolContext
@@ -468,6 +499,7 @@ export const toV2Tool = (
         return await run
       } finally {
         lifecycle?.active?.delete(run)
+        abort.dispose()
       }
     }
   }
@@ -483,10 +515,18 @@ export const registerV2Tools = async (
   const disposeSignal = new Promise<void>((resolve) => {
     resolveDispose = resolve
   })
+  const abort = new AbortController()
   const lifecycle: V2ToolLifecycle = {
     disposed: false,
     active: new Set(),
-    disposeSignal
+    disposeSignal,
+    abort
+  }
+  const markDisposed = (): void => {
+    if (lifecycle.disposed) return
+    lifecycle.disposed = true
+    resolveDispose()
+    abort.abort(new Error("the plugin registration was disposed"))
   }
   const registration = await context.tool.transform((editor) => {
     for (const entry of registrations) {
@@ -505,14 +545,13 @@ export const registerV2Tools = async (
   let disposal: Promise<void> | undefined
   const dispose = (): Promise<void> => {
     if (disposal !== undefined) return disposal
-    lifecycle.disposed = true
-    resolveDispose()
+    markDisposed()
     disposal = Promise.allSettled([...(lifecycle.active ?? [])]).then(() =>
       registration.dispose()
     )
     return disposal
   }
-  return { dispose }
+  return { dispose, markDisposed }
 }
 
 export type V2Registration = Awaited<ReturnType<typeof registerV2Tools>>

@@ -144,6 +144,7 @@ export const truncateRunResponse = (
     executedCells: response.executedCells.slice(0, 10_000),
     durationMs: response.durationMs,
     ...(response.saved !== undefined ? { saved: response.saved } : {}),
+    ...(response.runtime !== undefined ? { runtime: response.runtime } : {}),
     outputs,
     ...(error !== undefined ? { error } : {})
   }

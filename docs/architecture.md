@@ -19,9 +19,10 @@ engine.
 `src/plugin.ts` is intentionally limited to lifecycle wiring:
 
 1. Parse and normalize per-instance options (`src/plugin-options.ts`).
-2. Register the 16 tools through `src/plugin-v2.ts` and
+2. Register the 23 tools through `src/plugin-v2.ts` and
    `src/registrations.ts`.
-3. Expose the RPC contract (`src/rpc.ts`): `document`, `notebookDocument`, and `changed`.
+3. Expose the RPC contract (`src/rpc.ts`): `kernel`, `document`,
+   `notebookDocument`, and the `kernelChanged`/`changed` events.
 4. Install the `execute.after` hook.
 5. Dispose hooks, RPC, tools, materialized LSP files, and scoped kernels.
 
@@ -198,11 +199,20 @@ Options are validated once per plugin instance. `OPENCODE_IPYNB_PYTHON` wins
 over `pythonPath`. `OPENCODE_IPYNB_OPTIONS` is the exception: it is a
 process-global JSON override that replaces the whole options object. Other
 options are per instance.
-Warm kernels are grouped by plugin scope so two projects cannot share Python
-state, and each scope is bounded by `warmKernelIdleTimeoutMs` and
-`warmKernelMaxKernels` (idle reaping and LRU eviction skip kernels with
-in-flight requests). `range` and `from` executions reuse the warm kernel too;
+Warm kernel managers are keyed by plugin scope, session, directory and runtime
+options. Managers share a per-plugin `warmKernelMaxKernels` budget and apply
+`warmKernelIdleTimeoutMs` (idle reaping and LRU eviction skip kernels with
+in-flight requests or external/busy activity, and that activity does not count
+against the eviction cap). `range` and `from` executions reuse the warm kernel too;
 `workingDirectory` remains rejected for warm kernels.
+
+The `kernel` RPC and agent tools use the same manager and permission service.
+`kernelChanged` carries the session ID; the TUI fetches a fresh snapshot
+instead of receiving credentials or notebook outputs. The helper uses
+`mode: "runtime"` for live queries, scratch code and debug operations.
+Managed kernels belong to the helper. Local and WebSocket attachments own
+only their client channels. A second subscriber observes external activity;
+kernel session and execution counters invalidate per-cell tracking.
 
 ## Tests and packaging
 
@@ -210,8 +220,9 @@ in-flight requests). `range` and `from` executions reuse the warm kernel too;
   mapping, materialization safety, hooks, and the V2 adapter. The evidence
   matrix and accepted boundaries are in `docs/assurance.md`.
 - `bun run build` removes `dist/` first, builds `index`, `lsp`, and `rpc` with
-  `--target=bun`, and emits declarations. `server.js`, `dist/lsp.js`, and
-  `dist/rpc.js` are part of the package contract. `scripts/prepack-check.ts`
+  `--target=bun`, builds the Solid TUI through `scripts/build-tui.mjs`, and
+  emits declarations. `server.js`, `dist/lsp.js`, `dist/rpc.js`, and
+  `dist/tui.js` are part of the package contract. `scripts/prepack-check.ts`
   and `scripts/tarball-smoke.mjs` derive the shipped helper manifest from
   `python/ipynb_helper/*.py`, verify that `THIRD_PARTY_NOTICES.md` covers every
   third-party package bundled by `bun build` with its version, SPDX identifier,

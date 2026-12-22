@@ -139,6 +139,8 @@ const required = [
   "dist/lsp.d.ts",
   "dist/rpc.js",
   "dist/rpc.d.ts",
+  "dist/tui.js",
+  "dist/tui.d.ts",
   "server.js",
   "server.d.ts",
   "python/ipynb_runner.py",

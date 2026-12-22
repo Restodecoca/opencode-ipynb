@@ -987,6 +987,7 @@ describe("formal verification removal", () => {
     expect(script).not.toMatch(/\bTLA\b|\bLean\b|\blake\b|\btlc\b|\bjava\b|TLA_JAR|specs\/|proofs\//i)
     for (const phase of [
       "bun run typecheck",
+      "bun run typecheck:tui",
       "bun run typecheck:tests",
       "bun run lint:ast-grep",
       "bun run test:ast-grep",

@@ -10,6 +10,30 @@ from .protocol import report_warning
 
 
 def teardown_client(client: Any) -> None:
+    if client is None:
+        return
+    debug = getattr(client, "_ipynb_debug", None)
+    close_debug = getattr(debug, "close", None)
+    if callable(close_debug):
+        try:
+            close_debug()
+        except Exception as exc:
+            report_warning("closing debugger", exc)
+    if getattr(client, "_ipynb_external", False):
+        # External kernels belong to their caller.  Only release our local
+        # channels; NotebookClient's cleanup/shutdown methods affect the kernel.
+        kc = getattr(client, "kc", None)
+        stop = getattr(kc, "stop_channels", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception as exc:
+                report_warning("stopping external kernel channels", exc)
+        stop_event = getattr(client, "_ipynb_observer_stop", None)
+        if stop_event is not None:
+            stop_event.set()
+            client._ipynb_observer.join(timeout=3)
+        return
     for name in (
         "_cleanup_kernel",
         "cleanup_kernel",
@@ -25,6 +49,8 @@ def teardown_client(client: Any) -> None:
 
 
 def get_kernel_pid(client: Any) -> Optional[int]:
+    if getattr(client, "_ipynb_external", False):
+        return None
     km = getattr(client, "km", None)
     provisioner = getattr(km, "provisioner", None)
     pid = getattr(provisioner, "pid", None)
@@ -300,9 +326,7 @@ def _bounded_ps_output(
                 break
             total += len(chunk)
             if total > limit_bytes:
-                raise ValueError(
-                    f"ps output exceeded {limit_bytes} bytes"
-                )
+                raise ValueError(f"ps output exceeded {limit_bytes} bytes")
             chunks.append(chunk)
         remaining = max(0.0, deadline - time.monotonic())
         code = process.wait(timeout=remaining)
@@ -570,6 +594,8 @@ def kill_kernel_process_group(
     get_kernel_pid_fn: Any = get_kernel_pid,
     descendant_pids_fn: Any = descendant_pids,
 ) -> None:
+    if getattr(client, "_ipynb_external", False):
+        return
     pid = kernel_pid if kernel_pid is not None else get_kernel_pid_fn(client)
     if pid is None:
         return

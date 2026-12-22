@@ -33,7 +33,11 @@ export interface KernelExecutionHost {
     runtime?: KernelRuntimeOptions
   ) => Promise<KernelState>
   readonly record: (state: KernelState, warning: Warning) => void
-  readonly stopKernelIfIdle: (filePath: string, state: KernelState) => void
+  readonly stopKernelIfIdle: (
+    filePath: string,
+    state: KernelState,
+    options?: { readonly preserveExternal?: boolean; readonly discardExternal?: boolean }
+  ) => void
   readonly onRequestFinished: (state: KernelState) => void
   readonly canonicalAliases: Map<string, string>
   readonly defaultTimeoutMs: number
@@ -103,14 +107,33 @@ export const executeKernelRequest = Effect.fnUntraced(function* (
               })
       }).pipe(
         Effect.ensuring(Effect.sync(releaseReady)),
-        Effect.tapError(() => Effect.sync(() => host.stopKernelIfIdle(kernelPath, state)))
+        Effect.tapError(() =>
+          Effect.sync(() =>
+            host.stopKernelIfIdle(kernelPath, state, { discardExternal: true })
+          )
+        )
       )
       state.inflight += 1
+      state.onChange?.()
       const releaseInflight = (): void => {
         state.inflight = Math.max(0, state.inflight - 1)
       }
       const id = state.nextId++
       const nonce = randomUUID()
+      const runtime = request.runtime
+      const watchStart = runtime?.action === "watch" && typeof runtime.start === "number" ? runtime.start : undefined
+      const watchEnd = runtime?.action === "watch" && typeof runtime.end === "number" ? runtime.end : undefined
+      const watchCells =
+        watchStart !== undefined && watchEnd !== undefined
+          ? Math.max(1, Math.floor(watchEnd) - Math.floor(watchStart) + 1)
+          : undefined
+      const watchBudgetMs =
+        runtime?.action === "watch"
+          ? watchCells === undefined
+            ? 120_000
+            : watchCells * timeoutMs
+          : 0
+      const budgetMs = Math.min(2_147_483_647, requestBudgetMs(timeoutMs) + watchBudgetMs)
       const raw = yield* Effect.tryPromise<RunResponse, PythonRunnerError>({
         try: () =>
           new Promise<RunResponse>((resolve, reject) => {
@@ -146,33 +169,36 @@ export const executeKernelRequest = Effect.fnUntraced(function* (
               if (timer !== undefined) return
               timer = setTimeout(() => {
                 if (requestClosed) return
+                cancelOnHelper()
                 cleanupRequest()
-                host.stopKernelIfIdle(kernelPath, state)
+                host.stopKernelIfIdle(kernelPath, state, { preserveExternal: true })
                 reject(
                   new PythonRunnerError({
-                    message: `warm kernel request timed out after ${requestBudgetMs(timeoutMs)}ms`,
+                    message: `warm kernel request timed out after ${budgetMs}ms`,
                     detail: `filePath=${kernelPath} id=${id} cellTimeoutMs=${timeoutMs}`
                   })
                 )
-              }, requestBudgetMs(timeoutMs))
+              }, budgetMs)
               timer.unref?.()
               handler.timer = timer
             }
+            const cancelOnHelper = (): void => {
+              const stdin = state.proc.stdin
+              if (!stdin?.writable) return
+              try {
+                stdin.write(JSON.stringify({ mode: "cancel", id }) + "\n")
+              } catch (error) {
+                host.record(
+                  state,
+                  warningFrom("cleanup", error, `cancelling request ${id}`)
+                )
+              }
+            }
             const onAbort = () => {
               if (requestClosed) return
-              const stdin = state.proc.stdin
-              if (stdin?.writable) {
-                try {
-                  stdin.write(JSON.stringify({ mode: "cancel", id }) + "\n")
-                } catch (error) {
-                  host.record(
-                    state,
-                    warningFrom("cleanup", error, `cancelling request ${id}`)
-                  )
-                }
-              }
+              cancelOnHelper()
               cleanupRequest()
-              host.stopKernelIfIdle(kernelPath, state)
+              host.stopKernelIfIdle(kernelPath, state, { preserveExternal: true })
               reject(
                 new PythonRunnerError({
                   message: "warm kernel request aborted",
@@ -258,6 +284,13 @@ export const executeKernelRequest = Effect.fnUntraced(function* (
         })
       }
       const response = parsed.data
+      const status = response.runtime?.status
+      if (state.status !== "disconnected" &&
+          (status === "idle" || status === "busy" || status === "debugging" ||
+           status === "external" || status === "disconnected")) {
+        state.status = status
+      }
+      state.onChange?.()
       if (!response.success && response.error) {
         const cap = Math.max(0, request.maxOutputChars ?? 6_000)
         const ename = response.error.ename.slice(0, cap)

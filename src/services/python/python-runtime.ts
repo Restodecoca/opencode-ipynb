@@ -12,6 +12,7 @@ const HELPER_ENV_KEYS = [
 
 export const helperSpawnEnv = (): NodeJS.ProcessEnv => {
   const env = { ...process.env }
+  delete env.OPENCODE_IPYNB_JUPYTER_TOKEN
   for (const key of HELPER_ENV_KEYS) delete env[key]
   return env
 }

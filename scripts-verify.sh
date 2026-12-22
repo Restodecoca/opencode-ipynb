@@ -45,6 +45,9 @@ bun run build:native
 echo "== typecheck =="
 bun run typecheck
 
+echo "== typecheck tui =="
+bun run typecheck:tui
+
 echo "== typecheck tests =="
 bun run typecheck:tests
 

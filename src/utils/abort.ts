@@ -9,6 +9,42 @@ export const throwIfCancelled = (signal: AbortSignal | undefined): void => {
   }
 }
 
+export const callWithAbort = <A>(
+  signal: AbortSignal | undefined,
+  call: () => Promise<A>
+): Promise<A> => {
+  if (signal === undefined) return call()
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return raceWithAbort(call(), signal)
+}
+
+export const raceWithAbort = <A>(
+  promise: Promise<A>,
+  signal: AbortSignal | undefined
+): Promise<A> => {
+  if (signal === undefined) return promise
+  if (signal.aborted) {
+    void promise.then(() => undefined, () => undefined)
+    return Promise.reject(signal.reason)
+  }
+  return new Promise<A>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(signal.reason)
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
 export const combineAbortSignals = (
   signals: ReadonlyArray<AbortSignal | undefined>
 ): { readonly signal: AbortSignal | undefined; readonly dispose: () => void } => {

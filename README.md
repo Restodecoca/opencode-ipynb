@@ -6,7 +6,7 @@ A community [OpenCode](https://opencode.ai) plugin that adds robust support for 
 
 > **Bun runtime only.** The published `dist/` bundle is built with `bun build --target=bun` and requires Bun `>=1.4.4`, the OpenCode 2 host runtime. It is not a Node.js-compatible bundle; `package.json` declares only the `bun` engine, and Node is used only as a build/test/packaging toolchain (native addon/node-gyp builds, npm packing, and test/engine tooling), never at runtime.
 
-The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes sixteen agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
+The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode core. It exposes 23 agent tools that operate on `.ipynb` files with explicit permissions, granular context control, and a strongly-typed [Effect 4](https://effect.website) runtime internally (developed against 4.1.5; peer range `^4.0.0`, compatible with OpenCode 2).
 
 > Repository: https://github.com/Restodecoca/opencode-ipynb
 > Issues: https://github.com/Restodecoca/opencode-ipynb/issues
@@ -29,16 +29,16 @@ OpenCode 2.x loads plugins from the `plugins` key. Point OpenCode at a checkout 
 }
 ```
 
-The V2 line is published from `2.0.0` onward. This branch prepares package version `3.1.0`, so the versioned form for that release once published is:
+The V2 line is published from `2.0.0` onward. This branch prepares package version `3.2.0`, so the versioned form for that release once published is:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-ipynb@3.1.0"]
+  "plugins": ["opencode-ipynb@3.2.0"]
 }
 ```
 
-Until the `3.1.0` release is tagged and published, npm serves `3.0.0` as the latest published version (`opencode-ipynb@3.0.0`); use the checkout path above for unreleased changes.
+Until the `3.2.0` release is tagged and published, npm serves `3.1.0` as the latest published version (`opencode-ipynb@3.1.0`); use the checkout path above for unreleased changes.
 
 Anything below `2.0.0` is the V1 package, which does **not** load in OpenCode 2.
 
@@ -74,7 +74,14 @@ Then add the **absolute path** to this checkout to the `plugins` array in your `
 | `ipynb_export`       | Export to Markdown, Python, or summary (Markdown code fences follow the notebook language, fallback `python`); Python supports `style="percent"` for round-trippable Jupytext markers (`# %% [markdown]`/`[raw]`). Optionally write to disk after permission. Markdown with `includeOutputs=false` starts with YAML front matter. Files are written with full text outputs and a fixed 8 000-character traceback cap; attachment images are inlined up to a cumulative 4 MiB budget and omitted with a notice beyond it. The tool output is capped by `maxExportChars` (default 60 000, hard cap 120 000). |
 | `ipynb_doctor`       | Diagnose Python, helper discovery, and required Jupyter dependencies. |
 | `ipynb_repro`        | Reproducibility report: kernel/env info, `pip freeze`, filesystem reads, random seeds, non-determinism, missing packages. |
-| `ipynb_kernel`       | Inspect/restart/shutdown warm kernels when the `warmKernel` plugin option is enabled. `restart` stops the current kernel; the next run starts a new one. |
+| `ipynb_kernel`       | Start, discover, attach, detach, interrupt, list or inspect kernels. Restart and shutdown apply to managed kernels. |
+| `ipynb_eval`         | Execute scratch Python in the selected notebook's kernel. |
+| `ipynb_variables`    | Filter live variables by name and inspect types, shapes and previews. |
+| `ipynb_watch`        | Execute an inclusive cell range until a Python expression becomes true. |
+| `ipynb_state`        | Compare current cells with their last execution to flag potentially stale results. |
+| `ipynb_profile`      | Show recent per-cell durations. |
+| `ipynb_history`      | Inspect recent cell and scratch executions. |
+| `ipynb_debug`        | Inspect an exception or pause, inspect and step through a cell. |
 | `ipynb_lsp`          | Run on-demand Python diagnostics, or materialize the virtual `.py` for per-cell LSP navigation. |
 
 ### Examples
@@ -185,7 +192,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 ```
 
 Note that a tool-level `edit: deny` also removes tools that declare `options.permission: "edit"` from the model catalog; mixed tools remain visible and fail when their write branch asserts `edit`.
-- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`; `ipynb_run` declares `"shell"`, and `ipynb_lsp` declares `"lsp"`. `ipynb_lsp` diagnostics asserts `read` on the notebook, asks for `lsp` on the notebook path, asks for `lsp` on the resolved pyright executable path when it exists as an executable and is not already one of the notebook aliases, asks for `edit` on its temporary analysis file, and may ask for `edit` on a fallback temp path; materialize asserts `read` on the notebook, asks for `lsp` on the notebook path, and asks for `edit` on the sidecar and lease paths. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`; this ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` asserts `shell` for the interpreter before probing it and declares no tool-level permission; mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission, and their read branches assert `read` while their writes assert `edit`. `ipynb_import` asserts `read` on the source script and `edit` on the output notebook. `ipynb_kernel` declares no tool-level action: `list` asserts `read` on each live kernel's notebook path (when any), `restart`/`shutdown` assert `shell` on the kernel's notebook path before stopping it, and `status` asserts no file permission.
+- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`; `ipynb_run` declares `"shell"`, and `ipynb_lsp` declares `"lsp"`. `ipynb_lsp` diagnostics asserts `read` on the notebook, asks for `lsp` on the notebook path, asks for `lsp` on the resolved pyright executable path when it exists as an executable and is not already one of the notebook aliases, asks for `edit` on its temporary analysis file, and may ask for `edit` on a fallback temp path; materialize asserts `read` on the notebook, asks for `lsp` on the notebook path, and asks for `edit` on the sidecar and lease paths. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`; this ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` asserts `shell` for the interpreter before probing it and declares no tool-level permission; mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission, and their read branches assert `read` while their writes assert `edit`. `ipynb_import` asserts `read` on the source script and `edit` on the output notebook. `ipynb_kernel` declares no tool-level action: `list` asserts `read` on each live kernel's notebook path (when any), `status` asserts no file permission, and `start`, `attach`, `discover`, `interrupt`, `restart`, `shutdown`, and `detach` assert `read`/`shell` on the notebook or discovery target before touching a kernel.
 - `PathService` rejects paths that resolve outside of the OpenCode worktree, and `NotebookFileService` pins the resolved real path inside the worktree before reading or writing. Symlink aliases share a lock and writes update the real target rather than replacing the link. The lock manager keys by real path and serializes per-file writes within one process to prevent accidental corruption. Independent processes do not share the lock: if two of them write the same notebook, the later rename wins, and the writer whose change was replaced now fails with a concurrent-replacement error instead of reporting success. Both a replacing rename and an in-place rewrite (what `nbformat.write` and most editors do) are detected: the write compares the target inode and re-reads the target's text after the rename.
 - The Python execution helper is an opt-in, isolated subprocess; it does not auto-install Jupyter. The user installs `python/requirements.txt` only when they want real execution.
 
@@ -284,6 +291,51 @@ Conda itself does not provide a notebook language server. `conda-lsp`/YAML langu
 
 Known limitations of these LSP models: the built-in pyright CLI diagnostics and the file-based materialized sidecar still analyze the whole concatenated notebook on any code change; use the `notebookDocument` open-params/diff path with a notebook-aware server to get cell-level updates (the server then decides how much to reanalyze). Python-bodied cell magics (`%%time`, `%%capture`) keep their body, while shell/non-Python cell magics are blanked in `sanitizedText`; shell assignment forms (`x = !ls`) are not analyzed; top-level `await` and kernel-only state are not understood by static servers; diagnostics may differ from runtime behavior.
 
+## Shared kernels
+
+The `opencode-ipynb/tui` export requires the `@opentui/core`, `@opentui/solid`,
+and `solid-js` peer dependencies; npm and Bun install them automatically in a
+normal package install. Open `/kernel` in a session with `"warmKernel": true`
+enabled and press `n` to choose a local notebook. Press `s` to start a managed kernel,
+`d` to discover local connection files, or `j` to enter a Jupyter Server base
+URL and choose a session or live kernel. The footer shows the notebook,
+language, instance ID, managed/attached/server kind and status. `i` interrupts execution,
+`c` resumes a paused debugger, `x` detaches an external client and `Ctrl+X`
+shuts down a managed kernel.
+
+To share an existing VS Code or Jupyter kernel, run this in the editor:
+
+```python
+from ipykernel.connect import get_connection_file
+print(get_connection_file())
+print(get_ipython().kernel.session.session[:12])
+```
+
+Use `ipynb_kernel` with `{"action":"attach","filePath":"analysis.ipynb","connectionFile":"/absolute/path/kernel-….json"}`
+when the file is accessible to the plugin and the kernel listens on loopback.
+Compare the ID in the footer with the editor. Discovery lists candidate files,
+including potentially stale ones. Never paste the file contents into chat.
+For Jupyter Server, pass `serverUrl` and `kernelId` instead. Set
+`OPENCODE_IPYNB_JUPYTER_URL` and `OPENCODE_IPYNB_JUPYTER_TOKEN` in the host
+environment for authenticated sessions. The URL must match the server base
+path and contain no credentials, query or fragment.
+
+Runtime tools require a started or attached kernel, notebook read access and
+shell permission. For example, call `ipynb_eval` with `{"filePath":"analysis.ipynb","code":"threshold = 0.9"}`,
+then `ipynb_watch` with `{"filePath":"analysis.ipynb","expression":"score >= threshold","start":3,"end":8}`.
+These tools can change live Python state without writing notebook outputs.
+For interactive debugging, use `operation:"start"` with a zero-based `cellIndex`
+and one-based `lines`, then `stack`, `variables`, `next`, `stepIn`, `stepOut`,
+`continue` or `stop`. `postmortem` inspects a recent failure without rerunning it.
+
+Kernel bindings are scoped to the OpenCode session and notebook. Sharing
+Python state does not synchronize unsaved edits. External execution events
+can invalidate tracked state; they do not identify the editor and may miss
+silent execution. Detaching leaves the external kernel running. Interrupting
+an attached external kernel uses the kernel interrupt message; on Windows the
+plugin currently reports that external interrupts are unsupported instead of
+sending a platform-specific signal.
+
 ## Python execution
 
 The plugin **never installs Python dependencies automatically**. Running `ipynb_run` is opt-in and requires a Python environment with `nbformat`, `nbclient`, `jupyter_client`, and `ipykernel`. The plugin only detects what is available and tells you how to fix what is missing.
@@ -343,8 +395,8 @@ OpenCode may use a different Python interpreter than the one in your terminal. P
    - `defaultTimeoutMs` (number, default `120000`): timeout in milliseconds for `ipynb_run`.
    - `defaultMaxOutputChars` (number, default `6000`): fallback for `ipynb_read`, `ipynb_outputs read`, `ipynb_outputs read_error`, and `ipynb_run` when the user does not pass `maxOutputChars`.
    - `warmKernel` (boolean, default `false`): keep a long-lived Python subprocess per notebook path for faster repeated `ipynb_run` calls in `mode=all`, `cell`, `range`, or `from`. Manage it with `ipynb_kernel`.
-   - `warmKernelIdleTimeoutMs` (number, default `1800000`): shut down an unused warm kernel after this idle timeout; busy kernels are not reaped.
-   - `warmKernelMaxKernels` (number, default `8`): maximum live warm kernels per plugin scope; least-recently-used idle kernels are evicted when exceeded.
+   - `warmKernelIdleTimeoutMs` (number, default `1800000`): shut down an unused warm kernel after this idle timeout; locally busy kernels and attached kernels with external activity are not reaped.
+   - `warmKernelMaxKernels` (number, default `8`): maximum evictable warm kernels per plugin scope; least-recently-used idle kernels are evicted when exceeded, while paused debuggers and attached kernels busy in another client are protected and do not count toward this cap.
    - `lspDiagnostics` (boolean, default `true`): after `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_create`, or `ipynb_import`, run pyright on the notebook's virtual Python document and append errors to the tool result. Set `false` to disable the extra pass.
    - `pyrightPath` (string, default `pyright`): pyright executable for the diagnostics pass. Use an absolute path if pyright is not on `PATH`.
    - `diagnosticsTimeoutMs` (number, default `15000`): timeout for the diagnostics pass.
@@ -376,7 +428,7 @@ It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missin
 - The package ships prebuilt native N-API filesystem addons only under platform-tagged paths: Linux x64/arm64 (manylinux_2_28-compatible), macOS 11.0+ universal x64/arm64, and Windows x64. Windows arm64 and other platforms are intentionally unsupported; the loader resolves only the matching platform-tagged path (no untagged root fallback) and reports unsupported platforms clearly. If the matching binary cannot load, writes fail clearly rather than falling back to path-based renames. On Linux process containment also requires usable `unshare` (with `--map-current-user` so namespace UID/GID match the invoking user) and `setpriv` (probed and reported by `ipynb_doctor`); on Windows the host creates a uniquely named parent-owned kill-on-close Job Object through the native addon before spawning an `ipynb_runner` helper, passes its name through the environment, and the helper joins/assigns itself before serving while the host keeps the sole handle (no post-spawn PID assignment race; raw-PID `taskkill` remains a fallback for job-unattached/pre-join cleanup); the helper's own Job Object remains the fallback when the parent job is absent or restricted, though an outer job that forbids nesting can defeat both and unrelated WMI/provider launch paths can remain outside the job boundary. Python dependency probes and pyright are outside that parent-job scope and rely on timeout/taskkill cleanup. On macOS the helper uses libproc (`PROC_PIDT_SHORTBSDINFO`) for bounded descendant discovery, aggregates cross-UID permission errors into one warning, bounds the `/bin/ps` fallback (5 s, 1 MB), and watches the parent with kqueue (`EVFILT_PROC`/`NOTE_EXIT`) plus polling warning fallback; cleanup remains best-effort because the OS has no unprivileged kernel containment primitive.
 - Python execution depends on the user's local Python/Jupyter environment. The plugin diagnoses missing packages but never installs them.
 - Attachment expansion parses Markdown cells up to 2,000,000 characters and 50,000 lines with the full CommonMark parser when all structural guards pass: at most 16,384 inline delimiter characters, 1,024 repeated delimiter characters, 16,384 container markers, 512 container markers per line, 640 indentation columns before any container marker on a line, 1,024 inline `](` link/image closers, and 2,048 `![` image markers. Cells over 300,000 characters also cap angle-bracket (`<`) markers at 16,384. Inputs exceeding any guard (including oversized cells, long single paragraphs above 2M, deep container chains, or pathological markers) are returned unchanged (fail-closed) rather than risking unbounded parser work. Link reference definitions are exact CommonMark semantics in source order and replacements preserve BOM/CRLF/CR offsets.
-- Warm kernels are bounded per plugin scope by `warmKernelIdleTimeoutMs` and `warmKernelMaxKernels` (LRU eviction skips busy kernels). `ipynb_repro` environment reports and one-shot execution paths remain separate; warm kernels still reject `workingDirectory`.
+- Warm kernels are bounded per plugin scope by `warmKernelIdleTimeoutMs` and `warmKernelMaxKernels` (LRU eviction skips locally busy kernels and attached kernels marked `external`/`busy`, which are active in another client; those protected attachments do not consume the eviction cap). `ipynb_repro` environment reports and one-shot execution paths remain separate; warm kernels still reject `workingDirectory`.
 - Large notebooks and rich outputs are truncated in tool responses to protect context. When `ipynb_run save=true` completes successfully, the executed code cells write their nbformat outputs to disk; a failed run returns its error without writing partial results.
 - `allowOutsideWorktree` is a power-user escape hatch. Keep it disabled unless you explicitly need cross-worktree notebook access. Enabling it also bypasses the host's `external_directory` deny rules for plugin tools; restrict the plugin tools themselves if that matters.
 - `ipynb_run` `workingDirectory` controls the one-shot helper process, not the notebook cell cwd; nbclient always runs cells in the notebook directory. Warm kernels reject any non-undefined `workingDirectory` so a shared kernel cannot silently change its working directory.
@@ -407,12 +459,13 @@ Cut a release by tagging the commit and pushing the tag, then publish it on GitH
 git tag vX.Y.Z && git push --tags
 ```
 
-Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64 (in pinned `manylinux_2_28` images with checksum-verified Node headers), macOS (universal x86_64+arm64 targeting macOS 11.0), and Windows x64; each build job verifies the binary architecture/format and loads the host artifact before uploading it. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all four tagged platform addons under `native/build/`, runs `bun run build`, then `bun run scripts/prepack-check.ts` (which verifies each artifact's architecture/universal slices/deployment target, the third-party notice inventory and license texts against the bundled packages, and the packed tarball under Bun without rebuilding the host addon), then runs `bun run typecheck`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
+Then create a GitHub release at https://github.com/Restodecoca/opencode-ipynb/releases/new pointing at `vX.Y.Z`. The publish workflow first builds the native addon on Linux x64/arm64 (in pinned `manylinux_2_28` images with checksum-verified Node headers), macOS (universal x86_64+arm64 targeting macOS 11.0), and Windows x64; each build job verifies the binary architecture/format and loads the host artifact before uploading it. The publish job requires the tag (without `v`) to match `package.json`, then runs `scripts/check-release-gates.py` to verify that the tagged commit is on the default-branch history and passed every required CI check from the GitHub Actions app. It downloads and stages all four tagged platform addons under `native/build/`, runs `bun run build`, then `bun run scripts/prepack-check.ts` (which verifies each artifact's architecture/universal slices/deployment target, the third-party notice inventory and license texts against the bundled packages, and the packed tarball under Bun without rebuilding the host addon), then runs `bun run typecheck`, `bun run typecheck:tui`, `bun run typecheck:tests`, `bun run lint:ast-grep`, `bun run test:ast-grep`, `bun test`, and `npm publish --provenance --access public --ignore-scripts`. The repository must have a single secret configured: `NPM_TOKEN` (an npm automation token with publish rights for the package name in `package.json`).
 
 Before publishing, run a local package check:
 
 ```bash
 bun run typecheck
+bun run typecheck:tui
 bun run typecheck:tests
 bun run lint:ast-grep
 bun run test:ast-grep
@@ -423,7 +476,7 @@ bun run prepack
 npm pack --dry-run
 ```
 
-The `3.1.0` release prepared by this branch is the current V2-only line (`2.0.0` was the first). Until this prepared release is tagged and published, npm's latest published version is `3.0.0`; publish `3.1.0` with the workflow above before pointing users at `opencode-ipynb@3.1.0`. The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
+The `3.2.0` release prepared by this branch is the current V2-only line (`2.0.0` was the first). Until this prepared release is tagged and published, npm's latest published version is `3.1.0`; publish `3.2.0` with the workflow above before pointing users at `opencode-ipynb@3.2.0`. The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
 
 ## Effect LSP setup (for development)
 
@@ -492,8 +545,10 @@ src/
   notebook-diagnostics.ts # pyright virtual-document diagnostics + LSP metadata
   plugin-maintenance.ts   # startup cleanup and bounded plugin warning logging
   lsp.ts                  # virtual notebook document, LSP 3.17 notebook snapshots/diffs + position mapping
-  rpc.ts                  # public RPC contract (document/notebookDocument methods, changed event)
-  tool.ts                 # internal zod tool contract shared by the 16 tool implementations
+  rpc.ts                  # public RPC contract and kernel/document types (kernelChanged/changed events)
+  tui.tsx                 # OpenCode TUI plugin: /kernel panel, sidebar section, footer status
+  tui-state.ts            # pure TUI status/sidebar formatting and session routing
+  tool.ts                 # internal zod tool contract shared by the tool implementations
   domain/                 # zod schemas + types for cells, outputs, execution
   services/               # services grouped by subsystem (kernel/, execution/,
                           # notebook-edit/, notebook-file/, notebook-output/,

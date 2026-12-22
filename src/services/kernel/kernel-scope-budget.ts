@@ -30,13 +30,26 @@ export const makeWarmKernelScopeBudget = (
   const enforce = (): Promise<void> => {
     const run = queue.then(async () => {
       const attempted = new Set<KernelState>()
+      const evictable = (entry: BudgetEntry): boolean =>
+        entry.state.status !== "debugging" &&
+        entry.state.status !== "external" &&
+        entry.state.status !== "busy" &&
+        entry.state.pending.size === 0 &&
+        entry.state.inflight === 0 &&
+        !attempted.has(entry.state)
       for (;;) {
-        const live = [...entries.values()].filter((entry) => entry.state.alive)
+        const budgeted = [...entries.values()].filter(
+          (entry) =>
+            entry.state.alive &&
+            entry.state.status !== "debugging" &&
+            entry.state.status !== "external" &&
+            entry.state.status !== "busy"
+        )
         const groups = new Map<
           object,
           { readonly limit: number; readonly entries: BudgetEntry[] }
         >()
-        for (const entry of live) {
+        for (const entry of budgeted) {
           const group = groups.get(entry.owner)
           if (group === undefined) {
             groups.set(entry.owner, {
@@ -50,25 +63,14 @@ export const makeWarmKernelScopeBudget = (
         const overOwner = [...groups.values()].find(
           (group) =>
             group.entries.length > group.limit &&
-            group.entries.some(
-              (entry) =>
-                entry.state.pending.size === 0 &&
-                entry.state.inflight === 0 &&
-                !attempted.has(entry.state)
-            )
+            group.entries.some(evictable)
         )
-        const candidates = (
+        const candidates =
           overOwner !== undefined
-            ? overOwner.entries
-            : live.length > maxKernels
-              ? live
+            ? overOwner.entries.filter(evictable)
+            : budgeted.length > maxKernels
+              ? budgeted.filter(evictable)
               : []
-        ).filter(
-          (entry) =>
-            entry.state.pending.size === 0 &&
-            entry.state.inflight === 0 &&
-            !attempted.has(entry.state)
-        )
         if (candidates.length === 0) return
         candidates.sort(
           (left, right) =>

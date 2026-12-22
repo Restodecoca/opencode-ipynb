@@ -254,7 +254,7 @@ describe("generated schema expresses the runtime requirements", () => {
     }
   })
 
-  it("requires a file path only for kernel restart and shutdown", () => {
+  it("requires a notebook for kernel controls and exactly one target for attach", () => {
     const schema = schemaFor("ipynb_kernel")
     expect(validates(schema, { action: "restart", filePath: "n.ipynb" })).toBe(true)
     expect(validates(schema, { action: "shutdown", filePath: "n.ipynb" })).toBe(true)
@@ -262,6 +262,21 @@ describe("generated schema expresses the runtime requirements", () => {
     expect(validates(schema, { action: "status" })).toBe(true)
     expect(validates(schema, { action: "restart" })).toBe(false)
     expect(validates(schema, { action: "shutdown" })).toBe(false)
+    expect(validates(schema, { action: "discover" })).toBe(true)
+    for (const action of ["start", "interrupt", "detach"]) {
+      expect(validates(schema, { action })).toBe(false)
+      expect(validates(schema, { action, filePath: "n.ipynb" })).toBe(true)
+    }
+    const attach = { action: "attach", filePath: "n.ipynb" }
+    const server = { serverUrl: "https://jupyter.example", kernelId: "a" }
+    expect(validates(schema, attach)).toBe(false)
+    expect(validates(schema, { ...attach, connectionFile: "/tmp/kernel-test.json" })).toBe(true)
+    expect(validates(schema, { ...attach, ...server })).toBe(true)
+    expect(validates(schema, { ...attach, ...server, connectionFile: "kernel.json" })).toBe(false)
+    expect(validates(schema, { ...attach, connectionFile: "/tmp/kernel-test.json", serverUrl: null })).toBe(false)
+    expect(validates(schema, { ...attach, connectionFile: "/tmp/kernel-test.json", kernelId: null })).toBe(false)
+    const invalidServer = { ...attach, ...server, ...{ kernelId: server.kernelId } }
+    expect(validates(schema, { ...invalidServer, kernelId: null })).toBe(false)
   })
 
   it("only accepts style for python exports", () => {

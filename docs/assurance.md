@@ -17,6 +17,7 @@ of truth; the tests and gates below are the evidence.
 | Read safety | Reads refuse paths with multiple hard links, invalid UTF-8, and BOM prefixes; the 50 MiB guard rejects oversized files from `stat` and rejects growth during the bounded read | `test/unit/notebook.test.ts`, `test/unit/path-service.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/run-save-race.test.ts` |
 | Byte-stable writes | Lossless JSON parsing/patching preserves raw number/string tokens, key order, layout, escapes, and line endings for existing notebooks; unsafe or malformed existing JSON fails explicitly instead of falling back to re-serialization | `test/unit/notebook-layout.test.ts`, `test/unit/notebook-write-order.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts`, `test/unit/json-patch-raw-literals.test.ts`, `test/unit/notebook-splice-visibility.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/notebook-file-serialize.test.ts` |
 | Kernel protocol | Request nonce identity deters forged responses, aborts and timeouts stay isolated, kernel death recovers on the next request, queued shutdown preempts running or enqueued-but-unstarted cells, warning reporting stays bounded, and warm kernels are bounded by idle reaping/LRU eviction with `all`/`cell`/`range`/`from` reuse | `test/unit/kernel-request-isolation.test.ts`, `test/unit/kernel-forgery.test.ts`, `test/unit/kernel-death-recovery.test.ts`, `test/unit/helper-shutdown-preempt.test.ts`, `test/unit/warning-reporting.test.ts`, `test/unit/warnings.test.ts`, `test/unit/kernel-lifecycle-bounds.test.ts`, `test/unit/warm-kernel-modes.test.ts`, `test/integration/warm-kernel.test.ts` |
+| Shared kernels and runtime | Managed, connection-file, and Jupyter Server kernels share the same warm-kernel lifecycle; external kernels survive detach/timeout/cancel, external activity refreshes idle/LRU state, and tracking invalidates on external execution, death, restart, or session change. Runtime tools, DAP debug, kernel snapshot/event RPC, connection-file validation, and binary Jupyter Server frames are covered by unit and integration tests; TUI state helpers and the Solid transform are covered by `test/tui.test.ts`, while live host rendering remains a manual check | `test/unit/kernel-manager.test.ts`, `test/unit/kernel-lifecycle-regressions.test.ts`, `test/unit/runtime-tools.test.ts`, `test/unit/v2-plugin.test.ts`, `test/tui.test.ts`, `python/tests/test_shared_kernel.py`, `python/tests/test_server_kernel.py`, `python/tests/test_runtime_tools.py`, `python/tests/test_runtime_debug.py` |
 | Process containment | Helper trees use Linux user/PID namespaces with a parent-death signal; Windows host-launched `ipynb_runner` helpers join a pre-created named parent-owned kill-on-close Job Object through the native addon and assign themselves before serving (helper self-job fallback; no post-spawn PID assignment); macOS uses `PROC_PIDT_SHORTBSDINFO` libproc descendant enumeration with aggregated permission warnings and kqueue parent-exit watching as best-effort with explicit warning fallbacks | `test/unit/process-containment.test.ts`, `test/unit/windows-job.test.ts`, `python/tests/test_ipynb_helper.py`, `python/tests/test_helper_protocol.py` |
 | Pure properties | Defaults are pure and keep untouched identity; source splitting, lone-surrogate handling, Markdown truncation/fence closure, and sorted edit overlap rejection match their contracts | `test/unit/notebook-defaults-purity.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/markdown-safe.test.ts`, `test/unit/truncate.test.ts`, `test/unit/audit-output-format.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts` |
 | Engine and parser conformance | UTF-16, `Object.keys`, and Temporal behavior are compared with Node/V8 and Bun; attachment handling is checked against `markdown-it-py`, the CommonMark 0.31.2 corpus, and large-cell bounded-parser cases | `test/unit/engine-conformance.test.ts`, `test/unit/commonmark-conformance.test.ts`, `test/unit/commonmark-spec-corpus.test.ts`, `test/unit/attachments.test.ts`, `test/unit/attachments-large.test.ts` |
@@ -149,7 +150,7 @@ job, or a documented disposition.
   prepack path validates and exercises the host addon and verifies the
   third-party notice inventory and full license texts against the exact
   packages bundled by `bun build`.
-- GitHub branch protection, Dependabot, and release-gate checks; the gate reads
+- GitHub branch protection and release-gate checks; the gate reads
   check runs at publish time and requires a completed, successful run from the
   GitHub Actions app for every policy context, plus a commit that is on the
   default-branch history (`identical` or `behind`, not an unmerged `ahead`
@@ -198,8 +199,11 @@ job, or a documented disposition.
 - Bun's coverage reporter exposes functions and lines only. CI and
   `scripts-verify.sh` generate `lcov` data; the gate computes aggregate
   functions/lines over `src/` records only, enforces a per-source-file line
-  floor, and fails when a `src/` file is absent from the report because no test
-  loaded it. Branch coverage is not available from this runner.
+  floor, and fails when a `src/**/*.ts` file is absent from the report because
+  no test loaded it. The gate does not walk `.tsx`; `src/tui.tsx` is
+  covered by the TUI typecheck/build and `src/tui-state.ts` tests, while live
+  component rendering remains a manual check. Branch coverage is not available
+  from this runner.
 - The macOS and Windows platform jobs run the same Bun suite plus Python helper
   pytest; macOS adds conditional real libproc/kqueue smoke tests and
   case-insensitive path alias coverage (when the temp filesystem is

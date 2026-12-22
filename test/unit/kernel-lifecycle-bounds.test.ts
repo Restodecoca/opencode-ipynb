@@ -212,9 +212,9 @@ describe("warm kernel lifecycle bounds", () => {
     const second = fixture("scope-b")
     const helper = first.helper
     const scope = {}
-    const contextFor = (directory: string) =>
+    const contextFor = (directory: string, sessionID: string) =>
       ({
-        sessionID: "s",
+        sessionID,
         messageID: "m",
         agent: "a",
         directory,
@@ -231,8 +231,8 @@ describe("warm kernel lifecycle bounds", () => {
           pythonPath: process.execPath
         }
       }) as never
-    const servicesA = buildServices(contextFor(first.dir))
-    const servicesB = buildServices(contextFor(second.dir))
+    const servicesA = buildServices(contextFor(first.dir, "s-a"))
+    const servicesB = buildServices(contextFor(second.dir, "s-b"))
     try {
       expect(servicesA.kernel).not.toBe(servicesB.kernel)
       await Effect.runPromise(

@@ -28,11 +28,22 @@ export interface KernelRuntimeOptions {
 
 export interface KernelInfo {
   readonly filePath: string
+  readonly canonicalPath?: string
   readonly pid: number
   readonly lastUsedAt: number
   readonly requestsHandled: number
   readonly stderrTail: string
   readonly warnings?: ReadonlyArray<Warning>
+  readonly kind?: "managed" | "attached" | "server"
+  readonly status?: "idle" | "busy" | "external" | "debugging" | "disconnected"
+  readonly kernelName?: string
+  readonly kernelSession?: string
+  readonly language?: string
+  readonly languageVersion?: string
+  readonly externalCount?: number
+  readonly serverUrl?: string
+  readonly kernelId?: string
+  readonly connectionFile?: string
 }
 
 export interface KernelManagerStats {
@@ -73,6 +84,18 @@ export interface KernelState {
   alive: boolean
   startedAt: number
   shutdownRequestId: number | undefined
+  kind?: "managed" | "attached" | "server"
+  status?: "idle" | "busy" | "external" | "debugging" | "disconnected"
+  kernelName?: string
+  kernelSession?: string
+  language?: string
+  languageVersion?: string
+  externalCount?: number
+  serverUrl?: string
+  kernelId?: string
+  connectionFile?: string
+  externalTarget?: boolean
+  onChange?: () => void
 }
 
 export const STDERR_TAIL_MAX = 20

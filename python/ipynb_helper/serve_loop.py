@@ -15,8 +15,30 @@ from .processes import (
 )
 from .protocol import error_response, is_int, report_warning, write_response
 from .serve_request import KernelBroken, run_serve_request
+from .shared_kernel import (
+    attach_client,
+    kernel_identity,
+    probe_foreign_idle,
+    start_observer,
+)
 from .state import set_active_client
 from .validation import validate_request
+
+
+def _attached_kernel_alive(client: Any, timeout: float = 3.0) -> bool:
+    hb = getattr(getattr(client, "kc", None), "_hb_channel", None)
+    if hb is None:
+        return True
+    time.sleep(min(1.2, timeout))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if hb.is_beating():
+                return True
+        except Exception:
+            return False
+        time.sleep(0.1)
+    return False
 
 
 def serve_mode(
@@ -107,6 +129,7 @@ def serve_mode(
 
     started = time.time()
     client: Any = None
+    probe_busy = False
     try:
         client = NotebookClient(
             nb,
@@ -117,13 +140,72 @@ def serve_mode(
             },
         )
         set_active_client_fn(client)
-        client.km = client.create_kernel_manager()
-        client.start_new_kernel(
-            env=kernel_env_fn(init_req),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        client.start_new_kernel_client()
+        connection = init_req.get("connection")
+        if isinstance(connection, dict):
+            attach_client(client, connection)
+            from nbclient.util import run_sync
+
+            if connection.get("kind") == "server":
+                run_sync(client.kc.wait_for_ready)(timeout=timeout_s)
+            elif not _attached_kernel_alive(client):
+                raise RuntimeError("attached kernel is not responding")
+            kc = getattr(client, "kc", None)
+            if kc is not None:
+                # A busy kernel queues shell requests behind the running cell. Probe
+                # identity briefly, but never fail an otherwise healthy attach.
+                try:
+                    info = run_sync(kernel_identity)(kc, min(timeout_s, 2))
+                except Exception as exc:
+                    report_warning(
+                        "attached kernel is busy; continuing without kernel identity",
+                        exc,
+                    )
+                    client._ipynb_foreign_busy = True
+                    info = None
+                    probe_busy = True
+                if info is not None:
+                    client._ipynb_kernel_session = info["kernelSession"]
+                    client._ipynb_language_info = info["languageInfo"]
+                    client._ipynb_kernel_name = info["implementation"] or kernel_name
+                if hasattr(kc, "get_connection_info"):
+                    client._ipynb_control_info = kc.get_connection_info()
+                if probe_busy:
+                    threading.Thread(
+                        target=probe_foreign_idle,
+                        args=(client,),
+                        name="foreign-idle-probe",
+                        daemon=True,
+                    ).start()
+        else:
+            client.km = client.create_kernel_manager()
+            client.start_new_kernel(
+                env=kernel_env_fn(init_req),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            client.start_new_kernel_client()
+            kc = getattr(client, "kc", None)
+            if kc is not None:
+                from nbclient.util import run_sync
+
+                info = run_sync(kernel_identity)(kc, timeout_s)
+                client._ipynb_kernel_session = info["kernelSession"]
+                client._ipynb_language_info = info["languageInfo"]
+                client._ipynb_kernel_name = info["implementation"] or kernel_name
+                if hasattr(kc, "get_connection_info"):
+                    client._ipynb_control_info = kc.get_connection_info()
+
+        # A response spans multiple stdout writes. Serialize all three writers.
+        writer = write_response_fn
+        lock = threading.Lock()
+
+        def send(*args: Any) -> None:
+            with lock:
+                writer(*args)
+
+        write_response_fn = client._ipynb_send = send
+        if getattr(client, "_ipynb_external", False):
+            start_observer(client, write_response_fn)
     except Exception as exc:
         try:
             kill_kernel_process_group_fn(client)
@@ -154,6 +236,9 @@ def serve_mode(
         "kernelPid": reported_kernel_pid_for(get_kernel_pid_fn(client)),
         "kernelName": kernel_name,
         "durationMs": int((time.time() - started) * 1000),
+        "kernelSession": getattr(client, "_ipynb_kernel_session", None),
+        "language": getattr(client, "_ipynb_language_info", {}).get("name"),
+        "languageVersion": getattr(client, "_ipynb_language_info", {}).get("version"),
     }
     if is_int_fn(init_req.get("id")):
         ready_response["id"] = init_req["id"]
@@ -161,6 +246,13 @@ def serve_mode(
 
     busy = threading.Event()
     cancelled: "set[int]" = set()
+    active: Dict[str, Any] = {"id": None}
+    stop_waiting = threading.Event()
+    try:
+        client._ipynb_active_request = active
+        client._ipynb_stop_waiting = stop_waiting
+    except Exception:
+        pass
     incoming = start_request_reader(client, busy, cancelled)
     try:
         while True:
@@ -217,7 +309,45 @@ def serve_mode(
             if not isinstance(request_nonce, str):
                 request_nonce = None
 
+            skipped_wait = False
+            wait_seconds = timeout_seconds_fn(req.get("timeoutMs", 120_000))
+            wait_deadline = time.monotonic() + max(0.1, float(wait_seconds))
+            while getattr(client, "_ipynb_foreign_busy", False):
+                if stop_waiting.is_set():
+                    break
+                if is_int_fn(req_id_value) and req_id_value in cancelled:
+                    skipped_wait = True
+                    break
+                if time.monotonic() >= wait_deadline:
+                    write_response_fn(
+                        error_response_fn(
+                            req,
+                            time.time(),
+                            "PythonRunnerError",
+                            "TimeoutError",
+                            "request timed out while the shared kernel was busy",
+                            -1,
+                            request_id=req_id_value
+                            if is_int_fn(req_id_value)
+                            else None,
+                        ),
+                        request_nonce,
+                    )
+                    skipped_wait = True
+                    break
+                time.sleep(0.05)
+            if stop_waiting.is_set():
+                break
+            if skipped_wait:
+                if is_int_fn(req_id_value):
+                    cancelled.discard(req_id_value)
+                continue
+            if is_int_fn(req_id_value) and req_id_value in cancelled:
+                cancelled.discard(req_id_value)
+                continue
             busy.set()
+            if is_int_fn(req_id_value):
+                active["id"] = req_id_value
             try:
                 response = run_serve_request_fn(req, client, nb, file_path)
             except KernelBroken as exc:
@@ -249,6 +379,8 @@ def serve_mode(
                     traceback.format_exception(exc),
                     request_id=req_id,
                 )
+            finally:
+                active["id"] = None
 
             cancelled_while_running = (
                 is_int_fn(req_id_value) and req_id_value in cancelled
@@ -263,4 +395,5 @@ def serve_mode(
     finally:
         kill_kernel_process_group_fn(client)
         teardown_client_fn(client)
+        set_active_client_fn(None)
     return 0

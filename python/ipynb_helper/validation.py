@@ -26,8 +26,64 @@ def validate_request(
         raise ValueError(f"missing required fields: {sorted(missing)}")
     if not isinstance(req["filePath"], str) or not req["filePath"]:
         raise ValueError("filePath must be a non-empty string")
-    if req["mode"] not in {"cell", "range", "all", "from", "env", "serve"}:
+    if req["mode"] not in {"cell", "range", "all", "from", "env", "serve", "runtime"}:
         raise ValueError(f"invalid mode: {req['mode']!r}")
+    if req["mode"] == "runtime":
+        runtime = req.get("runtime")
+        actions = {
+            "variables",
+            "eval",
+            "state",
+            "profile",
+            "watch",
+            "history",
+            "debug",
+            "status",
+        }
+        if not isinstance(runtime, dict) or runtime.get("action") not in actions:
+            raise ValueError("mode='runtime' requires runtime.action")
+        if runtime["action"] == "eval" and (
+            not isinstance(runtime.get("code"), str) or not runtime["code"].strip()
+        ):
+            raise ValueError("runtime eval requires non-empty code")
+        if runtime["action"] == "watch" and (
+            not isinstance(runtime.get("expression"), str)
+            or not runtime["expression"].strip()
+        ):
+            raise ValueError("runtime watch requires expression")
+        require_positive_int_fn(runtime, "limit")
+        if runtime.get("limit", 1) > 200:
+            raise ValueError("limit must be at most 200")
+        if "name" in runtime and not isinstance(runtime["name"], str):
+            raise ValueError("name must be a string")
+        for field in ("cellIndex", "start", "end", "frameId", "variablesReference"):
+            if field in runtime and (not is_int(runtime[field]) or runtime[field] < 0):
+                raise ValueError(f"{field} must be a non-negative integer")
+        if runtime["action"] == "debug":
+            operation = runtime.get("operation")
+            if operation not in {
+                "postmortem",
+                "start",
+                "stop",
+                "status",
+                "breakpoints",
+                "stack",
+                "variables",
+                "next",
+                "stepIn",
+                "stepOut",
+                "continue",
+            }:
+                raise ValueError("invalid debug operation")
+            if operation in {"start", "breakpoints"} and "cellIndex" not in runtime:
+                raise ValueError("debug operation requires cellIndex")
+            lines = runtime.get("lines", [])
+            if (
+                not isinstance(lines, list)
+                or len(lines) > 200
+                or any(not is_int(line) or line < 1 for line in lines)
+            ):
+                raise ValueError("lines must contain at most 200 positive integers")
     request_id = req.get("id")
     if (
         isinstance(request_id, int)

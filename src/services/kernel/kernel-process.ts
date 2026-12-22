@@ -179,7 +179,9 @@ export const spawnKernelProcess = async (
       warnings: [],
       alive: true,
       startedAt,
-      shutdownRequestId: undefined
+      shutdownRequestId: undefined,
+      kind: "managed",
+      status: "idle"
     }
 
     warningState = state
@@ -251,11 +253,29 @@ export const spawnKernelProcess = async (
         return
       }
       const m = msg as Record<string, unknown>
+      if (m.event === "kernel") {
+        if (state.status === "disconnected") return
+        const status = m.status
+        if (status === "idle" || status === "busy" || status === "external" ||
+            status === "debugging" || status === "disconnected") {
+          state.status = status
+          state.lastUsed = Date.now()
+          if (typeof m.kernelSession === "string") state.kernelSession = m.kernelSession
+          if (typeof m.externalCount === "number") state.externalCount = m.externalCount
+          state.onChange?.()
+        }
+        return
+      }
       if (!state.readyResolved && m.ready === true) {
-        if (typeof m.kernelPid === "number" && m.kernelPid > 0) {
+        if (!state.externalTarget && typeof m.kernelPid === "number" && m.kernelPid > 0) {
           state.kernelPid = m.kernelPid
         }
         state.nonceRequired = m.nonceVersion === 1
+        if (typeof m.kernelName === "string") state.kernelName = m.kernelName
+        if (typeof m.kernelSession === "string") state.kernelSession = m.kernelSession
+        if (typeof m.language === "string") state.language = m.language
+        if (typeof m.languageVersion === "string") state.languageVersion = m.languageVersion
+        state.onChange?.()
         state.readyResolved = true
         state.resolveReady()
         return
