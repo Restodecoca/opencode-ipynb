@@ -73,7 +73,7 @@
     "check:coverage": "bun run scripts/check-coverage.ts coverage/lcov.info",
     "test:python": "python -m pytest python/tests -q",
     "test:mutation:ts": "stryker run",
-    "test:mutation:python": "python -m pytest python/tests -q && python -c \"import pathlib, shutil; p=pathlib.Path('mutants'); p.exists() and shutil.rmtree(p)\" && mutmut run --max-children 2 && mutmut export-cicd-stats && python scripts/check-mutation.py",
+    "test:mutation:python": "python -m pytest python/tests -q && python -c \"import pathlib, shutil; p=pathlib.Path('mutants'); p.exists() and shutil.rmtree(p)\" && mutmut run --max-children 4 && mutmut export-cicd-stats && python scripts/check-mutation.py",
     "test:mutation": "bun run test:mutation:ts && bun run test:mutation:python",
     "lint:ast-grep": "ast-grep scan src",
     "test:ast-grep": "ast-grep test",
