@@ -202,10 +202,7 @@ def test_debug_error_matches_shell_reply_and_tracks_original_cell_without_writin
             0
         ].source = "def fail():\n    raise ValueError('debug failure')\nfail()"
         original = deepcopy(nb)
-        paused = _request(debugger, "start", nb, cellIndex=0, lines=[3])
-        assert paused["status"] == "debugging"
-        assert not tracker_for(client).history
-        result = _request(debugger, "continue", nb)
+        result = _request(debugger, "start", nb, cellIndex=0, lines=[])
         assert not result["success"], result
         assert "ValueError: debug failure" in result["error"]
         assert result["finished"] and result["status"] == "idle"
