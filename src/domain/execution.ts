@@ -1,5 +1,20 @@
 import { z } from "zod"
 
+export const KernelConnectionSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("attached"),
+    connectionFile: z.string(),
+    connectionIdentity: z.object({ dev: z.string(), ino: z.string() }).optional()
+  }),
+  z.object({
+    kind: z.literal("server"),
+    serverUrl: z.string(),
+    kernelId: z.string(),
+    token: z.string().optional()
+  })
+])
+export type KernelConnection = z.infer<typeof KernelConnectionSchema>
+
 export const EnvReportSchema = z.object({
   kernelDisplayName: z.string().nullable(),
   kernelName: z.string().nullable(),
@@ -18,8 +33,11 @@ export const RunRequestSchema = z.object({
     z.literal("range"),
     z.literal("all"),
     z.literal("from"),
-    z.literal("env")
+    z.literal("env"),
+    z.literal("runtime")
   ]),
+  runtime: z.record(z.string(), z.unknown()).optional(),
+  connection: KernelConnectionSchema.optional(),
   cellIndex: z.number().int().optional(),
   start: z.number().int().optional(),
   end: z.number().int().optional(),
@@ -69,6 +87,7 @@ export const RunResponseSchema = z.object({
   durationMs: z.number().int(),
   saved: z.boolean().optional(),
   outputs: z.array(CellExecutionSummarySchema),
+  runtime: z.record(z.string(), z.unknown()).optional(),
   env: EnvReportSchema.optional(),
   error: z
     .object({

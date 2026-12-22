@@ -1,4 +1,10 @@
 import type { Plugin } from "@opencode/plugin"
+import { buildServices } from "./services/index.js"
+import { kernelSnapshot, listenForKernels, selectKernel } from "./services/kernel-session.js"
+import { ipynbKernelTool } from "./tools/kernel.js"
+import { executeRuntime } from "./tools/runtime.js"
+import type { KernelCommand } from "./rpc.js"
+import type { ToolContext } from "./tool.js"
 import * as path from "node:path"
 import { disposeSharedKernelManager, resolveOptionsFromEnv } from "./services/index.js"
 import { registerV2Tools, resolveSessionLocation } from "./plugin-v2.js"
@@ -21,6 +27,7 @@ import {
   clearPermissionAliases,
   permissionAliases
 } from "./services/PermissionService.js"
+import { callWithAbort, combineAbortSignals } from "./utils/abort.js"
 import { capDiagnosticMetadata } from "./utils/metadata.js"
 import { PermissionDeniedError } from "./domain/errors.js"
 import { isExecutableFile } from "./utils/fs/fs-probe.js"
@@ -75,6 +82,9 @@ const plugin: Plugin.Plugin = {
     const options = parsePluginOptions(context.options)
     const effectiveOptions = resolveOptionsFromEnv(options)
     const sessionDirectories = new Set<string>([context.location.directory])
+    const shutdownAbort = new AbortController()
+    const assertPermission = (input: Parameters<typeof context.permission.assert>[0]) =>
+      callWithAbort(shutdownAbort.signal, () => context.permission.assert(input))
     const rememberSessionLocation = (location: { directory: string }): void => {
       sessionDirectories.add(location.directory)
     }
@@ -120,7 +130,95 @@ const plugin: Plugin.Plugin = {
     ) => documentFromNotebookModel(await loadModel(filePath, location, warningSink))
 
     const notebookVersions = new Map<string, number>()
+    let disposed = false
+    const activeRpcs = new Set<Promise<unknown>>()
+    const activeRpcAborts = new Set<AbortController>()
     const rpcRegistration = await context.rpc.register(NotebookRpc, {
+      kernel: (raw, rpcContext) => {
+        const rpcAbort = new AbortController()
+        const abort = combineAbortSignals([rpcContext.signal, rpcAbort.signal])
+        activeRpcAborts.add(rpcAbort)
+        const pending = (async () => {
+        const { sessionID, action, ...target } = raw as KernelCommand
+        const enabled = effectiveOptions.warmKernel
+        if (disposed) {
+          return { enabled, kernels: [], error: "the plugin registration was disposed" }
+        }
+        try {
+          const location = await resolveSessionLocation(context, sessionID)
+          if (disposed) {
+            return { enabled, kernels: [], error: "the plugin registration was disposed" }
+          }
+          const ctx: ToolContext = {
+            ...location, sessionID, messageID: "", agent: "", pluginScope: context,
+            pluginOptions: effectiveOptions, abort: abort.signal ?? rpcAbort.signal,
+            metadata: () => {},
+            ask: async ({ permission, patterns, always, metadata }) => {
+              await callWithAbort(
+                abort.signal ?? rpcAbort.signal,
+                () => context.permission.assert({
+                  sessionID: sessionID as Parameters<typeof context.permission.assert>[0]["sessionID"],
+                  action: permission, resources: patterns, save: always, metadata
+                })
+              )
+            }
+          }
+          ctx.abort.throwIfAborted()
+          const { kernel } = buildServices(ctx)
+          const snapshot = async () => {
+            const state = kernelSnapshot(kernel, enabled)
+            for (const item of state.kernels) {
+              const paths = [...await permissionAliases(item.filePath, [location.directory, location.worktree], { scope: context })]
+              await ctx.ask({
+                permission: "read", patterns: paths, always: paths,
+                metadata: { action: "ipynb_kernel_list", filePath: item.filePath }
+              })
+            }
+            return state
+          }
+          if (!enabled || action === "snapshot") return await snapshot()
+          if (action === "select") {
+            const state = await snapshot()
+            const selected = state.kernels.find(item => item.filePath === target.filePath)
+            if (!selected) throw new Error("Select a connected notebook.")
+            selectKernel(kernel, selected.filePath)
+            return { ...state, selected: selected.filePath }
+          }
+          if (action === "resume") {
+            if (target.filePath === undefined) throw new Error("resume requires a filePath")
+            const resumed = await executeRuntime(
+              buildServices(ctx),
+              ctx,
+              { filePath: target.filePath },
+              { action: "debug", operation: "continue" }
+            )
+            const failure =
+              resumed.runtime.success === false
+                ? `resume failed: ${JSON.stringify(resumed.runtime.error ?? resumed.runtime.status ?? "unknown error")}`
+                : undefined
+            return { ...await snapshot(), ...(failure === undefined ? {} : { error: sanitizeErrorText(failure) }) }
+          }
+          const result = await ipynbKernelTool.execute({ action, ...target }, ctx)
+          if (typeof result === "string") throw new Error(result)
+          if (result.metadata?.error) return { ...await snapshot(), error: result.output }
+          if (action === "start" || action === "attach") {
+            const resultKernel = (result.metadata as { kernel?: { filePath?: unknown } } | undefined)?.kernel
+            const selected = typeof resultKernel?.filePath === "string" ? resultKernel.filePath : target.filePath
+            if (selected !== undefined) selectKernel(kernel, selected)
+          }
+          return { ...await snapshot(), ...(action === "discover" ? { available: result.metadata?.available } : {}) }
+        } catch (error) {
+          return { enabled, kernels: [], error: sanitizeErrorText(error instanceof Error ? error.message : String(error)) }
+        }
+        })()
+        activeRpcs.add(pending)
+        void pending.finally(() => {
+          activeRpcs.delete(pending)
+          activeRpcAborts.delete(rpcAbort)
+          abort.dispose()
+        })
+        return pending
+      },
       document: async (input, rpcContext) => {
         const isAborted = (): boolean => rpcContext.signal?.aborted === true
         const aborted = () =>
@@ -186,7 +284,11 @@ const plugin: Plugin.Plugin = {
       }
     })
 
-    let disposed = false
+    const unsubscribe = listenForKernels(context, sessionID => {
+      void rpcRegistration.events.emit("kernelChanged", { sessionID }).catch(error => {
+        logPluginWarnings([warningFrom("cleanup", error, "emitting kernelChanged")])
+      })
+    })
     let disposal: Promise<void> | undefined
     const activeHooks = new Set<Promise<void>>()
     const hookRegistration = await context.tool.hook("execute.after", (event) => {
@@ -273,7 +375,7 @@ const plugin: Plugin.Plugin = {
                   { scope: context }
                 )
           const editPaths = [...new Set([...sidecarPaths, ...leasePaths])]
-          await context.permission.assert({
+          await assertPermission({
             sessionID: event.sessionID,
             agent: event.agent,
             source: {
@@ -340,7 +442,7 @@ const plugin: Plugin.Plugin = {
           { scope: context }
         )
         try {
-          await context.permission.assert({
+          await assertPermission({
             sessionID: event.sessionID,
             agent: event.agent,
             source: {
@@ -370,7 +472,7 @@ const plugin: Plugin.Plugin = {
             { warningSink: sink, scope: context }
           )
           try {
-            await context.permission.assert({
+            await assertPermission({
               sessionID: event.sessionID,
               agent: event.agent,
               source: {
@@ -400,7 +502,7 @@ const plugin: Plugin.Plugin = {
           return
         }
         try {
-          await context.permission.assert({
+          await assertPermission({
             sessionID: event.sessionID,
             agent: event.agent,
             source: {
@@ -423,7 +525,7 @@ const plugin: Plugin.Plugin = {
           confineRoot,
           requestFallbackPermission: async () => {
             try {
-              await context.permission.assert({
+              await assertPermission({
                 sessionID: event.sessionID,
                 agent: event.agent,
                 source: {
@@ -514,8 +616,14 @@ const plugin: Plugin.Plugin = {
       if (disposal !== undefined) return disposal
       const sink = makeWarningSink()
       disposed = true
+      shutdownAbort.abort(new Error("the plugin registration was disposed"))
+      registration.markDisposed()
+      unsubscribe()
+      for (const controller of activeRpcAborts) {
+        controller.abort(new Error("the plugin registration was disposed"))
+      }
       disposal = (async () => {
-        await Promise.allSettled([...activeHooks])
+        await Promise.allSettled([...activeHooks, ...activeRpcs])
         try {
           await bestEffort(sink, "cleanup", "hook dispose", () => hookRegistration.dispose())
           await bestEffort(sink, "cleanup", "rpc dispose", () => rpcRegistration.dispose())

@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -57,6 +58,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
+
       - name: Typecheck tests
         run: bun run typecheck:tests
 
@@ -109,7 +113,7 @@ jobs:
   mutation:
     name: Mutation tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -200,6 +204,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
+
       - name: Typecheck tests
         run: bun run typecheck:tests
 
@@ -250,6 +257,9 @@ jobs:
 
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
 
       - name: Typecheck tests
         run: bun run typecheck:tests
@@ -302,6 +312,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
+
       - name: Typecheck tests
         run: bun run typecheck:tests
 
@@ -352,6 +365,9 @@ jobs:
 
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Typecheck TUI
+        run: bun run typecheck:tui
 
       - name: Typecheck tests
         run: bun run typecheck:tests

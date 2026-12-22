@@ -1,0 +1,14 @@
+id: no-null-json-schema-condition
+snapshots:
+  "const branch = { type: \"null\" }\n":
+    labels:
+    - source: "{ type: \"null\" }"
+      style: primary
+      start: 15
+      end: 31
+  "const schema = { properties: { start: { type: \"null\" } } }\n":
+    labels:
+    - source: "{ type: \"null\" }"
+      style: primary
+      start: 38
+      end: 54

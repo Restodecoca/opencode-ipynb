@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.2.0 - 2026-12-21
+
+### Shared kernels and runtime tools
+
+- Warm kernels can now be managed locally, attached from a Jupyter connection
+  file, or attached to live kernels discovered on a Jupyter Server, with a
+  shared budget, idle reaping, and external-kernel-safe detach.
+- Added runtime tools for watch/state/profile/eval/variables/history and a DAP
+  debugger workflow. External activity, kernel restarts, and new kernel sessions
+  invalidate stale local tracking.
+- Added the OpenCode TUI `/kernel` panel and footer status, including notebook
+  selection, local/server attach, interrupt, resume, detach, and shutdown.
+- Added `NotebookRpc` kernel snapshots/events with per-session read permission
+  checks and token-safe Jupyter Server connections.
+- Hardened external attach/cancel/timeout handling, binary Jupyter Server
+  frames, connection-file validation, and Jupyter Server discovery beyond
+  notebook sessions.
+- The package now builds the TUI through the Solid transform as
+  `dist/tui.js`/`dist/tui.d.ts`.
+
 ## 3.1.0 - 2026-12-16
 
 ### Correctness and safety

@@ -73,6 +73,16 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     "warmKernelMaxKernels"
   )
   const states = new Map<string, KernelState>()
+  const listeners = new Set<() => void>()
+  const notifyChange = (): void => {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        currentSink()?.add(warningFrom("cleanup", error, "kernel change listener"))
+      }
+    }
+  }
   const managerToken = {}
   const scopeBudget: WarmKernelScopeBudget =
     opts.scopeBudget ?? makeWarmKernelScopeBudget(maxKernels)
@@ -102,6 +112,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       scopeBudget.unregister(state)
     }
     states.delete(filePath)
+    notifyChange()
     for (const [alias, target] of canonicalAliases) {
       if (target === filePath) canonicalAliases.delete(alias)
     }
@@ -130,8 +141,26 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     for (const sink of targets) sink.add(warning)
   }
 
-  const stopKernelIfIdle = (filePath: string, state: KernelState): void => {
+  const stopKernelIfIdle = (
+    filePath: string,
+    state: KernelState,
+    options?: { readonly preserveExternal?: boolean; readonly discardExternal?: boolean }
+  ): void => {
     if (states.get(filePath) !== state || state.pending.size > 0 || state.inflight > 0) return
+    if (options?.discardExternal && state.externalTarget) {
+      clearIdleTimer(state)
+      scopeBudget.unregister(state)
+      forgetState(filePath)
+      void terminateState(state).catch((error: unknown) => {
+        currentSink()?.add(warningFrom("cleanup", error, `discarding failed kernel for ${filePath}`))
+      })
+      return
+    }
+    if (options?.preserveExternal && state.externalTarget) {
+      clearIdleTimer(state)
+      scheduleIdleReap(state)
+      return
+    }
     clearIdleTimer(state)
     void killKernel(filePath, state).catch((error: unknown) => {
       currentSink()?.add(warningFrom("cleanup", error, `stopping the warm kernel for ${filePath}`))
@@ -167,7 +196,16 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   }
 
   const forgetIfCurrent = (state: KernelState): void => {
-    if (states.get(state.filePath) === state) forgetState(state.filePath)
+    if (states.get(state.filePath) !== state) return
+    if (state.externalTarget) {
+      clearIdleTimer(state)
+      scopeBudget.unregister(state)
+      state.alive = false
+      state.status = "disconnected"
+      notifyChange()
+      return
+    }
+    forgetState(state.filePath)
   }
   const spawnKernel = async (
     filePath: string,
@@ -237,18 +275,66 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     runtime: KernelRuntimeOptions
   ): Promise<KernelState> => {
     const existing = states.get(filePath)
+    if (request.mode === "runtime" && request.runtime?.action !== "status" && !existing?.alive) {
+      throw new PythonRunnerError({
+        message: "runtime control requires an existing kernel",
+        detail: `filePath=${filePath}`
+      })
+    }
+    if (existing?.externalTarget && (!existing.alive || existing.status === "disconnected")) {
+      existing.status = "disconnected"
+      notifyChange()
+      throw new PythonRunnerError({
+        message: "external kernel is disconnected; detach it before starting another kernel",
+        detail: `filePath=${filePath}`
+      })
+    }
+    if (existing?.externalTarget && request.mode === "runtime" &&
+        request.runtime?.action === "status" && !request.connection) {
+      throw new PythonRunnerError({
+        message: "detach the external kernel before starting a managed kernel",
+        detail: `filePath=${filePath}`
+      })
+    }
+    if (existing?.alive && request.connection) {
+      throw new PythonRunnerError({
+        message: "a kernel is already running; shut it down before attaching to another target",
+        detail: `filePath=${filePath}`
+      })
+    }
+    if (
+      existing?.alive &&
+      (existing.externalTarget || request.mode === "runtime" || existing.status === "debugging") &&
+      (existing.pythonPath !== runtime.pythonPath ||
+        existing.helperPath !== runtime.helperPath ||
+        (request.kernel !== undefined && existing.requestedKernel !== request.kernel))
+    ) {
+      throw new PythonRunnerError({
+        message: existing.externalTarget
+          ? "an external kernel is already attached; detach it before changing targets"
+          : "cannot change the active kernel with this request",
+        detail: `filePath=${filePath}`
+      })
+    }
     if (
       existing &&
       existing.alive &&
       existing.pythonPath === runtime.pythonPath &&
       existing.helperPath === runtime.helperPath &&
-      existing.requestedKernel === request.kernel
+      (request.kernel === undefined || existing.requestedKernel === request.kernel)
     ) {
       clearIdleTimer(existing)
       existing.inflight += 1
+      notifyChange()
       return existing
     }
     if (existing && existing.alive) {
+      if (existing.pending.size > 0 || existing.inflight > 0) {
+        throw new PythonRunnerError({
+          message: "cannot replace a busy kernel",
+          detail: `filePath=${filePath}`
+        })
+      }
       await killKernelUnlocked(filePath)
     }
     if (disposed) {
@@ -285,11 +371,24 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         })
       }
       states.set(filePath, spawned)
+      spawned.kind = request.connection?.kind ?? "managed"
+      spawned.externalTarget = request.connection !== undefined
+      spawned.onChange = () => {
+        notifyChange()
+        scheduleIdleReap(spawned)
+      }
+      spawned.inflight += 1
+      if (request.connection?.kind === "attached") {
+        spawned.connectionFile = request.connection.connectionFile
+      }
+      if (request.connection?.kind === "server") {
+        spawned.serverUrl = request.connection.serverUrl
+        spawned.kernelId = request.connection.kernelId
+      }
+      notifyChange()
       scopeBudget.register(
         spawned,
-        async () => {
-          await killKernel(spawned.filePath, spawned)
-        },
+        () => killKernel(spawned.filePath, spawned),
         (error) => {
           currentSink()?.add(
             warningFrom(
@@ -303,7 +402,6 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
         managerToken
       )
       writeInit(spawned, request)
-      spawned.inflight += 1
       return spawned
     })()
     activeSpawns.add(operation)
@@ -417,7 +515,10 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     const canonical = await canonicalPathForKernel(inputPath, false)
     const filePath =
       recorded !== undefined && states.has(recorded) ? recorded : canonical
-    return withKernelLock(filePath, () => killKernelUnlocked(filePath, expectedState))
+    return withKernelLock(filePath, async () => {
+      if (!expectedState && states.get(filePath)?.externalTarget) return
+      await killKernelUnlocked(filePath, expectedState)
+    })
   }
 
   const killKernelUnlocked = async (
@@ -429,8 +530,19 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       forgetState(filePath)
       return
     }
-    if (expectedState !== undefined && state !== expectedState) return
-    if (expectedState !== undefined && (state.pending.size > 0 || state.inflight > 0)) return
+    if (expectedState !== undefined) {
+      if (state !== expectedState || state.pending.size || state.inflight ||
+          state.status === "debugging" || state.status === "external" ||
+          state.status === "busy") return
+      if (state.externalTarget) {
+        clearIdleTimer(state)
+        scopeBudget.unregister(state)
+        state.status = "disconnected"
+        notifyChange()
+        await terminateState(state)
+        return
+      }
+    }
     forgetState(filePath)
     await terminateState(state)
   }
@@ -456,7 +568,9 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
 
   const scheduleIdleReap = (state: KernelState): void => {
     clearIdleTimer(state)
-    if (disposed || !state.alive || states.get(state.filePath) !== state) return
+    if (disposed || !state.alive || state.status === "debugging" ||
+        state.status === "external" || state.status === "busy" ||
+        states.get(state.filePath) !== state) return
     if (state.pending.size > 0 || state.inflight > 0) return
     const rawElapsed = Date.now() - state.lastUsed
     const elapsed = rawElapsed > 0 ? rawElapsed : 0
@@ -467,6 +581,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       idleTimers.delete(state)
       if (disposed || states.get(state.filePath) !== state) return
       if (!state.alive || state.pending.size > 0 || state.inflight > 0) return
+      if (state.status === "debugging" || state.status === "external" || state.status === "busy") return
       if (Date.now() - state.lastUsed < idleTimeoutMs) {
         scheduleIdleReap(state)
         return
@@ -495,6 +610,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       return
     }
     state.lastUsed = Date.now()
+    notifyChange()
     scheduleIdleReap(state)
     void scopeBudget.enforce().catch((error: unknown) => {
       currentSink()?.add(warningFrom("cleanup", error, "enforcing the warm kernel limit"))
@@ -539,7 +655,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     const aliased = canonicalAliases.get(filePath)
     if (aliased !== undefined) {
       const known = states.get(aliased)
-      if (known !== undefined) return known.alive
+      if (known !== undefined) return known.alive && known.status !== "disconnected"
     }
     const key = (() => {
       try {
@@ -554,20 +670,33 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       }
     })()
     const state = states.get(key)
-    return !!state && state.alive
+    return !!state && state.alive && state.status !== "disconnected"
   }
 
   const list = (): ReadonlyArray<KernelInfo> => {
     const out: KernelInfo[] = []
     for (const state of states.values()) {
-      if (!state.alive) continue
+      if (!state.alive && !state.externalTarget) continue
       out.push({
         filePath: state.reportedPath,
+        canonicalPath: state.filePath,
         pid: state.pid,
         lastUsedAt: state.lastUsed,
         requestsHandled: state.requestsHandled,
         stderrTail: state.stderrTail.slice(-STDERR_TAIL_MAX).join("\n"),
-        warnings: [...state.warnings]
+        warnings: [...state.warnings],
+        kind: state.kind ?? "managed",
+        status: !state.alive || state.status === "disconnected"
+          ? "disconnected"
+          : state.inflight > 0 ? "busy" : state.status ?? "idle",
+        ...(state.kernelName === undefined ? {} : { kernelName: state.kernelName }),
+        ...(state.kernelSession === undefined ? {} : { kernelSession: state.kernelSession }),
+        ...(state.language === undefined ? {} : { language: state.language }),
+        ...(state.languageVersion === undefined ? {} : { languageVersion: state.languageVersion }),
+        ...(state.externalCount === undefined ? {} : { externalCount: state.externalCount }),
+        ...(state.serverUrl === undefined ? {} : { serverUrl: state.serverUrl }),
+        ...(state.kernelId === undefined ? {} : { kernelId: state.kernelId }),
+        ...(state.connectionFile === undefined ? {} : { connectionFile: state.connectionFile })
       })
     }
     return out
@@ -583,10 +712,35 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
       await killKernel(filePath)
     })
 
+  const detach = (filePath: string): Effect.Effect<void, NotebookError> =>
+    Effect.tryPromise({
+      try: async () => {
+        const canonical =
+          canonicalAliases.get(filePath) ??
+          await canonicalPathForKernel(filePath, false)
+        await withKernelLock(canonical, async () => {
+          const state = states.get(canonical)
+          if (!state?.externalTarget) return
+          if (state.pending.size > 0 || state.inflight > 0) {
+            throw new PythonRunnerError({
+              message: "cannot detach a busy external kernel",
+              detail: `filePath=${filePath}`
+            })
+          }
+          await killKernelUnlocked(canonical)
+        })
+      },
+      catch: (error) =>
+        new PythonRunnerError({
+          message: "failed to detach external kernel",
+          detail: error instanceof Error ? error.message : String(error)
+        })
+    })
+
   const disposeStates = async (): Promise<void> => {
     clearAllIdleTimers()
     const all = Array.from(states.keys())
-    await Promise.all(all.map((k) => killKernel(k)))
+    await Promise.all(all.map((key) => withKernelLock(key, () => killKernelUnlocked(key))))
     states.clear()
     canonicalAliases.clear()
   }
@@ -618,7 +772,7 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
   const stats = (): KernelManagerStats => {
     let live = 0
     for (const state of states.values()) {
-      if (state.alive) live++
+      if (state.alive && state.status !== "disconnected") live++
     }
     return { liveKernels: live, totalRequests }
   }
@@ -629,9 +783,14 @@ export const makeKernelManager = (opts: KernelManagerOptions): KernelManagerShap
     list,
     restart,
     shutdown,
+    detach,
     disposeAll,
     retire,
     stats,
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
     setWarningSink: (next) => {
       sinkTarget.sink = next
     }
@@ -653,8 +812,10 @@ export interface KernelManagerShape {
   readonly list: () => ReadonlyArray<KernelInfo>
   readonly restart: (filePath: string) => Effect.Effect<void, never>
   readonly shutdown: (filePath: string) => Effect.Effect<void, never>
+  readonly detach?: (filePath: string) => Effect.Effect<void, NotebookError>
   readonly disposeAll: () => Effect.Effect<void, never>
   readonly retire?: () => Effect.Effect<void, never>
   readonly stats: () => KernelManagerStats
+  readonly onChange?: (listener: () => void) => () => void
   readonly setWarningSink?: (sink: WarningSink | undefined) => void
 }

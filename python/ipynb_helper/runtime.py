@@ -1,5 +1,4 @@
 import json
-from collections import deque
 import os
 import pathlib
 import queue
@@ -7,9 +6,11 @@ import sys
 import threading
 import time
 import traceback
+from collections import deque
 from typing import Any, Callable, Optional
 
 from .protocol import report_warning
+from .shared_kernel import interrupt_kernel
 
 _PARENT_WATCH_TIMEOUT_SECONDS = 0.25
 
@@ -18,6 +19,7 @@ def start_request_reader(
     client: Any,
     preempt: threading.Event,
     cancelled: "set[int]",
+    active: Optional[dict[str, Any]] = None,
     *,
     stdin: Any,
     stdin_closed: threading.Event,
@@ -26,6 +28,8 @@ def start_request_reader(
     report_warning_fn: Callable[[str, BaseException], None],
 ) -> "queue.Queue[Optional[dict[str, Any]]]":
     requests: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
+    if active is None:
+        active = getattr(client, "_ipynb_active_request", None)
 
     def stop_kernel() -> None:
         while True:
@@ -33,6 +37,10 @@ def start_request_reader(
                 requests.get_nowait()
             except queue.Empty:
                 break
+        try:
+            client._ipynb_stop_waiting.set()
+        except Exception:
+            pass
         try:
             kill_kernel_process_group_fn(client)
         except Exception as exc:
@@ -73,12 +81,53 @@ def start_request_reader(
                 req_id = req.get("id")
                 if is_int_fn(req_id) and isinstance(req_id, int):
                     record_cancel(req_id)
+                    if (
+                        preempt.is_set()
+                        and active is not None
+                        and active.get("id") == req_id
+                    ):
+                        try:
+                            interrupt_kernel(client)
+                        except Exception as exc:
+                            report_warning_fn("interrupting the active request", exc)
                 continue
             if isinstance(req, dict) and req.get("mode") == "shutdown":
                 stop_kernel()
                 requests.put(None)
                 return
             if isinstance(req, dict):
+                if (
+                    req.get("mode") == "runtime"
+                    and isinstance(req.get("runtime"), dict)
+                    and req["runtime"].get("action") == "interrupt"
+                ):
+                    try:
+                        interrupt_kernel(client)
+                        response = {
+                            "id": req.get("id"),
+                            "success": True,
+                            "durationMs": 0,
+                            "executedCells": [],
+                            "outputs": [],
+                            "runtime": {"action": "interrupt"},
+                        }
+                    except Exception as exc:
+                        response = {
+                            "id": req.get("id"),
+                            "success": False,
+                            "durationMs": 0,
+                            "executedCells": [],
+                            "outputs": [],
+                            "error": {
+                                "kind": "PythonRunnerError",
+                                "cellIndex": -1,
+                                "ename": type(exc).__name__,
+                                "evalue": str(exc),
+                                "traceback": [],
+                            },
+                        }
+                    client._ipynb_send(response, req.get("nonce"))
+                    continue
                 requests.put(req)
             else:
                 requests.put({"__invalid_request__": True})

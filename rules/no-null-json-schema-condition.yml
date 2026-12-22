@@ -1,0 +1,10 @@
+id: no-null-json-schema-condition
+language: TypeScript
+severity: error
+message: >-
+  Conditional tool schemas must forbid unused fields with host-supported
+  enum/bound constraints; `type: "null"` disagrees with the strict Zod args parser.
+files:
+  - src/plugin-v2.ts
+rule:
+  pattern: '{ type: "null" }'

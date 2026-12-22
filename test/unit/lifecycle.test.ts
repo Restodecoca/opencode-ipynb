@@ -28,6 +28,16 @@ const contextFor = (scope: object, pluginOptions?: unknown): ToolContext =>
   }) as unknown as ToolContext
 
 describe("kernel manager lifecycle", () => {
+  it("isolates kernel targets of different sessions in the same plugin directory", async () => {
+    const scope = {}
+    const first = contextFor(scope)
+    const second = { ...first, sessionID: "other-session" }
+    const manager = buildServices(first).kernel
+    expect(buildServices(second).kernel).not.toBe(manager)
+    expect(buildServices(first).kernel).toBe(manager)
+    await disposeSharedKernelManager(scope)
+  })
+
   it("disposes the managers of a scope and hands out fresh ones afterwards", async () => {
     const scopeA = {}
     const scopeB = {}
@@ -109,17 +119,64 @@ describe("kernel manager lifecycle", () => {
     await disposeSharedKernelManager(scope)
   })
 
+  it("retires an undefined-session manager when options change in the same directory", async () => {
+    const scope = {}
+    const ctx = (defaultTimeoutMs: number) => ({
+      ...contextFor(scope, { defaultTimeoutMs }),
+      sessionID: undefined as unknown as string
+    }) as ToolContext
+    const oldManager = buildServices(ctx(5_000)).kernel
+    let retired = 0
+    ;(oldManager as unknown as { retire?: () => Effect.Effect<void> }).retire =
+      () => {
+        retired += 1
+        return Effect.void
+      }
+    const nextManager = buildServices(ctx(6_000)).kernel
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(nextManager).not.toBe(oldManager)
+    expect(retired).toBe(1)
+    expect(buildServices(ctx(6_000)).kernel).toBe(nextManager)
+    await disposeSharedKernelManager(scope)
+  })
+
   it("keeps managers for different working directories in the same scope", async () => {
     const scope = {}
     const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-a-"))
     const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-b-"))
     try {
-      const ctxA = { ...contextFor(scope), directory: dirA } as ToolContext
-      const ctxB = { ...contextFor(scope), directory: dirB } as ToolContext
+      const ctxA = { ...contextFor(scope), directory: dirA, sessionID: "scope-a" } as ToolContext
+      const ctxB = { ...contextFor(scope), directory: dirB, sessionID: "scope-b" } as ToolContext
       const managerA = buildServices(ctxA).kernel
       const managerB = buildServices(ctxB).kernel
       expect(managerB).not.toBe(managerA)
       expect(buildServices(ctxA).kernel).toBe(managerA)
+    } finally {
+      await disposeSharedKernelManager(scope)
+      fs.rmSync(dirA, { recursive: true, force: true })
+      fs.rmSync(dirB, { recursive: true, force: true })
+    }
+  })
+
+  it("retires the same session's manager when its directory changes", async () => {
+    const scope = {}
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-a-"))
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-scope-b-"))
+    try {
+      const ctxA = { ...contextFor(scope), directory: dirA } as ToolContext
+      const oldManager = buildServices(ctxA).kernel
+      let retired = 0
+      ;(oldManager as unknown as { retire?: () => Effect.Effect<void> }).retire =
+        () => {
+          retired += 1
+          return Effect.void
+        }
+      const ctxB = { ...contextFor(scope), directory: dirB } as ToolContext
+      const nextManager = buildServices(ctxB).kernel
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(nextManager).not.toBe(oldManager)
+      expect(retired).toBe(1)
+      expect(buildServices(ctxB).kernel).toBe(nextManager)
     } finally {
       await disposeSharedKernelManager(scope)
       fs.rmSync(dirA, { recursive: true, force: true })

@@ -164,7 +164,8 @@ export const ipynbRunTool = tool({
               it.filePath === result.kernelPath || it.filePath === lexicalPath
           )
         if (k) {
-          lines.push(`Kernel: warm pid=${k.pid} requestsHandled=${k.requestsHandled}`)
+          const instance = k.kernelSession ? ` #${sanitizeInline(k.kernelSession.slice(0, 12))}` : ""
+          lines.push(`Kernel: warm pid=${k.pid} requestsHandled=${k.requestsHandled} · ${k.kind ?? "managed"}${instance}`)
         }
       }
       lines.push("")

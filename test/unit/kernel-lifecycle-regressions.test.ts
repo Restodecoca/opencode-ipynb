@@ -185,7 +185,8 @@ setTimeout(() => {
     const originalMax = Math.max
     const accounting: number[][] = []
     const maxSpy = spyOn(Math, "max").mockImplementation(((...values: number[]) => {
-      accounting.push(values)
+      // Count zero-floor decrements, not unrelated clamps such as stderr buffering.
+      if (values[0] === 0) accounting.push(values)
       return Reflect.apply(originalMax, Math, values)
     }) as typeof Math.max)
     try {

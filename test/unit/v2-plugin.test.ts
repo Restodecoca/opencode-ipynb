@@ -12,7 +12,7 @@ import { ipynbEditTool } from "../../src/tools/edit.js"
 import { buildNotebookVirtualDocument } from "../../src/lsp.js"
 import { materializeVirtualDocument } from "../../src/virtual-materialize/index.js"
 import { makeWarningSink } from "../../src/utils/warnings.js"
-import { symlinkAvailable } from "../helpers.js"
+import { realHelperEnabled, requirePythonExecutable, symlinkAvailable } from "../helpers.js"
 
 const TOOL_NAMES = [
   "ipynb_inspect",
@@ -28,6 +28,13 @@ const TOOL_NAMES = [
   "ipynb_doctor",
   "ipynb_repro",
   "ipynb_kernel",
+  "ipynb_variables",
+  "ipynb_eval",
+  "ipynb_watch",
+  "ipynb_state",
+  "ipynb_profile",
+  "ipynb_history",
+  "ipynb_debug",
   "ipynb_lsp",
   "ipynb_create",
   "ipynb_import"
@@ -47,6 +54,13 @@ const EXPECTED_PERMISSIONS: Record<(typeof TOOL_NAMES)[number], string | undefin
   ipynb_doctor: undefined,
   ipynb_repro: "read",
   ipynb_kernel: undefined,
+  ipynb_variables: "shell",
+  ipynb_eval: "shell",
+  ipynb_watch: "shell",
+  ipynb_state: "shell",
+  ipynb_profile: "shell",
+  ipynb_history: "shell",
+  ipynb_debug: "shell",
   ipynb_lsp: "lsp",
   ipynb_create: "edit",
   ipynb_import: undefined
@@ -194,7 +208,7 @@ describe("V2 plugin entrypoint", () => {
     expect("server" in plugin).toBe(false)
   })
 
-  it("setup registers all sixteen tools with JSON Schema inputs", async () => {
+  it("setup registers all notebook tools with JSON Schema inputs", async () => {
     const captured: CapturedTool[] = []
     const cleanup = await plugin.setup(makeContext(captured) as never)
 
@@ -229,6 +243,256 @@ describe("V2 plugin entrypoint", () => {
       const entry = captured.find((candidate) => candidate.name === name)
       expect(entry?.options?.permission).toBe(EXPECTED_PERMISSIONS[name])
       expect(entry?.options?.codemode).toBe(false)
+    }
+  })
+
+  it.skipIf(!realHelperEnabled())("publishes kernel identity only to the owning session with notebook access", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-rpc-live-"))
+    const filePath = path.join(dir, "live.ipynb")
+    fs.writeFileSync(filePath, JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [] }))
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: dir }
+    const ctx = makeContext([], [], undefined, { warmKernel: true, pythonPath: requirePythonExecutable() }, setup)
+    ctx.location.directory = ctx.location.project.directory = dir
+    const cleanup = await plugin.setup(ctx as never)
+    try {
+      const request = (sessionID: string, action: string) =>
+        setup.rpc[0]!.handlers.kernel!({ sessionID, action, filePath }, { signal: new AbortController().signal })
+      expect(await request("ses_live", "start")).toMatchObject({
+        selected: filePath, kernels: [{ kind: "managed", kernelSession: expect.any(String) }]
+      })
+      expect(setup.emitted).toContainEqual({ name: "kernelChanged", data: { sessionID: "ses_live" } })
+      expect(await request("ses_other", "snapshot")).toEqual({ enabled: true, kernels: [] })
+      ctx.permission.assert = async () => { throw new Error("read denied") }
+      expect(await request("ses_live", "snapshot")).toMatchObject({ kernels: [], error: "read denied" })
+    } finally {
+      await cleanup?.()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it("routes the kernel RPC through the current session and the host's permission domain", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-session-rpc-"))
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: dir }
+    const calls: PermissionCall[] = []
+    const ctx = makeContext([], calls, undefined, { warmKernel: true }, setup)
+    ctx.location.directory = ctx.location.project.directory = dir
+    const cleanup = await plugin.setup(ctx as never)
+    try {
+      const kernel = setup.rpc[0]!.handlers.kernel
+      expect(typeof kernel).toBe("function")
+      const request = (action: string, extra: object = {}) =>
+        kernel!({ sessionID: "ses_tui", action, ...extra }, { signal: new AbortController().signal })
+      expect(await request("snapshot")).toEqual({ enabled: true, kernels: [] })
+      expect(calls).toHaveLength(0)
+      await request("shutdown", { filePath: "test.ipynb" })
+      expect(calls.at(-1)).toMatchObject({ action: "shell", sessionID: "ses_tui" })
+      expect(calls.at(-1)?.resources).toContain(path.join(dir, "test.ipynb"))
+      expect(calls.at(-1)?.source).toBeUndefined()
+      const invalid = await request("attach", { filePath: "test.ipynb", serverUrl: "https://example.org/?token=SECRET", kernelId: "abc" })
+      expect(invalid).toHaveProperty("error")
+      expect(JSON.stringify([invalid, calls])).not.toContain("SECRET")
+    } finally {
+      await cleanup?.()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("aborts in-flight kernel RPCs before waiting for them during cleanup", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-rpc-cleanup-"))
+    fs.writeFileSync(
+      path.join(dir, "n.ipynb"),
+      JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [] })
+    )
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [], sessionDirectory: dir }
+    const calls: PermissionCall[] = []
+    let entered!: () => void
+    const permissionEntered = new Promise<void>((resolve) => { entered = resolve })
+    let releasePermission!: () => void
+    const permissionReleased = new Promise<void>((resolve) => { releasePermission = resolve })
+    const ctx = makeContext([], calls, undefined, { warmKernel: true }, setup)
+    ctx.location.directory = ctx.location.project.directory = dir
+    ctx.permission.assert = async (input: PermissionCall) => {
+      calls.push(input)
+      entered()
+      await permissionReleased
+    }
+    const cleanup = await plugin.setup(ctx as never)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const kernel = setup.rpc[0]!.handlers.kernel
+      const pending = Promise.resolve(kernel!(
+        { sessionID: "ses_cleanup_blocked", action: "start", filePath: "n.ipynb" },
+        { signal: new AbortController().signal }
+      ))
+      await permissionEntered
+      const disposing = Promise.resolve(cleanup?.())
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("cleanup timed out")), 1_000)
+      })
+      await Promise.race([disposing, timeout])
+      releasePermission()
+      expect(await pending).toMatchObject({ kernels: [], error: expect.any(String) })
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      releasePermission()
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("completes cleanup while an execute.after hook waits in permission", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-hook-cleanup-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: "x = 1" }]
+    }))
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    const calls: PermissionCall[] = []
+    const ctx = makeContext([], calls, undefined, { lspDiagnostics: true }, setup)
+    ctx.location.directory = ctx.location.project.directory = dir
+    let entered!: () => void
+    const permissionEntered = new Promise<void>((resolve) => { entered = resolve })
+    let releasePermission!: () => void
+    const permissionReleased = new Promise<void>((resolve) => { releasePermission = resolve })
+    ctx.permission.assert = async (input: PermissionCall) => {
+      calls.push(input)
+      entered()
+      await permissionReleased
+    }
+    const cleanup = await plugin.setup(ctx as never)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const pending = Promise.resolve(hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_hook_cleanup",
+        status: "completed",
+        input: { filePath: file },
+        result: { content: "Edited", metadata: { changed: true, cellType: "code", sourceChanged: true } }
+      }))
+      await permissionEntered
+      const disposing = Promise.resolve(cleanup?.())
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("cleanup timed out")), 1_000)
+      })
+      await Promise.race([disposing, timeout])
+      releasePermission()
+      await pending
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      releasePermission()
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("completes cleanup while a V2 tool waits in permission", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-tool-cleanup-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: "x = 1" }]
+    }))
+    const captured: CapturedTool[] = []
+    const ctx = makeContext(captured)
+    ctx.location.directory = ctx.location.project.directory = dir
+    let entered!: () => void
+    const permissionEntered = new Promise<void>((resolve) => { entered = resolve })
+    let releasePermission!: () => void
+    const permissionReleased = new Promise<void>((resolve) => { releasePermission = resolve })
+    ctx.permission.assert = async () => {
+      entered()
+      await permissionReleased
+    }
+    const cleanup = await plugin.setup(ctx as never)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const read = captured.find((entry) => entry.name === "ipynb_read")
+      const pending = Promise.resolve(read!.execute(
+        { filePath: file, cellIndex: 0 },
+        {
+          sessionID: "ses_tool_cleanup",
+          messageID: "msg",
+          agent: "build",
+          id: "call",
+          signal: new AbortController().signal,
+          progress: async () => {}
+        }
+      )).catch((error: unknown) => error)
+      await permissionEntered
+      const disposing = Promise.resolve(cleanup?.())
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("cleanup timed out")), 1_000)
+      })
+      await Promise.race([disposing, timeout])
+      releasePermission()
+      await pending
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      releasePermission()
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses new V2 tool calls after cleanup started", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ipynb-tool-after-cleanup-"))
+    const file = path.join(dir, "n.ipynb")
+    fs.writeFileSync(file, JSON.stringify({
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {},
+      cells: [{ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: "x = 1" }]
+    }))
+    const captured: CapturedTool[] = []
+    const setup: CapturedSetup = { rpc: [], hooks: [], emitted: [] }
+    const ctx = makeContext(captured, [], undefined, { lspDiagnostics: true }, setup)
+    ctx.location.directory = ctx.location.project.directory = dir
+    let entered!: () => void
+    const permissionEntered = new Promise<void>((resolve) => { entered = resolve })
+    let releasePermission!: () => void
+    const permissionReleased = new Promise<void>((resolve) => { releasePermission = resolve })
+    ctx.permission.assert = async () => {
+      entered()
+      await permissionReleased
+    }
+    const cleanup = await plugin.setup(ctx as never)
+    try {
+      const hook = setup.hooks.find((candidate) => candidate.name === "execute.after")
+      const pending = Promise.resolve(hook?.callback({
+        tool: "ipynb_edit",
+        sessionID: "ses_after_cleanup",
+        status: "completed",
+        input: { filePath: file },
+        result: { content: "Edited", metadata: { changed: true, cellType: "code", sourceChanged: true } }
+      }))
+      await permissionEntered
+      const disposing = Promise.resolve(cleanup?.())
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const read = captured.find((entry) => entry.name === "ipynb_read")
+      const result = await read!.execute(
+        { filePath: file, cellIndex: 0 },
+        {
+          sessionID: "ses_after_cleanup",
+          messageID: "msg",
+          agent: "build",
+          id: "call",
+          signal: new AbortController().signal,
+          progress: async () => {}
+        }
+      )
+      expect(result.metadata?.error).toBe(true)
+      releasePermission()
+      await Promise.allSettled([pending, disposing])
+    } finally {
+      releasePermission()
+      if (cleanup) await cleanup()
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -383,7 +647,8 @@ describe("V2 tool adapter", () => {
     expect(captured[0]!.context.directory).toBe("/session-dir")
     expect(captured[0]!.context.worktree).toBe("/workspace")
     expect(captured[0]!.context.sessionID).toBe("ses_1")
-    expect(captured[0]!.context.abort).toBe(v2Context.signal)
+    expect(captured[0]!.context.abort.aborted).toBe(false)
+    expect(v2Context.signal.aborted).toBe(false)
   })
 
   it("returns a plain string when the tool returns one", () => {

@@ -11,7 +11,8 @@
         "helperRelativePath": "python/ipynb_runner.py",
         "pyrightPath": "pyright",
         "lspDiagnostics": true,
-        "diagnosticsTimeoutMs": 15000
+        "diagnosticsTimeoutMs": 15000,
+        "warmKernel": true
       }
     },
     "/path/to/opencode-v2-lsp-support"

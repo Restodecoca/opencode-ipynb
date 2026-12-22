@@ -29,6 +29,7 @@ skip when it is unavailable.
 
 ```bash
 bun run typecheck
+bun run typecheck:tui
 bun run typecheck:tests
 PATH="$PWD/.venv/bin:$PATH" bun test
 bun run build
@@ -39,7 +40,7 @@ npm pack --dry-run
 - `bun run build:native` builds `native/build/<platform-tag>/opencode_ipynb_native.node` (`linux-x64`/`linux-arm64`, `darwin` universal or host thin locally, `win32-x64`); `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately, and the loader does not use an untagged root addon).
 - `bun test` runs all unit/integration suites. Some execution tests are
   skipped when the venv is missing.
-- `./scripts-verify.sh` is the local evidence runner: typecheck, ast-grep lint
+- `./scripts-verify.sh` is the local evidence runner: typecheck (including TUI), ast-grep lint
   and rule tests, `bun test --coverage` with the coverage gate, Python pytest,
   benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a
   faster pass without mutation. `docs/assurance.md` maps each guarantee to its
@@ -166,9 +167,9 @@ read `process.env` for options inside tools/services.
 
 ## Release checklist
 
-- `bun run typecheck && bun run typecheck:tests && bun test && bun run build`
+- `bun run typecheck && bun run typecheck:tui && bun run typecheck:tests && bun test && bun run build`
 - `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
-  `dist/rpc.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the tagged
+  `dist/rpc.js`, `dist/tui.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the tagged
   native addon path for the host platform, `README.md`, `CHANGELOG.md`,
   `LICENSE`, and `THIRD_PARTY_NOTICES.md` with the full bundled third-party
   license texts; the release workflow verifies all supported platform addons'

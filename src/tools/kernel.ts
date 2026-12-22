@@ -13,18 +13,24 @@ import {
 import { resolveToolOptions } from "./_resolveOptions.js"
 import { isCancelled } from "../utils/abort.js"
 import { realpathOrUndefined } from "../utils/fs/realpath.js"
+import { discoverKernels, resolveConnection } from "../services/kernel-discovery.js"
+import { executeRuntime } from "./runtime.js"
+import { kernelItem } from "../services/kernel-session.js"
 
 const args = {
   action: z
-    .enum(["list", "restart", "shutdown", "status"])
+    .enum(["list", "restart", "shutdown", "status", "start", "attach", "discover", "detach", "interrupt"])
     .describe(
       "What to do: 'list' shows live kernels; 'restart' stops the current kernel for a given filePath (the next run starts a new one); 'shutdown' kills it; 'status' shows the warm-kernel feature flag and aggregate stats."
     ),
+  connectionFile: z.string().min(1).optional(),
+  serverUrl: z.string().min(1).optional().describe("Jupyter Server base URL without credentials or query."),
+  kernelId: z.string().min(1).optional(),
   filePath: z
     .string()
     .optional()
     .describe(
-      "Absolute or relative path to the .ipynb file. Required for 'restart' and 'shutdown'. Ignored for 'list' and 'status'."
+      "Notebook path required for all controls except list, status and discover."
     )
 }
 
@@ -51,6 +57,8 @@ const formatList = (
     lastUsedAt: number
     requestsHandled: number
     stderrTail: string
+    kind?: "managed" | "attached" | "server"
+    status?: "idle" | "busy" | "external" | "debugging" | "disconnected"
   }>
 ): string => {
   if (items.length === 0) {
@@ -60,7 +68,7 @@ const formatList = (
   for (const k of items) {
     const ageMs = Math.max(0, Date.now() - k.lastUsedAt)
     lines.push(
-      `- pid=${k.pid}  requests=${k.requestsHandled}  lastUsed=${ageMs}ms ago  file=\`${sanitizeInline(k.filePath)}\``
+      `- pid=${k.pid}  requests=${k.requestsHandled}  lastUsed=${ageMs}ms ago  kind=${k.kind ?? "managed"}  status=${k.status ?? "idle"}  file=\`${sanitizeInline(k.filePath)}\``
     )
     if (k.stderrTail) {
       const tail = k.stderrTail
@@ -81,7 +89,7 @@ const run = (
   context?: ToolContext
 ): Effect.Effect<
   { readonly output: string; readonly metadata: Record<string, unknown> },
-  PathOutsideWorktreeError | PermissionDeniedError | NotebookValidationError
+  PathOutsideWorktreeError | PermissionDeniedError | NotebookValidationError | import("../domain/errors.js").NotebookError
 > =>
   Effect.gen(function* () {
     const pluginOpts = resolveToolOptions(context)
@@ -125,7 +133,7 @@ const run = (
       }
       return {
         output: formatList(items),
-        metadata: { warmKernel: true, count: items.length, kernels: items }
+        metadata: { warmKernel: true, count: items.length, kernels: items.map(kernelItem) }
       } as const
     }
 
@@ -156,6 +164,19 @@ const run = (
       metadata: { filePath: kernelPath, action: input.action }
     })
     yield* assertNotCancelled(context?.abort, abs)
+    const current = services.kernel.list().find(k =>
+      k.filePath === kernelPath || k.filePath === abs || k.canonicalPath === kernelPath
+    )
+    if (input.action === "detach") {
+      if (!services.kernel.detach || current === undefined || current.kind === "managed") {
+        return { output: "Error: detach requires an external kernel.", metadata: { error: true } }
+      }
+      yield* services.kernel.detach(abs)
+      return { output: "Disconnected from the external kernel.", metadata: { action: "detach", filePath: kernelPath } }
+    }
+    if (current?.kind === "attached" || current?.kind === "server") {
+      return { output: "Error: use detach for an external kernel.", metadata: { error: true } }
+    }
     if (input.action === "restart") {
       yield* services.kernel.restart(abs)
       return {
@@ -174,11 +195,32 @@ export { run }
 
 export const ipynbKernelTool = tool({
   description:
-    "Inspect and manage the long-lived (warm) Python kernels used by ipynb_run when the `warmKernel` plugin option is set. Use 'status' to see whether the feature is on, 'list' to see the live kernels, 'restart' to stop the current kernel (the next run starts a new one), and 'shutdown' to release a kernel. When the warm kernel is disabled, this tool returns a clear message — the rest of the plugin is unaffected.",
+    "Manage persistent notebook kernels with warmKernel enabled. Discover local files or Jupyter Server sessions and kernels, attach by connectionFile or serverUrl and kernelId, detach without stopping the external kernel, start a managed kernel, interrupt a running kernel, list or check status. Restart and shutdown are for managed kernels.",
   args,
   async execute(input: z.infer<z.ZodObject<typeof args>>, context: ToolContext) {
     const services = buildServices(context, { warningSink: context.warningSink })
     try {
+      if (resolveToolOptions(context).warmKernel) {
+        const { action, filePath } = input
+        if (action === "discover") {
+          const available = await discoverKernels(services, context, input.serverUrl)
+          return { output: JSON.stringify(available), metadata: { available } }
+        }
+        if (action === "attach" || action === "start" || action === "interrupt") {
+          if (!filePath) throw new Error("filePath required")
+          const connection = action === "attach" ? await resolveConnection(services, context, input) : undefined
+          const { result } = await executeRuntime(services, context, { filePath }, {
+            action: action === "interrupt" ? "interrupt" : "status"
+          }, connection)
+          const current = services.kernel.list().find(k =>
+            k.filePath === result.kernelPath ||
+            k.filePath === result.absPath ||
+            k.canonicalPath === result.kernelPath
+          )
+          const metadata = { action, filePath, ...(current ? { kernel: kernelItem(current) } : {}) }
+          return { output: JSON.stringify(metadata), metadata }
+        }
+      }
       const result = await runToolEffect(run(services, input, context))
       return {
         title: `ipynb_kernel ${input.action}`,

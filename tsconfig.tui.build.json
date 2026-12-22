@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.tui.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "sourceMap": false
+  },
+  "include": ["src/tui.tsx", "src/tui-state.ts"]
+}

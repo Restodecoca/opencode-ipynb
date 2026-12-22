@@ -1,5 +1,43 @@
 import type { Rpc } from "@opencode/plugin/rpc"
 
+export interface KernelItem {
+  filePath: string
+  kind: "managed" | "attached" | "server"
+  status: "idle" | "busy" | "external" | "debugging" | "disconnected"
+  kernelName?: string
+  kernelSession?: string
+  language?: string
+  languageVersion?: string
+  externalCount?: number
+  serverUrl?: string
+  kernelId?: string
+}
+
+export interface KernelCandidate {
+  connectionFile?: string
+  serverUrl?: string
+  kernelId?: string
+  kernelName?: string
+  filePath?: string
+}
+
+export interface KernelSnapshot {
+  enabled: boolean
+  selected?: string
+  kernels: KernelItem[]
+  available?: KernelCandidate[]
+  error?: string
+}
+
+export interface KernelCommand {
+  sessionID: string
+  action: "snapshot" | "select" | "discover" | "attach" | "detach" | "start" | "interrupt" | "resume" | "shutdown"
+  filePath?: string
+  connectionFile?: string
+  serverUrl?: string
+  kernelId?: string
+}
+
 const cellSchema = {
   type: "object",
   properties: {
@@ -78,9 +116,73 @@ const notebookDocumentOutputSchema = {
   additionalProperties: false
 } as const
 
+const kernelFields = {
+  filePath: { type: "string" },
+  serverUrl: { type: "string" },
+  kernelId: { type: "string" }
+} as const
+
+const kernelMethod = {
+  input: {
+    type: "object",
+    properties: {
+      sessionID: { type: "string", minLength: 1 },
+      action: {
+        type: "string",
+        enum: ["snapshot", "select", "discover", "attach", "detach", "start", "interrupt", "resume", "shutdown"]
+      },
+      ...kernelFields,
+      connectionFile: { type: "string" }
+    },
+    required: ["sessionID", "action"],
+    additionalProperties: false
+  },
+  output: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      selected: { type: "string" },
+      error: { type: "string" },
+      kernels: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            ...kernelFields,
+            kind: { type: "string", enum: ["managed", "attached", "server"] },
+            status: { type: "string", enum: ["idle", "busy", "external", "debugging", "disconnected"] },
+            kernelName: { type: "string" },
+            kernelSession: { type: "string" },
+            language: { type: "string" },
+            languageVersion: { type: "string" },
+            externalCount: { type: "integer", minimum: 0 }
+          },
+          required: ["filePath", "kind", "status"],
+          additionalProperties: false
+        }
+      },
+      available: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            ...kernelFields,
+            connectionFile: { type: "string" },
+            kernelName: { type: "string" }
+          },
+          additionalProperties: false
+        }
+      }
+    },
+    required: ["enabled", "kernels"],
+    additionalProperties: false
+  }
+} as const
+
 export const NotebookRpc = {
   id: "opencode-ipynb",
   methods: {
+    kernel: kernelMethod,
     document: {
       input: {
         type: "object",
@@ -157,6 +259,14 @@ export const NotebookRpc = {
     }
   },
   events: {
+    kernelChanged: {
+      schema: {
+        type: "object",
+        properties: { sessionID: { type: "string" } },
+        required: ["sessionID"],
+        additionalProperties: false
+      }
+    },
     changed: {
       schema: {
         type: "object",

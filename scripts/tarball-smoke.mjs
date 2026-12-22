@@ -64,6 +64,8 @@ try {
     "dist/lsp.d.ts",
     "dist/rpc.js",
     "dist/rpc.d.ts",
+    "dist/tui.js",
+    "dist/tui.d.ts",
     "server.js",
     "server.d.ts",
     "python/ipynb_runner.py",
@@ -126,6 +128,7 @@ import plugin, {
 import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc as RpcExport } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
+import tuiPlugin from "opencode-ipynb/tui"
 import { createRequire } from "node:module"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -142,6 +145,7 @@ for (const name of ${JSON.stringify(NATIVE_ADDON_EXPORTS)}) {
 
 assert.equal(plugin.id, "opencode-ipynb")
 assert.equal(serverPlugin.id, "opencode-ipynb")
+assert.equal(tuiPlugin.id, "opencode-ipynb.tui")
 assert.equal(typeof plugin.setup, "function")
 assert.equal(typeof lsp.buildNotebookVirtualDocument, "function")
 assert.equal(typeof RpcExport, "object")
@@ -225,12 +229,14 @@ console.log("tarball-smoke: root, lsp, rpc, server.js and bundled native loader 
 import * as lsp from "opencode-ipynb/lsp"
 import { NotebookRpc } from "opencode-ipynb/rpc"
 import serverPlugin from "opencode-ipynb/server.js"
+import tuiPlugin from "opencode-ipynb/tui"
 const notebook: NotebookLike = { metadata: {}, cells: [] }
 const document = buildNotebookVirtualDocument(notebook, { filePath: "/tmp/notebook.ipynb" })
 void plugin
 void lsp
 void NotebookRpc
 void serverPlugin
+void tuiPlugin
 void document
 `
   )
@@ -257,7 +263,7 @@ void document
     cwd: consumer,
     stdio: "inherit"
   })
-  console.log("tarball-smoke: server.js import and TypeScript consumer check passed")
+  console.log("tarball-smoke: server.js/tui imports and TypeScript consumer check passed")
 } finally {
   fs.rmSync(consumer, { recursive: true, force: true })
 }

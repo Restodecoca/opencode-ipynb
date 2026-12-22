@@ -9,6 +9,7 @@ import {
 } from "../../domain/errors.js"
 import type { NotebookFileServiceShape } from "../notebook-file/NotebookFileService.js"
 import type { KernelManagerShape } from "../kernel/KernelManager.js"
+import { selectKernel } from "../kernel-session.js"
 import type { PathServiceShape } from "../path/PathService.js"
 import type { PatchFailureReason, WriteMode } from "../../utils/json.js"
 import type { PermissionServiceShape } from "../PermissionService.js"
@@ -23,7 +24,7 @@ import {
   type ReadIdentity
 } from "../../utils/fs/read-identity.js"
 import type { CellRaw } from "../../domain/cell.js"
-import type { EnvReport, RunRequest, RunResponse } from "../../domain/execution.js"
+import type { EnvReport, KernelConnection, RunRequest, RunResponse } from "../../domain/execution.js"
 import { RunRequestSchema } from "../../domain/execution.js"
 import type { NotebookRaw } from "../../domain/notebook.js"
 import type { PathIdentitySnapshot } from "./approved-path.js"
@@ -47,10 +48,12 @@ import { makeExecutionResultTracker } from "./execution-result.js"
 import { persistExecutionOutputs } from "./execution-save.js"
 import { makeReportEnv } from "./execution-env-report.js"
 
-export type ExecutionMode = "cell" | "range" | "all" | "from"
+export type ExecutionMode = "cell" | "range" | "all" | "from" | "runtime"
 
 export interface ExecutionRequest {
   readonly mode: ExecutionMode
+  readonly runtime?: Record<string, unknown>
+  readonly connection?: KernelConnection
   readonly cellIndex: number | undefined
   readonly start: number | undefined
   readonly end: number | undefined
@@ -174,6 +177,14 @@ const makeExecutionImpl = (
       Effect.gen(function* () {
         const signal = options?.signal
         yield* assertNotCancelled(signal, filePath)
+        const runtime = request.runtime
+        if (request.mode === "runtime" && (!runtime || !useWarmKernel() || request.save)) {
+          return yield* new NotebookValidationError({
+            message: "Runtime operations require warmKernel=true and save=false",
+            filePath,
+            issues: ["invalid runtime request"]
+          })
+        }
         const { record, finish, requestedSink } = makeExecutionResultTracker(
           defaultSink,
           options?.warningSink
@@ -206,6 +217,8 @@ const makeExecutionImpl = (
         const parsed = RunRequestSchema.safeParse({
           filePath: abs,
           mode: request.mode,
+          runtime,
+          connection: request.connection,
           cellIndex: request.cellIndex,
           start: request.start,
           end: request.end,
@@ -271,11 +284,18 @@ const makeExecutionImpl = (
             ? []
             : yield* permSvc.aliases(workingDirectory)
         const configuredPython = execOpts?.pythonPath
+        const connection = request.connection
+        const connectionResources = connection?.kind === "attached"
+          ? yield* permSvc.aliases(connection.connectionFile)
+          : connection?.kind === "server"
+            ? [connection.serverUrl, `${connection.serverUrl}/api/kernels/${connection.kernelId}`]
+            : []
         const shellPatterns = [
           ...(configuredPython === undefined ? [] : [configuredPython]),
           ...pythonInterpreterResources(configuredPython),
           ...containmentPermissionResources(),
           helperPath,
+          ...connectionResources,
           ...absAliases,
           ...cwdAliases
         ]
@@ -295,9 +315,13 @@ const makeExecutionImpl = (
           })
           yield* assertNotCancelled(signal, abs)
         }
+        const action = runtime?.action === "status"
+          ? connection ? "ipynb_kernel_attach" : "ipynb_kernel_start"
+          : runtime?.action === "interrupt" ? "ipynb_kernel_interrupt"
+          : runtime ? `ipynb_${runtime.action}` : "ipynb_run"
         yield* permSvc.ask({
           kind: "shell",
-          action: "ipynb_run",
+          action,
           patterns: shellPatterns,
           always: absAliases,
           metadata: {
@@ -307,6 +331,10 @@ const makeExecutionImpl = (
             cellIndex: request.cellIndex,
             start: request.start,
             end: request.end,
+            ...(runtime ?? {}),
+            ...(connection?.kind === "server"
+              ? { serverUrl: connection.serverUrl, kernelId: connection.kernelId }
+              : connection?.kind === "attached" ? { connectionFile: connection.connectionFile } : {}),
             save: request.save,
             workingDirectory: request.workingDirectory,
             timeoutMs: request.timeoutMs
@@ -419,7 +447,7 @@ const makeExecutionImpl = (
           )
         }
 
-        if (useWarm && kernelManager !== undefined) {
+        if (useWarm && kernelManager !== undefined && request.mode !== "runtime") {
           let currentNotebook = beforeNotebook
           if (currentNotebook === undefined) {
             const refreshed = yield* Effect.exit(fileSvc.read(kernelPath))
@@ -455,6 +483,7 @@ const makeExecutionImpl = (
         yield* assertNotCancelled(signal, abs)
 
         const startTs = Date.now()
+        if (useWarm && kernelManager) selectKernel(kernelManager, options?.aliasPath ?? kernelPath)
         const response = useWarm && kernelManager
           ? yield* kernelManager.execute(
               kernelPath,

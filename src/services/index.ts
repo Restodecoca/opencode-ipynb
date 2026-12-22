@@ -19,6 +19,7 @@ import { makeCreateImpl, type NotebookCreateServiceShape } from "./NotebookCreat
 import { makeImportImpl, type NotebookImportServiceShape } from "./NotebookImportService.js"
 import { makeExecutionImpl, type NotebookExecutionServiceShape } from "./execution/NotebookExecutionService.js"
 import { makePythonService, type PythonServiceShape } from "./python/PythonService.js"
+import { observeKernelManager } from "./kernel-session.js"
 import {
   makeKernelManager,
   makeWarmKernelScopeBudget,
@@ -140,6 +141,7 @@ const getOrCreateSharedKernelManager = (
     readonly pythonPath: string | undefined
     readonly helperPath: string
     readonly workingDirectory: string
+    readonly sessionID: string
     readonly defaultTimeoutMs: number
     readonly warmKernelIdleTimeoutMs: number
     readonly warmKernelMaxKernels: number
@@ -166,16 +168,22 @@ const getOrCreateSharedKernelManager = (
     opts.workingDirectory,
     opts.defaultTimeoutMs,
     opts.warmKernelIdleTimeoutMs,
-    opts.warmKernelMaxKernels
+    opts.warmKernelMaxKernels,
+    opts.sessionID
   ])
   const existing = managers.get(key)
   if (existing) {
     if (opts.warningSink !== undefined) existing.setWarningSink?.(opts.warningSink)
     return existing
   }
+  const requestedSession: string | undefined = opts.sessionID
   for (const [existingKey, existingManager] of [...managers.entries()]) {
-    const workingDirectory: unknown = (JSON.parse(existingKey) as unknown[])[2]
-    if (workingDirectory !== opts.workingDirectory) continue
+    const [, , workingDirectory, , , , sessionID] = JSON.parse(existingKey) as unknown[]
+    const sessionMatches =
+      sessionID === requestedSession ||
+      (sessionID === null && requestedSession === undefined)
+    if (!sessionMatches) continue
+    if (sessionID === null && workingDirectory !== opts.workingDirectory) continue
     managers.delete(existingKey)
     retireSharedKernelManager(owner, existingManager, opts.warningSink)
   }
@@ -190,6 +198,7 @@ const getOrCreateSharedKernelManager = (
     scopeBudget,
     sinkTarget
   })
+  observeKernelManager(manager, owner, opts.sessionID)
   managers.set(key, manager)
   return manager
 }
@@ -275,6 +284,7 @@ export const buildServices = (
       pythonPath,
       helperPath: resolved.helperRelativePath,
       workingDirectory: ctx.directory,
+      sessionID: ctx.sessionID,
       defaultTimeoutMs: resolved.defaultTimeoutMs,
       warmKernelIdleTimeoutMs: resolved.warmKernelIdleTimeoutMs,
       warmKernelMaxKernels: resolved.warmKernelMaxKernels,

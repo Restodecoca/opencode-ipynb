@@ -88,7 +88,8 @@ describe("ipynb_kernel tool", () => {
         pid: 4242,
         lastUsedAt: Date.now() - 25,
         requestsHandled: 3,
-        stderrTail: "line one\nline two\nline three\nline four"
+        stderrTail: "line one\nline two\nline three\nline four",
+        connectionFile: "/tmp/kernel-connection.json"
       }
     ]
     ;(services.kernel as unknown as { stats: typeof originalStats }).stats = () => ({
@@ -105,6 +106,9 @@ describe("ipynb_kernel tool", () => {
       expect(result.output).toContain("line two")
       expect(result.output).toContain("line four")
       expect(asks.some((ask) => ask.permission === "read")).toBe(true)
+      const kernels = (result.metadata as { kernels: Array<Record<string, unknown>> }).kernels
+      expect(kernels[0]).not.toHaveProperty("stderrTail")
+      expect(kernels[0]).not.toHaveProperty("connectionFile")
 
       const status = await Effect.runPromise(
         runKernelEffect(services, { action: "status" }, ctx)

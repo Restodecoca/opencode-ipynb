@@ -1,0 +1,11 @@
+id: no-null-json-schema-condition
+valid:
+  - |
+    const branch = { not: { required: ["start"] } }
+  - |
+    const branch = { required: ["cellIndex"] }
+invalid:
+  - |
+    const branch = { type: "null" }
+  - |
+    const schema = { properties: { start: { type: "null" } } }

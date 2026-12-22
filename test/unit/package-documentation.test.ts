@@ -13,7 +13,9 @@ describe("package and runtime documentation contract", () => {
     const pkg = JSON.parse(read("package.json")) as {
       files: string[]
       engines: Record<string, string>
+      exports: Record<string, { types?: string; import?: string }>
       peerDependencies: Record<string, string>
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>
       devDependencies: Record<string, string>
       description: string
     }
@@ -22,11 +24,20 @@ describe("package and runtime documentation contract", () => {
     expect(pkg.engines.node).toBeUndefined()
     expect(pkg.description).toContain("Bun")
     expect(pkg.peerDependencies["@opencode/plugin"]).toBe("^2.4.0")
+    expect(pkg.peerDependencies["@opentui/core"]).toBe(">=0.8.0")
+    expect(pkg.peerDependencies["@opentui/solid"]).toBe(">=0.8.0")
+    expect(pkg.peerDependencies["solid-js"]).toBe(">=1.9.0")
+    expect(pkg.peerDependenciesMeta).toBeUndefined()
+    expect(pkg.exports["./tui"]).toEqual({
+      types: "./dist/tui.d.ts",
+      import: "./dist/tui.js"
+    })
     expect(pkg.devDependencies["@opencode/plugin"]).toBe("2.4.1")
     const lock = read("bun.lock")
     expect(lock).toContain('"@opencode/plugin": "^2.4.0"')
     expect(lock).not.toContain('"@opencode/plugin": "^2.2.2"')
     expect(read("scripts/prepack-check.ts")).toContain('target: "bun"')
+    expect(read("scripts/tarball-smoke.mjs")).toContain('import tuiPlugin from "opencode-ipynb/tui"')
   })
 
   it("documents Bun-only runtime, peer range, notices and current fixture layout", () => {
@@ -82,18 +93,19 @@ describe("package and runtime documentation contract", () => {
     const changelog = read("CHANGELOG.md")
     const heading = /^# Changelog\n\n## ([^\s]+) - (\d{4}-\d{2}-\d{2})\n/.exec(changelog)
     expect(heading?.[1]).toBe(pkg.version)
-    expect(heading?.[2]).toBe("2026-12-16")
+    expect(heading?.[2]).toBe("2026-12-21")
     expect(changelog).not.toContain("## Unreleased")
     const readme = read("README.md")
     expect(readme).toContain(`"opencode-ipynb@${pkg.version}"`)
     expect(readme).toContain(
-      `Until the \`${pkg.version}\` release is tagged and published, npm serves \`3.0.0\` as the latest published version (\`opencode-ipynb@3.0.0\`)`
+      `Until the \`${pkg.version}\` release is tagged and published, npm serves \`3.1.0\` as the latest published version (\`opencode-ipynb@3.1.0\`)`
     )
     expect(readme).toContain(
       `The \`${pkg.version}\` release prepared by this branch is the current V2-only line`
     )
-    expect(readme).toContain("npm's latest published version is `3.0.0`")
+    expect(readme).toContain("npm's latest published version is `3.1.0`")
     expect(readme).not.toContain("The `3.1.0` release is the current V2-only line")
+    expect(readme).not.toContain("npm's latest published version is `3.0.0`")
   })
 
   it("documents contributor commands, python test oracle files, and local doc links consistently", () => {

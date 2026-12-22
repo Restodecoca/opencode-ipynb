@@ -6,6 +6,25 @@ import { Effect } from "effect"
 import { makeKernelManager, killPidTree } from "../../src/services/kernel/KernelManager.js"
 import * as containment from "../../src/utils/process/process-containment.js"
 import { pythonHas, requirePythonExecutable } from "../helpers.js"
+import { RunRequestSchema, RunResponseSchema } from "../../src/domain/execution.js"
+
+describe("runtime request schemas", () => {
+  it("accepts runtime controls and attached/server connection targets", () => {
+    const base = { filePath: "/tmp/book.ipynb", mode: "runtime", runtime: { action: "status" } }
+    expect(RunRequestSchema.parse({
+      ...base,
+      connection: { kind: "attached", connectionFile: "/tmp/kernel.json" }
+    }).mode).toBe("runtime")
+    expect(RunRequestSchema.parse({
+      ...base,
+      connection: { kind: "server", serverUrl: "http://localhost:8888", kernelId: "abc", token: "secret" }
+    }).mode).toBe("runtime")
+    expect(RunResponseSchema.parse({
+      success: true, executedCells: [], durationMs: 0, outputs: [],
+      runtime: { status: "idle" }
+    }).runtime?.status).toBe("idle")
+  })
+})
 
 const HELPER = path.resolve("python", "ipynb_runner.py")
 const FIXTURES = path.resolve("test", "fixtures")
@@ -68,6 +87,157 @@ const cleanup = (dir: string): void => {
 }
 
 describeIf(!SKIP, "KernelManager", () => {
+  const protocolManager = (dir: string, warmKernelIdleTimeoutMs = 150) => {
+    const helperPath = path.join(dir, "protocol.py")
+    fs.writeFileSync(helperPath, `import json, sys
+sys.stdin.readline()
+print(json.dumps({"ready": True, "nonceVersion": 1}), flush=True)
+def reply(req, status):
+    print(json.dumps(dict(id=req["id"], nonce=req["nonce"], success=True,
+        durationMs=0, outputs=[], executedCells=[], runtime=dict(status=status))), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["mode"] == "shutdown": break
+    action = req["runtime"]["action"]
+    if action == "eval":
+        held = req
+        print(json.dumps(dict(event="kernel", status="busy", externalCount=1)), flush=True)
+    elif action == "interrupt":
+        reply(req, "idle")
+    elif action == "release":
+        reply(held, "idle")
+        reply(req, "idle")
+    elif action == "disconnect":
+        print(json.dumps(dict(event="kernel", status="disconnected")), flush=True)
+        reply(req, "idle")
+    else:
+        reply(req, "debugging" if action == "debug" else "ready")
+`)
+    return makeKernelManager({
+      pythonPath: requirePythonExecutable(), helperPath, workingDirectory: dir,
+      defaultTimeoutMs: 3000, warmKernelIdleTimeoutMs, warmKernelMaxKernels: 1
+    })
+  }
+
+  it("interrupts a named kernel concurrently and preserves active and paused state", async () => {
+    const { dir, file } = copyFixture("simple.ipynb")
+    const mgr = protocolManager(dir)
+    const control = (action: string, kernel?: string) =>
+      mgr.execute(file, { filePath: file, mode: "runtime", runtime: { action }, kernel })
+    try {
+      await Effect.runPromise(control("status", "python3"))
+      const pid = mgr.list()[0]?.pid
+      await Effect.runPromise(control("status"))
+      expect(mgr.list()[0]?.pid).toBe(pid)
+      expect((await Effect.runPromiseExit(control("eval", "other")))._tag).toBe("Failure")
+      const started = new Promise<void>((resolve) => mgr.onChange?.(() => {
+        if (mgr.list()[0]?.externalCount === 1) resolve()
+      }))
+      const active = Effect.runPromiseExit(control("eval"))
+      await started
+      await Effect.runPromise(control("interrupt"))
+      expect(mgr.list()[0]?.status).toBe("busy")
+      await Effect.runPromise(control("release"))
+      expect((await active)._tag).toBe("Success")
+      expect(mgr.list()[0]?.status).toBe("idle")
+      await Effect.runPromise(control("debug"))
+      await Effect.runPromise(control("status"))
+      await new Promise(resolve => setTimeout(resolve, 250))
+      expect(mgr.list()[0]).toMatchObject({ pid, status: "debugging" })
+    } finally {
+      await Effect.runPromise(mgr.disposeAll())
+      cleanup(dir)
+    }
+  })
+
+  it("interrupts an executing cell without replacing the managed kernel", async () => {
+    const { dir, file } = copyFixture("simple.ipynb")
+    const mgr = makeManager(dir)
+    const marker = path.join(dir, "started")
+    const nb = JSON.parse(fs.readFileSync(file, "utf8"))
+    nb.cells[1].source = `import time, pathlib\npathlib.Path(${JSON.stringify(marker)}).touch()\ntime.sleep(20)`
+    fs.writeFileSync(file, JSON.stringify(nb))
+    try {
+      const active = Effect.runPromiseExit(mgr.execute(file, {
+        filePath: file, mode: "cell", cellIndex: 1, kernel: "python3", save: false
+      }))
+      const deadline = Date.now() + 10000
+      while (!fs.existsSync(marker) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      expect(fs.existsSync(marker)).toBe(true)
+      const pid = mgr.list()[0]?.pid
+      await Effect.runPromise(mgr.execute(file, {
+        filePath: file, mode: "runtime", runtime: { action: "interrupt" }
+      }))
+      expect((await active)._tag).toBe("Failure")
+      expect(mgr.list()[0]).toMatchObject({ pid, status: "idle" })
+    } finally {
+      await Effect.runPromise(mgr.disposeAll())
+      cleanup(dir)
+    }
+  }, 30000)
+
+  for (const reason of ["idle", "budget", "start"]) {
+    it(`protects external targets during ${reason}`, async () => {
+      const { dir, file } = copyFixture("simple.ipynb")
+      const mgr = protocolManager(dir, reason === "idle" ? 100 : 10000)
+      const start = { filePath: file, mode: "runtime" as const, runtime: { action: "status" } }
+      try {
+        await Effect.runPromise(mgr.execute(file, { ...start,
+          connection: { kind: "attached", connectionFile: "kernel.json" } }))
+        const pid = mgr.list()[0]!.pid
+        if (reason === "start") {
+          expect((await Effect.runPromiseExit(mgr.execute(file, start)))._tag).toBe("Failure")
+          expect(mgr.list()[0]).toMatchObject({ pid, status: "idle" })
+          return
+        }
+        if (reason === "budget") {
+          const other = path.join(dir, "other.ipynb")
+          fs.copyFileSync(file, other)
+          await Effect.runPromise(mgr.execute(other, { ...start, filePath: other }))
+          expect(mgr.isRunning(other)).toBe(true)
+        }
+        const deadline = Date.now() + 2000
+        while (Date.now() < deadline) {
+          try { process.kill(pid, 0) } catch { break }
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+        expect(() => process.kill(pid, 0)).toThrow()
+        expect(mgr.list().find(k => k.pid === pid)?.status).toBe("disconnected")
+        expect((await Effect.runPromiseExit(mgr.execute(file, start)))._tag).toBe("Failure")
+        await Effect.runPromise(mgr.detach!(file))
+        expect(mgr.list().some(k => k.pid === pid)).toBe(false)
+      } finally {
+        await Effect.runPromise(mgr.disposeAll())
+        cleanup(dir)
+      }
+    })
+  }
+
+  it("keeps a disconnected external target until explicit detach", async () => {
+    const { dir, file } = copyFixture("simple.ipynb")
+    const mgr = protocolManager(dir)
+    const base = { filePath: file, mode: "runtime" as const }
+    try {
+      await Effect.runPromise(mgr.execute(file, { ...base, runtime: { action: "status" },
+        connection: { kind: "attached", connectionFile: "kernel.json" } }))
+      await Effect.runPromise(mgr.execute(file, { ...base, runtime: { action: "disconnect" } }))
+      await new Promise(resolve => setTimeout(resolve, 250))
+      expect(mgr.list()[0]?.status).toBe("disconnected")
+      expect(mgr.isRunning(file)).toBe(false)
+      await Effect.runPromise(mgr.restart(file))
+      await Effect.runPromise(mgr.shutdown(file))
+      expect(mgr.list()[0]?.status).toBe("disconnected")
+      expect((await Effect.runPromiseExit(mgr.execute(file, { filePath: file, mode: "all" })))._tag).toBe("Failure")
+      await Effect.runPromise(mgr.detach!(file))
+      expect(mgr.list()).toHaveLength(0)
+    } finally {
+      await Effect.runPromise(mgr.disposeAll())
+      cleanup(dir)
+    }
+  })
+
   it("starts a kernel on first execute and reuses it on the second", async () => {
     const { dir, file } = copyFixture("simple.ipynb")
     const mgr = makeManager(dir)

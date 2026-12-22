@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 import traceback
@@ -12,11 +13,61 @@ from .outputs import (
 )
 from .processes import kill_kernel_process_group, teardown_client
 from .protocol import error_response, is_int, report_warning
+from .shared_kernel import interrupt_kernel
 from .validation import select_cell_indexes, validate_request
 
 
 class KernelBroken(Exception):
     pass
+
+
+def _is_external(client: Any) -> bool:
+    return bool(getattr(client, "_ipynb_external", False))
+
+
+def _interrupt_external(client: Any) -> None:
+    try:
+        interrupt_kernel(client)
+    except Exception as exc:
+        report_warning("interrupting the external kernel after a timeout", exc)
+
+
+async def _cancel_nbclient_pollers() -> None:
+    current = asyncio.current_task()
+    pollers = [
+        task
+        for task in asyncio.all_tasks()
+        if task is not current
+        and not task.done()
+        and "_async_poll" in getattr(task.get_coro(), "__qualname__", "")
+    ]
+    for task in pollers:
+        task.cancel()
+    if pollers:
+        await asyncio.gather(*pollers, return_exceptions=True)
+
+
+def _cleanup_transport_tasks() -> None:
+    try:
+        from jupyter_core.utils import run_sync
+
+        run_sync(_cancel_nbclient_pollers)()
+    except Exception as exc:
+        report_warning("cleaning up timed-out kernel polling tasks", exc)
+
+
+def _transport_broken(client: Any) -> bool:
+    kc = getattr(client, "kc", None)
+    if kc is None:
+        return False
+    if getattr(kc, "_fatal_error", None) is not None:
+        return True
+    if type(kc).__name__ == "ServerKernelClient":
+        try:
+            return not kc.is_alive()
+        except Exception:
+            return True
+    return False
 
 
 def run_serve_request(
@@ -76,6 +127,93 @@ def run_serve_request(
         if req_id is not None:
             response["id"] = req_id
         return response
+
+    if (
+        getattr(getattr(client, "_ipynb_debug", None), "paused", False)
+        and req["mode"] != "runtime"
+    ):
+        return error_response_fn(
+            req,
+            started,
+            "PythonRunnerError",
+            "DebuggerPaused",
+            "kernel is paused in debugger; use debug or status",
+            -1,
+            request_id=req_id,
+        )
+
+    if req.get("mode") == "runtime":
+        try:
+            from .runtime_tools import runtime_request
+
+            runtime = req["runtime"]
+            if runtime.get("action") == "status":
+                result = {"status": "ready"}
+            else:
+                import nbformat  # type: ignore
+
+                fresh = nbformat.read(file_path, as_version=4)
+                nb.cells = fresh.cells
+                nb.metadata = fresh.metadata
+                timeout_ms = req.get("timeoutMs", 120_000)
+                result = runtime_request(
+                    client,
+                    nb,
+                    runtime,
+                    timeout_ms=timeout_ms,
+                    max_output_chars=req.get("maxOutputChars", 12_000),
+                )
+            response = {
+                "success": result.get("success", True) is not False,
+                "durationMs": int((time.time() - started) * 1000),
+                "executedCells": result.pop("executedCells", []),
+                "outputs": [],
+                "runtime": result,
+            }
+            if req_id is not None:
+                response["id"] = req_id
+            return response
+        except Exception as exc:
+            if isinstance(exc, TimeoutError) or type(exc).__name__ in {
+                "CellTimeoutError",
+                "DeadKernelError",
+                "KernelRestartRequired",
+            }:
+                if _is_external(client) and (
+                    isinstance(exc, TimeoutError)
+                    or type(exc).__name__ == "CellTimeoutError"
+                ):
+                    _interrupt_external(client)
+                    _cleanup_transport_tasks()
+                    return error_response_fn(
+                        req,
+                        started,
+                        "PythonRunnerError",
+                        type(exc).__name__,
+                        str(exc),
+                        -1,
+                        traceback.format_exception(exc),
+                        request_id=req_id,
+                    )
+                kill_kernel_process_group_fn(client)
+                teardown_client_fn(client)
+                raise KernelBroken(
+                    "kernel stopped after runtime timeout or disconnect"
+                ) from exc
+            if _transport_broken(client):
+                kill_kernel_process_group_fn(client)
+                teardown_client_fn(client)
+                raise KernelBroken("external kernel transport failed") from exc
+            return error_response_fn(
+                req,
+                started,
+                "PythonRunnerError",
+                type(exc).__name__,
+                str(exc),
+                -1,
+                traceback.format_exception(exc),
+                request_id=req_id,
+            )
 
     try:
         import nbformat  # type: ignore
@@ -186,12 +324,22 @@ def run_serve_request(
     except Exception as exc:
         report_warning("setting kernel timeout", exc)
     cell_durations_ms: Dict[int, int] = {}
+    from .tracking import tracker_for
+
+    runtime_tracker = tracker_for(client)
     try:
         for idx in executable_cells:
             cell = nb.cells[idx]
             cell_start = time.monotonic()
-            client.execute_cell(cell, idx)
+            try:
+                client.execute_cell(cell, idx)
+            except Exception:
+                duration = int((time.monotonic() - cell_start) * 1000)
+                cell_durations_ms[idx] = duration
+                runtime_tracker.record(idx, cell, duration, "error")
+                raise
             cell_durations_ms[idx] = int((time.monotonic() - cell_start) * 1000)
+            runtime_tracker.record(idx, cell, cell_durations_ms[idx], "ok")
     except Exception as exc:
         failing_cell_index = getattr(exc, "cell_index", None)
         if not isinstance(failing_cell_index, int) or failing_cell_index < 0:
@@ -222,9 +370,17 @@ def run_serve_request(
             teardown_client_fn(client)
             raise KernelBroken("kernel died during execution") from exc
         if type(exc).__name__ == "CellTimeoutError":
+            if _is_external(client):
+                _interrupt_external(client)
+                _cleanup_transport_tasks()
+                return response
             kill_kernel_process_group_fn(client)
             teardown_client_fn(client)
             raise KernelBroken("kernel stopped after a cell timeout") from exc
+        if _transport_broken(client):
+            kill_kernel_process_group_fn(client)
+            teardown_client_fn(client)
+            raise KernelBroken("external kernel transport failed") from exc
         return response
 
     outputs: List[Dict[str, Any]] = []

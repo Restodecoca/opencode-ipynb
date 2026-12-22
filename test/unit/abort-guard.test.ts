@@ -7,7 +7,7 @@ import { toV2Tool } from "../../src/plugin-v2.js"
 import { v2ToolRegistrations } from "../../src/registrations.js"
 import { ipynbEditTool } from "../../src/tools/edit.js"
 import type { ToolContext } from "../../src/tool.js"
-import { combineAbortSignals } from "../../src/utils/abort.js"
+import { callWithAbort, combineAbortSignals, raceWithAbort } from "../../src/utils/abort.js"
 
 const notebook = `${JSON.stringify(
   {
@@ -62,6 +62,56 @@ describe("combineAbortSignals", () => {
     disposed.dispose()
     third.abort()
     expect(disposed.signal?.aborted).toBe(false)
+  })
+})
+
+describe("raceWithAbort", () => {
+  it("handles a late rejection when the signal was already aborted", async () => {
+    const controller = new AbortController()
+    controller.abort(new Error("already aborted"))
+    let reject!: (error: unknown) => void
+    const pending = new Promise<never>((_resolve, rejectPromise) => {
+      reject = rejectPromise
+    })
+    await expect(raceWithAbort(pending, controller.signal)).rejects.toThrow("already aborted")
+    const seen: unknown[] = []
+    const handler = (reason: unknown): void => { seen.push(reason) }
+    process.on("unhandledRejection", handler)
+    reject(new Error("late failure"))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    process.off("unhandledRejection", handler)
+    expect(seen).toEqual([])
+  })
+})
+
+describe("callWithAbort", () => {
+  it("does not start a permission call when already aborted", async () => {
+    const controller = new AbortController()
+    controller.abort(new Error("already disposed"))
+    let calls = 0
+    await expect(callWithAbort(controller.signal, async () => {
+      calls += 1
+      return 1
+    })).rejects.toThrow("already disposed")
+    expect(calls).toBe(0)
+  })
+
+  it("handles a late rejection after an abort", async () => {
+    const controller = new AbortController()
+    let reject!: (error: unknown) => void
+    const pending = new Promise<never>((_resolve, rejectPromise) => {
+      reject = rejectPromise
+    })
+    const raced = callWithAbort(controller.signal, () => pending)
+    controller.abort(new Error("disposed"))
+    await expect(raced).rejects.toThrow("disposed")
+    const seen: unknown[] = []
+    const handler = (reason: unknown): void => { seen.push(reason) }
+    process.on("unhandledRejection", handler)
+    reject(new Error("permission denied after abort"))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    process.off("unhandledRejection", handler)
+    expect(seen).toEqual([])
   })
 })
 
