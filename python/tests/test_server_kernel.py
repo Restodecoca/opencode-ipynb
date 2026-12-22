@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import queue
 import struct
 import tempfile
@@ -342,6 +343,10 @@ class ServerKernelWebSocketTest(AsyncHTTPTestCase):
         finally:
             await asyncio.to_thread(client.stop_channels)
 
+    @pytest.mark.skipif(
+        os.name == "nt",
+        reason="external kernel interrupts are not supported on Windows",
+    )
     @gen_test(timeout=12)
     async def test_serve_attach_observer_and_concurrent_interrupt(self):
         import nbformat
