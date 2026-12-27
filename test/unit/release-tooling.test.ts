@@ -640,6 +640,7 @@ describe("CI release gates", () => {
   it("pins third-party GitHub Actions to full commit SHAs", () => {
     for (const file of [
       ".github/workflows/ci.yml",
+      ".github/workflows/mutation.yml",
       ".github/workflows/publish.yml",
       ".github/actions/setup-test-env/action.yml"
     ]) {
@@ -676,6 +677,94 @@ describe("CI release gates", () => {
     expect(lintStep?.run).not.toContain("--select")
     expect(lintStep?.run).not.toContain("pip install")
     expect(read("python/requirements-test.txt")).toContain("ruff==0.17.5")
+  })
+
+  it("runs mutation off pull requests and gates releases on both mutation suites", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    expect(ci.jobs.mutation).toBeUndefined()
+    expect(JSON.stringify(ci)).not.toContain("test:mutation")
+    const mutation = yaml(".github/workflows/mutation.yml")
+    expect(mutation.on.push.branches).toEqual(["main"])
+    expect(mutation.on.pull_request).toBeUndefined()
+    expect(Array.isArray(mutation.on.schedule)).toBe(true)
+    expect(mutation.on.workflow_dispatch).toBeDefined()
+    const jobs = mutation.jobs as Record<
+      string,
+      {
+        name?: string
+        "runs-on"?: string
+        needs?: unknown
+        steps?: Array<{ name?: string; run?: string; uses?: string }>
+      }
+    >
+    const entries = Object.values(jobs)
+    expect(entries.map((job) => job.name).sort()).toEqual([
+      "Mutation tests (Python)",
+      "Mutation tests (TypeScript)"
+    ])
+    const typescriptJob = entries.find(
+      (job) => job.name === "Mutation tests (TypeScript)"
+    )
+    const pythonJob = entries.find((job) => job.name === "Mutation tests (Python)")
+    expect(typescriptJob?.["runs-on"]).toBe("ubuntu-latest")
+    expect(pythonJob?.["runs-on"]).toBe("ubuntu-latest")
+    expect(typescriptJob?.needs).toBeUndefined()
+    expect(pythonJob?.needs).toBeUndefined()
+    expect(
+      typescriptJob?.steps?.some((step) => step.run?.includes("test:mutation:ts"))
+    ).toBe(true)
+    expect(
+      typescriptJob?.steps?.some((step) => step.run?.includes("test:mutation:python"))
+    ).toBe(false)
+    expect(
+      pythonJob?.steps?.some((step) => step.run?.includes("test:mutation:python"))
+    ).toBe(true)
+    expect(
+      pythonJob?.steps?.some((step) => step.run?.includes("test:mutation:ts"))
+    ).toBe(false)
+
+    const policy = JSON.parse(read(".github/branch-protection.json")) as {
+      required_status_checks: { checks: Array<{ context: string }> }
+    }
+    const protectedContexts = policy.required_status_checks.checks.map(
+      (check) => check.context
+    )
+    expect(protectedContexts).not.toContain("Mutation tests")
+    expect(protectedContexts).not.toContain("Mutation tests (TypeScript)")
+    expect(protectedContexts).not.toContain("Mutation tests (Python)")
+
+    const gateScript = read("scripts/check-release-gates.py")
+    expect(gateScript).toContain('"Mutation tests (TypeScript)"')
+    expect(gateScript).toContain('"Mutation tests (Python)"')
+    const result = spawnSync(
+      requirePythonExecutable(),
+      [
+        "-c",
+        [
+          "import importlib.util, json",
+          "spec = importlib.util.spec_from_file_location('g', 'scripts/check-release-gates.py')",
+          "m = importlib.util.module_from_spec(spec)",
+          "spec.loader.exec_module(m)",
+          "policy = {'required_status_checks': {'checks': [{'context': 'Gate'}]}}",
+          "print(json.dumps(m.release_contexts(policy)))"
+        ].join("\n")
+      ],
+      { cwd: root, encoding: "utf8" }
+    )
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual([
+      "Gate",
+      "Mutation tests (TypeScript)",
+      "Mutation tests (Python)"
+    ])
+    const assurance = read("docs/assurance.md")
+    expect(assurance).toContain("mutation.yml")
+    expect(assurance).toContain("Mutation tests (TypeScript)")
+    expect(assurance).toContain("Mutation tests (Python)")
+    const readme = read("README.md")
+    expect(readme).toContain("mutation.yml")
+    const contributing = read("docs/contributing.md")
+    expect(contributing).toContain("mutation.yml")
   })
 
   it("uses the composite test environment action in test and platform jobs", () => {
@@ -910,12 +999,20 @@ describe("CI release gates", () => {
     ).toEqual(
       expect.arrayContaining([
         "Typecheck, test, build, pack",
-        "Mutation tests",
         "Windows typecheck and tests",
         "macOS typecheck and tests",
         "Dependency audit"
       ])
     )
+    expect(
+      policy.required_status_checks.checks.map((check) => check.context)
+    ).not.toContain("Mutation tests")
+    expect(
+      policy.required_status_checks.checks.map((check) => check.context)
+    ).not.toContain("Mutation tests (TypeScript)")
+    expect(
+      policy.required_status_checks.checks.map((check) => check.context)
+    ).not.toContain("Mutation tests (Python)")
     expect(
       policy.required_status_checks.checks.map((check) => check.context)
     ).not.toContain("TLA+ models and Lean proofs")
