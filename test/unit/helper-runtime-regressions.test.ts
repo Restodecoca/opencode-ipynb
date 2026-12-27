@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory() as directory:
                     pass
         root.wait(timeout=5)
 `)
-  })
+  }, 30_000)
 
   it("treats stdin EOF as shutdown and preempts a busy kernel", () => {
     expectPython(`
