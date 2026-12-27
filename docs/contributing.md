@@ -182,6 +182,9 @@ read `process.env` for options inside tools/services.
   `LICENSE`, `SECURITY.md`, and `THIRD_PARTY_NOTICES.md` with the full bundled third-party
   license texts; the release workflow verifies all supported platform addons'
   format/architecture/load before publishing.
+- Wait for `.github/workflows/mutation.yml` (`Mutation tests (TypeScript)` and
+  `Mutation tests (Python)`) to pass on the merged default-branch commit before
+  publishing; the publish gate requires both mutation checks.
 - Remove stale `dist/` artifacts before packing; the build script does this.
 - Update README/docs for any option, permission, or tool change; keep
   `docs/assurance.md` guarantees and boundaries current.
@@ -222,6 +225,13 @@ read `process.env` for options inside tools/services.
   `mutmut`/`pytest`. `bun run test:mutation:python` clears `mutants/` before
   running mutmut so newly selected modules cannot be mistaken for cached
   unmodified copies from an earlier configuration.
+- `.github/workflows/mutation.yml` runs `Mutation tests (TypeScript)` and
+  `Mutation tests (Python)` in parallel on pushes to `main`, a nightly
+  schedule, and manual dispatch; pull-request CI does not run mutation, but
+  the publish gate requires both mutation checks. The publish gate evaluates
+  the latest trusted check run for each required context, so if a later
+  nightly or manual mutation run is still in progress, failed, or cancelled,
+  rerun or wait for it to succeed on the release commit before publishing.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
   below the 75% threshold, when any mutant has no covering test, or when any
   configured `only_mutate` source lacks mutation metadata in the results
@@ -292,8 +302,10 @@ Python pytest, Ruff and ast-grep lint, benchmarks, and both mutation suites;
 set `VERIFY_SKIP_MUTATION=1` for a faster pass without mutation.
 `bun run scripts/bench-writes.ts` asserts
 that write cost stays linear in the notebook size; a superlinear result fails
-the build. CI runs the same test, lint, benchmark, and mutation gates, and
-`docs/assurance.md` records the evidence matrix and boundaries.
+the build. Pull-request CI runs the test, lint, and benchmark gates, while
+`.github/workflows/mutation.yml` runs the mutation suites on `main` pushes,
+nightly, and manual dispatch, and the publish gate requires both mutation
+checks. `docs/assurance.md` records the evidence matrix and boundaries.
 
 ### Host smoke test
 

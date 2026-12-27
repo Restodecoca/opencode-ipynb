@@ -14,6 +14,10 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 GITHUB_ACTIONS_APP_ID = 15368
+RELEASE_ONLY_CONTEXTS = (
+    "Mutation tests (TypeScript)",
+    "Mutation tests (Python)",
+)
 
 
 def required_contexts(policy: dict) -> list[str]:
@@ -27,6 +31,16 @@ def required_contexts(policy: dict) -> list[str]:
         ]
     contexts = required.get("contexts")
     return [str(context) for context in contexts] if isinstance(contexts, list) else []
+
+
+def release_contexts(policy: dict) -> list[str]:
+    contexts = required_contexts(policy)
+    if not contexts:
+        return contexts
+    for context in RELEASE_ONLY_CONTEXTS:
+        if context not in contexts:
+            contexts.append(context)
+    return contexts
 
 
 def required_app_ids(policy: dict) -> dict[str, int]:
@@ -168,7 +182,7 @@ def main() -> int:
         print("release-gates: GH_TOKEN or GITHUB_TOKEN is required", file=sys.stderr)
         return 2
     policy = json.loads(args.policy.read_text())
-    contexts = required_contexts(policy)
+    contexts = release_contexts(policy)
     check_app_ids = required_app_ids(policy)
     raw_allowed = policy.get("allowed_check_app_ids", [GITHUB_ACTIONS_APP_ID])
     allowed_app_ids = (
@@ -193,7 +207,12 @@ def main() -> int:
         try:
             if not commit_is_on_default(args.repo, args.sha, token):
                 failures.append("commit is not on the default branch")
-        except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError) as error:
+        except (
+            OSError,
+            urllib.error.URLError,
+            json.JSONDecodeError,
+            KeyError,
+        ) as error:
             print(
                 f"release-gates: cannot compare {args.sha} with the default branch: {error}",
                 file=sys.stderr,
