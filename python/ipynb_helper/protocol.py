@@ -35,7 +35,7 @@ def read_first_request() -> Dict[str, Any]:
         rest = sys.stdin.read()
         combined = (line + rest).strip()
         if not combined:
-            raise ValueError("empty stdin; expected JSON request")
+            raise ValueError("empty stdin; expected JSON request") from None
         return json.loads(combined)
 
 

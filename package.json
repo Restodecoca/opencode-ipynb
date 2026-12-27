@@ -1,6 +1,6 @@
 {
   "name": "opencode-ipynb",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "OpenCode V2 (Bun) community plugin that adds robust .ipynb (Jupyter Notebook) support: inspect, read, edit, run, outputs, clean, export, reproducibility reports, and warm kernels.",
   "type": "module",
   "packageManager": "bun@1.4.4",
@@ -47,6 +47,7 @@
     "LICENSE",
     "CHANGELOG.md",
     "server.d.ts",
+    "SECURITY.md",
     "THIRD_PARTY_NOTICES.md",
     "native/build/linux-x64/opencode_ipynb_native.node",
     "native/build/linux-arm64/opencode_ipynb_native.node",

@@ -1,0 +1,17 @@
+id: no-process-exit-tsx
+language: tsx
+severity: error
+message: Do not terminate the host process from src/; return a typed error or let the caller decide.
+files:
+  - src/**/*.tsx
+rule:
+  any:
+    - pattern: process.exit($$$ARGS)
+    - pattern: process.abort()
+    - pattern: process["exit"]($$$ARGS)
+    - pattern: const { exit } = process
+    - pattern: let { exit } = process
+    - pattern: var { exit } = process
+    - pattern: "const { exit: $ALIAS } = process"
+    - pattern: "let { exit: $ALIAS } = process"
+    - pattern: "var { exit: $ALIAS } = process"

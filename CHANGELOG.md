@@ -1,6 +1,34 @@
 # Changelog
 
-## 3.2.0 - 2026-12-21
+## 3.3.0 - 2026-12-27
+
+### Diagnostics, TUI verification, and release hardening
+
+- `ipynb_doctor` now diagnoses pyright/LSP configuration: configured
+  `pyrightPath`, the resolved executable approved for shell permission,
+  `pyright --version` output, and explicit `pyright-not-found`,
+  `pyright-not-executable`, `invalid`, `timeout`, or `aborted` statuses with
+  actionable suggestions and `metadata.lsp`. The executable is resolved before
+  the permission prompt and reused, avoiding a re-resolution race.
+- `ipynb_doctor` reports warm-kernel options and verifies TUI peer package
+  manifests against the declared minimum versions (`@opentui/core >=0.8.0`,
+  `@opentui/solid >=0.8.0`, `solid-js >=1.9.0`) in `metadata.runtime`, reading
+  `package.json` files only without running module resolution or installing
+  anything.
+- Added real TUI rendering tests for the footer, sidebar, kernel panel, and
+  keymap commands. The coverage gate and silent-catch/comment checks now cover
+  `.tsx` files, and dedicated TSX ast-grep rules enforce the source-wide lint
+  policies for `src/tui.tsx`.
+- CI pins third-party GitHub Actions to full commit SHAs, shares
+  `.github/actions/setup-test-env` across test and platform jobs with pip/Bun
+  caches, and configures Ruff rule sets in `pyproject.toml` with CI and
+  `scripts-verify.sh` enforcement.
+- Added `SECURITY.md` (included in the npm tarball and smoke checks), GitHub
+  issue forms, and a pull request verification template; refreshed README,
+  assurance, and contributor documentation.
+- Fixed the stale README release-status claims after `3.2.0` was published.
+
+## 3.2.0 - 2026-12-22
 
 ### Shared kernels and runtime tools
 
@@ -356,8 +384,7 @@
   early; Windows and root runs report the platform boundary as a skip rather
   than a pass.
 
-- Dependency audit is clean on the pinned Zod/SDK/Effect versions; Dependabot
-  covers npm, GitHub Actions, and pip.
+- Dependency audit is clean on the pinned Zod/SDK/Effect versions.
 - Release publishing verifies the exact commit against all required CI gates.
 - Branch protection requires the test, audit, Linux (Python 3.10 and 3.13),
   Windows, and macOS jobs; the workflow uses static job names so the check

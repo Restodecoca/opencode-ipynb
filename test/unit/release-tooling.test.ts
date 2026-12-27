@@ -32,7 +32,7 @@ const collectSourceFiles = (): string[] => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name)
       if (entry.isDirectory()) walk(absolute)
-      else if (entry.isFile() && entry.name.endsWith(".ts")) {
+      else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))) {
         files.push(path.relative(root, absolute).replace(/\\/g, "/"))
       }
     }
@@ -206,7 +206,9 @@ describe("source hygiene", () => {
       fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) return walk(full)
-        return entry.isFile() && entry.name.endsWith(".ts") ? [full] : []
+        return entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))
+          ? [full]
+          : []
       })
     const offenders: string[] = []
     for (const file of walk(path.join(root, "src"))) {
@@ -229,7 +231,7 @@ describe("coverage gate", () => {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
         const absolute = path.join(directory, entry.name)
         if (entry.isDirectory()) walk(absolute)
-        else if (entry.isFile() && entry.name.endsWith(".ts")) {
+        else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))) {
           files.push(path.relative(root, absolute).replace(/\\/g, "/"))
         }
       }
@@ -592,6 +594,21 @@ describe("CI release gates", () => {
     expect(String(passed.stdout)).toContain("threshold 90%; per-file lines 70%")
   })
 
+  it("includes tsx source files in the coverage gate", () => {
+    const files = collectSourceFiles()
+    expect(files).toContain("src/tui.tsx")
+    const env: NodeJS.ProcessEnv = { ...process.env }
+    delete env.COVERAGE_THRESHOLD
+    delete env.COVERAGE_FILE_THRESHOLD
+    const rows = files
+      .filter((file) => file !== "src/tui.tsx")
+      .map((file) => ({ file }))
+    const result = runCoverageCheck(formatLcov(rows), env)
+    expect(result.status).not.toBe(0)
+    const output = String(result.stderr) + String(result.stdout)
+    expect(output).toContain("src/tui.tsx was never loaded by a test and has no coverage row")
+  })
+
   it("skips the slow lock benchmark in every job that runs bun test", () => {
     const ci = yaml(".github/workflows/ci.yml")
     const jobs = ci.jobs as Record<
@@ -620,20 +637,108 @@ describe("CI release gates", () => {
     expect(publishStep?.env?.SKIP_LOCK_BENCH).toBe("1")
   })
 
+  it("pins third-party GitHub Actions to full commit SHAs", () => {
+    for (const file of [
+      ".github/workflows/ci.yml",
+      ".github/workflows/publish.yml",
+      ".github/actions/setup-test-env/action.yml"
+    ]) {
+      const content = read(file)
+      const refs = [...content.matchAll(/uses:\s*([^\s#]+)/g)].map(
+        (match) => match[1]!
+      )
+      expect(refs.length, file).toBeGreaterThan(0)
+      for (const ref of refs) {
+        if (ref.startsWith("./")) continue
+        expect(ref, `${file}: ${ref}`).toMatch(/^[^@]+@[0-9a-f]{40}$/)
+      }
+    }
+  })
+
+  it("configures Ruff lint rules in pyproject and runs the configured lint in CI", () => {
+    const pyproject = read("pyproject.toml")
+    expect(pyproject).toContain("[tool.ruff]")
+    expect(pyproject).toContain('target-version = "py310"')
+    expect(pyproject).toContain("[tool.ruff.lint]")
+    const selectBlock = /\[tool\.ruff\.lint\][\s\S]*?select\s*=\s*\[([^\]]*)\]/.exec(
+      pyproject
+    )
+    expect(
+      [...(selectBlock?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1])
+    ).toEqual(["F", "E9", "B", "PIE", "RET", "ASYNC"])
+    expect(pyproject).toContain("[tool.ruff.lint.per-file-ignores]")
+    expect(pyproject).toContain('"python/tests/*" = ["B023"]')
+    const ci = yaml(".github/workflows/ci.yml")
+    const lintStep = (ci.jobs.test.steps as Array<{ name?: string; run?: string }>).find(
+      (step) => step.name === "Lint the Python helper"
+    )
+    expect(lintStep?.run).toContain("python -m ruff check python/")
+    expect(lintStep?.run).not.toContain("--select")
+    expect(lintStep?.run).not.toContain("pip install")
+    expect(read("python/requirements-test.txt")).toContain("ruff==0.17.5")
+  })
+
+  it("uses the composite test environment action in test and platform jobs", () => {
+    const ci = yaml(".github/workflows/ci.yml")
+    const action = yaml(".github/actions/setup-test-env/action.yml")
+    expect(action.inputs["install-pyright"].default).toBe("true")
+    expect(action.inputs["install-python-test-deps"].default).toBe("true")
+    expect(action.inputs["build-native"].default).toBe("true")
+    const setupSteps = action.runs.steps as Array<{ name?: string; uses?: string }>
+    for (const name of [
+      "Setup Bun",
+      "Setup Node.js",
+      "Install Node dependencies",
+      "Build native addon"
+    ]) {
+      expect(setupSteps.some((step) => step.name === name), name).toBe(true)
+    }
+    const expected: Record<string, string> = {
+      test: "3.12",
+      "platform-windows": "3.12",
+      "platform-macos": "3.12",
+      "platform-linux-310": "3.10",
+      "platform-linux-313": "3.13"
+    }
+    for (const [id, pythonVersion] of Object.entries(expected)) {
+      const job = ci.jobs[id] as {
+        steps: Array<{ uses?: string; with?: Record<string, string> }>
+      }
+      expect(job, id).toBeDefined()
+      const setup = job.steps.find(
+        (step) => step.uses === "./.github/actions/setup-test-env"
+      )
+      expect(setup, id).toBeDefined()
+      expect(setup?.with?.["python-version"], id).toBe(pythonVersion)
+      expect(setup?.with?.["install-pyright"] ?? "true", id).toBe("true")
+      expect(setup?.with?.["install-python-test-deps"] ?? "true", id).toBe("true")
+      expect(setup?.with?.["build-native"] ?? "true", id).toBe("true")
+    }
+  })
+
   it("installs Python and pyright on every Windows/macOS job", () => {
     const ci = yaml(".github/workflows/ci.yml")
+    const action = yaml(".github/actions/setup-test-env/action.yml")
+    const setupSteps = action.runs.steps as Array<{
+      name?: string
+      uses?: string
+      run?: string
+    }>
+    expect(
+      setupSteps.some((step) => step.uses?.startsWith("actions/setup-python@"))
+    ).toBe(true)
+    expect(
+      setupSteps.some((step) => step.run?.includes("requirements-test.txt"))
+    ).toBe(true)
+    expect(setupSteps.some((step) => step.run?.includes("pyright@"))).toBe(true)
     for (const id of ["platform-windows", "platform-macos"]) {
       const job = ci.jobs[id] as {
         steps: Array<{ name?: string; uses?: string; run?: string }>
       }
       expect(job).toBeDefined()
       expect(
-        job.steps.some((step) => step.uses?.startsWith("actions/setup-python@"))
+        job.steps.some((step) => step.uses === "./.github/actions/setup-test-env")
       ).toBe(true)
-      expect(
-        job.steps.some((step) => step.run?.includes("requirements-test.txt"))
-      ).toBe(true)
-      expect(job.steps.some((step) => step.run?.includes("pyright@"))).toBe(true)
       expect(
         job.steps.some(
           (step) =>
@@ -645,6 +750,18 @@ describe("CI release gates", () => {
 
   it("runs Python pytest in every platform job", () => {
     const ci = yaml(".github/workflows/ci.yml")
+    const action = yaml(".github/actions/setup-test-env/action.yml")
+    const setupSteps = action.runs.steps as Array<{
+      name?: string
+      uses?: string
+      run?: string
+    }>
+    expect(
+      setupSteps.some((step) => step.uses?.startsWith("actions/setup-python@"))
+    ).toBe(true)
+    expect(
+      setupSteps.some((step) => step.run?.includes("requirements-test.txt"))
+    ).toBe(true)
     for (const id of [
       "platform-windows",
       "platform-macos",
@@ -663,15 +780,7 @@ describe("CI release gates", () => {
         id
       ).toBe(true)
       expect(
-        job.steps.some((step) =>
-          step.uses?.startsWith("actions/setup-python@")
-        ),
-        id
-      ).toBe(true)
-      expect(
-        job.steps.some((step) =>
-          step.run?.includes("requirements-test.txt")
-        ),
+        job.steps.some((step) => step.uses === "./.github/actions/setup-test-env"),
         id
       ).toBe(true)
     }
@@ -991,6 +1100,7 @@ describe("formal verification removal", () => {
       "bun run typecheck:tests",
       "bun run lint:ast-grep",
       "bun run test:ast-grep",
+      "ruff check python",
       "bun test --coverage",
       "check-coverage.ts",
       "pytest python/tests",
@@ -1021,5 +1131,27 @@ describe("executable assurance documentation", () => {
     for (const file of ["README.md", "docs/contributing.md", "docs/architecture.md"]) {
       expect(read(file)).not.toMatch(/\bTLA\b|\bLean\b|specs\/|proofs\/|vacuity/i)
     }
+  })
+})
+
+describe("community and security files", () => {
+  it("documents private vulnerability reporting, issue forms, and PR verification", () => {
+    const security = read("SECURITY.md")
+    expect(security).toContain("Report a vulnerability")
+    expect(security).toContain("security/advisories/new")
+    const bug = yaml(".github/ISSUE_TEMPLATE/bug_report.yml")
+    expect(bug.name).toContain("Bug")
+    expect(JSON.stringify(bug.body)).toContain("ipynb_doctor")
+    expect(JSON.stringify(bug.body)).toContain("Bun")
+    expect(JSON.stringify(bug.body)).toContain("Python")
+    const feature = yaml(".github/ISSUE_TEMPLATE/feature_request.yml")
+    expect(feature.name).toContain("Feature")
+    const template = read(".github/pull_request_template.md")
+    expect(template).toContain("Verification")
+    expect(template).toContain("bun test")
+    expect(template).toContain(".venv/bin/python -m ruff check python/")
+    const contributing = read("docs/contributing.md")
+    expect(contributing).toContain("`SECURITY.md`")
+    expect(contributing).toContain(".venv/bin/python -m ruff check python/")
   })
 })

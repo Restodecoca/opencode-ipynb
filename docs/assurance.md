@@ -2,8 +2,9 @@
 
 This document records what the repository's executable checks establish and
 where the guarantees stop. Verification is executable: unit and integration
-tests, Python pytest, ast-grep rules, coverage gates, benchmarks, mutation
-tests, differential conformance checks, and package/release smoke tests. No
+tests, TUI render tests, Python pytest, Ruff and ast-grep rules, coverage
+gates, benchmarks, mutation tests, differential conformance checks, and
+package/release smoke tests. No
 separate specification or model artifacts are maintained as a parallel source
 of truth; the tests and gates below are the evidence.
 
@@ -17,19 +18,20 @@ of truth; the tests and gates below are the evidence.
 | Read safety | Reads refuse paths with multiple hard links, invalid UTF-8, and BOM prefixes; the 50 MiB guard rejects oversized files from `stat` and rejects growth during the bounded read | `test/unit/notebook.test.ts`, `test/unit/path-service.test.ts`, `test/unit/file-service-temp.test.ts`, `test/unit/run-save-race.test.ts` |
 | Byte-stable writes | Lossless JSON parsing/patching preserves raw number/string tokens, key order, layout, escapes, and line endings for existing notebooks; unsafe or malformed existing JSON fails explicitly instead of falling back to re-serialization | `test/unit/notebook-layout.test.ts`, `test/unit/notebook-write-order.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts`, `test/unit/json-patch-raw-literals.test.ts`, `test/unit/notebook-splice-visibility.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/notebook-file-serialize.test.ts` |
 | Kernel protocol | Request nonce identity deters forged responses, aborts and timeouts stay isolated, kernel death recovers on the next request, queued shutdown preempts running or enqueued-but-unstarted cells, warning reporting stays bounded, and warm kernels are bounded by idle reaping/LRU eviction with `all`/`cell`/`range`/`from` reuse | `test/unit/kernel-request-isolation.test.ts`, `test/unit/kernel-forgery.test.ts`, `test/unit/kernel-death-recovery.test.ts`, `test/unit/helper-shutdown-preempt.test.ts`, `test/unit/warning-reporting.test.ts`, `test/unit/warnings.test.ts`, `test/unit/kernel-lifecycle-bounds.test.ts`, `test/unit/warm-kernel-modes.test.ts`, `test/integration/warm-kernel.test.ts` |
-| Shared kernels and runtime | Managed, connection-file, and Jupyter Server kernels share the same warm-kernel lifecycle; external kernels survive detach/timeout/cancel, external activity refreshes idle/LRU state, and tracking invalidates on external execution, death, restart, or session change. Runtime tools, DAP debug, kernel snapshot/event RPC, connection-file validation, and binary Jupyter Server frames are covered by unit and integration tests; TUI state helpers and the Solid transform are covered by `test/tui.test.ts`, while live host rendering remains a manual check | `test/unit/kernel-manager.test.ts`, `test/unit/kernel-lifecycle-regressions.test.ts`, `test/unit/runtime-tools.test.ts`, `test/unit/v2-plugin.test.ts`, `test/tui.test.ts`, `python/tests/test_shared_kernel.py`, `python/tests/test_server_kernel.py`, `python/tests/test_runtime_tools.py`, `python/tests/test_runtime_debug.py` |
+| Shared kernels and runtime | Managed, connection-file, and Jupyter Server kernels share the same warm-kernel lifecycle; external kernels survive detach/timeout/cancel, external activity refreshes idle/LRU state, and tracking invalidates on external execution, death, restart, or session change. Runtime tools, DAP debug, kernel snapshot/event RPC, connection-file validation, and binary Jupyter Server frames are covered by unit and integration tests; TUI state helpers, the Solid transform, rendered footer/sidebar/panel frames, and keymap commands are covered by `test/tui.test.ts` and `test/tui-render.test.ts`, while live host rendering remains a manual check | `test/unit/kernel-manager.test.ts`, `test/unit/kernel-lifecycle-regressions.test.ts`, `test/unit/runtime-tools.test.ts`, `test/unit/v2-plugin.test.ts`, `test/tui.test.ts`, `test/tui-render.test.ts`, `python/tests/test_shared_kernel.py`, `python/tests/test_server_kernel.py`, `python/tests/test_runtime_tools.py`, `python/tests/test_runtime_debug.py` |
 | Process containment | Helper trees use Linux user/PID namespaces with a parent-death signal; Windows host-launched `ipynb_runner` helpers join a pre-created named parent-owned kill-on-close Job Object through the native addon and assign themselves before serving (helper self-job fallback; no post-spawn PID assignment); macOS uses `PROC_PIDT_SHORTBSDINFO` libproc descendant enumeration with aggregated permission warnings and kqueue parent-exit watching as best-effort with explicit warning fallbacks | `test/unit/process-containment.test.ts`, `test/unit/windows-job.test.ts`, `python/tests/test_ipynb_helper.py`, `python/tests/test_helper_protocol.py` |
 | Pure properties | Defaults are pure and keep untouched identity; source splitting, lone-surrogate handling, Markdown truncation/fence closure, and sorted edit overlap rejection match their contracts | `test/unit/notebook-defaults-purity.test.ts`, `test/unit/notebook-text-shape.test.ts`, `test/unit/markdown-safe.test.ts`, `test/unit/truncate.test.ts`, `test/unit/audit-output-format.test.ts`, `test/unit/json-patch-edits.test.ts`, `test/unit/json-patch-fuzz.test.ts` |
 | Engine and parser conformance | UTF-16, `Object.keys`, and Temporal behavior are compared with Node/V8 and Bun; attachment handling is checked against `markdown-it-py`, the CommonMark 0.31.2 corpus, and large-cell bounded-parser cases | `test/unit/engine-conformance.test.ts`, `test/unit/commonmark-conformance.test.ts`, `test/unit/commonmark-spec-corpus.test.ts`, `test/unit/attachments.test.ts`, `test/unit/attachments-large.test.ts` |
 | LSP notebook synchronization | LSP 3.17 notebook open params use string cell-document URIs from nbformat cell IDs with index fallbacks, versioned `textContent` and `data` for changed cell text/kind (language-only changes are versioned text/data updates because LSP has no in-place languageId field), structural `didOpen`/`didClose` only for added/removed cell documents, validated LSP-integer cell-document version monotonicity, and a monotonic-version RPC open-params response without concatenating virtual text; legacy `document` URIs stay index-based and virtual position mapping remains linear | `test/unit/lsp.test.ts`, `test/unit/lsp-position-scaling.test.ts`, `test/unit/load-document.test.ts`, `test/unit/v2-plugin.test.ts` |
-| Failure and lint hygiene | No silent catches in `src/`; no explanatory comments; ast-grep rules reject synchronous child processes, console logging, shell escape hazards, and unsafe casts | `test/unit/silence-allowlist.test.ts`, `test/unit/swallowed-failures.test.ts`, `test/unit/release-tooling.test.ts`, `rules/`, `bun run lint:ast-grep`, `bun run test:ast-grep` |
-| Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files and `THIRD_PARTY_NOTICES.md` with the full license/copyright texts for every bundled third-party package (verified against the build metafile and installed license files), excludes internal directories, imports the addon and export map under Bun (the published bundle is Bun-targeted and not Node-compatible), and typechecks a consumer; publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `test/unit/package-documentation.test.ts`, `test/unit/third-party-notices.test.ts`, `.github/workflows/publish.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
+| Failure and lint hygiene | No silent catches in `src/`; no explanatory comments; ast-grep rules reject synchronous child processes, console logging, shell escape hazards, and unsafe casts; Ruff runs the pyproject-configured Python rule set (`F`, `E9`, `B`, `PIE`, `RET`, `ASYNC`) in CI and `scripts-verify.sh` | `test/unit/silence-allowlist.test.ts`, `test/unit/swallowed-failures.test.ts`, `test/unit/release-tooling.test.ts`, `rules/`, `pyproject.toml`, `python/requirements-test.txt`, `bun run lint:ast-grep`, `bun run test:ast-grep` |
+| Packaging and release | The release tarball ships the platform-specific native addons (Linux x64/arm64, macOS universal, Windows x64) alongside the derived `python/ipynb_helper/*.py` manifest plus declared runtime files, `SECURITY.md`, and `THIRD_PARTY_NOTICES.md` with the full license/copyright texts for every bundled third-party package (verified against the build metafile and installed license files), excludes internal directories, imports the addon and export map under Bun (the published bundle is Bun-targeted and not Node-compatible), and typechecks a consumer; CI pins third-party actions to full commit SHAs, shares `.github/actions/setup-test-env` across test/platform jobs, and publish gates require successful protected checks including mutation | `scripts/prepack-check.ts`, `scripts/tarball-smoke.mjs`, `test/unit/package-documentation.test.ts`, `test/unit/third-party-notices.test.ts`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`, `.github/actions/setup-test-env/action.yml`, `test/unit/release-tooling.test.ts`, `scripts/check-release-gates.py` |
 | Performance and mutation | Write scaling, hot-path, and allocation budgets are asserted by budgeted scripts; Stryker mutates ten deterministic TypeScript modules (execution-order, paths, fs-errors, JSON-patch failure/model/parse/equal/format, truncate, markdown-safe) with focused tests and a 75% break threshold; mutmut mutates six Python helper modules (env, one_shot, outputs, protocol, serve_request, validation) with focused pytest coverage, clears stale cache before runs, rejects uncovered mutants or missing configured-module metadata, reruns on dependency/helper source changes, and gates at 75% | `scripts/bench-writes.ts`, `scripts/bench-hotpaths.ts`, `scripts/bench-alloc.ts`, `scripts/check-mutation.py`, `stryker.config.json`, `pyproject.toml`, `test/unit/json-patch-internals.test.ts`, `python/tests/test_ipynb_helper.py`, `python/tests/test_helper_protocol.py` |
 
-`./scripts-verify.sh` runs the local evidence suite: typecheck, typecheck for
-tests, ast-grep lint and rule tests, `bun test --coverage` plus the coverage
-threshold check, Python pytest, benchmarks, and both mutation suites. Set
-`VERIFY_SKIP_MUTATION=1` to skip the mutation suites for a faster run.
+`./scripts-verify.sh` runs the local evidence suite: typecheck (including
+TUI), typecheck for tests, ast-grep lint and rule tests, Ruff lint,
+`bun test --coverage` plus the coverage threshold check, Python pytest,
+benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` to skip the
+mutation suites for a faster run.
 
 ## Write path boundaries
 
@@ -93,8 +95,9 @@ threshold check, Python pytest, benchmarks, and both mutation suites. Set
   `ipynb_inspect checkMissingPackages=true` fails explicitly when Python is
   unavailable, Markdown fences follow the notebook language, reproducibility
   detects standalone `random.seed()` alongside NumPy seeding, doctor reports
-  env-sourced interpreters accurately, and output-only edits skip sidecar and
-  diagnostics work.
+  env-sourced interpreters, pyright/LSP diagnostics, and TUI peer availability
+  accurately (`test/unit/doctor-diagnostics.test.ts`), and output-only edits
+  skip sidecar and diagnostics work.
 - 50 MiB read guard: a sparse oversized notebook is rejected from `stat` in
   under 2 s without reading its body; a file that grows between `stat` and the
   bounded read is rejected instead of truncated.
@@ -199,10 +202,11 @@ job, or a documented disposition.
 - Bun's coverage reporter exposes functions and lines only. CI and
   `scripts-verify.sh` generate `lcov` data; the gate computes aggregate
   functions/lines over `src/` records only, enforces a per-source-file line
-  floor, and fails when a `src/**/*.ts` file is absent from the report because
-  no test loaded it. The gate does not walk `.tsx`; `src/tui.tsx` is
-  covered by the TUI typecheck/build and `src/tui-state.ts` tests, while live
-  component rendering remains a manual check. Branch coverage is not available
+  floor, and fails when any `src/**/*.ts` or `src/**/*.tsx` file is absent
+  from the report because no test loaded it. `test/tui-render.test.ts` renders
+  the real `src/tui.tsx` slots (footer, sidebar, panel) and executes their
+  keymap commands, so `src/tui.tsx` has a coverage row and per-file floor;
+  live host rendering remains a manual check. Branch coverage is not available
   from this runner.
 - The macOS and Windows platform jobs run the same Bun suite plus Python helper
   pytest; macOS adds conditional real libproc/kqueue smoke tests and

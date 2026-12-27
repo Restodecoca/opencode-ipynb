@@ -57,6 +57,9 @@ bun run lint:ast-grep
 echo "== test ast-grep =="
 bun run test:ast-grep
 
+echo "== lint python =="
+"$python_bin" -m ruff check python/
+
 echo "== tests with coverage =="
 coverage_dir="$work/coverage"
 mkdir -p "$coverage_dir"

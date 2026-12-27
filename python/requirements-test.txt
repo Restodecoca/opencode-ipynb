@@ -1,4 +1,4 @@
-# Test/CI dependencies for the real-helper and example-notebook suites.
+# Test/CI/lint dependencies for the real-helper, example-notebook, and Ruff lint suites.
 # The plugin itself never installs these automatically.
 -r requirements.txt
 numpy
@@ -6,4 +6,5 @@ matplotlib
 scikit-learn
 
 markdown-it-py>=3
+ruff==0.17.5
 pytest==9.2.0

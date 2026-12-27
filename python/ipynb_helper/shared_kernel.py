@@ -261,7 +261,7 @@ def start_observer(client: Any, emit: Any) -> None:
                     msg = await observer.get_iopub_msg(timeout=0.25)
                 except (queue.Empty, TimeoutError):
                     if not await wait_alive(observer):
-                        raise RuntimeError("external kernel heartbeat lost")
+                        raise RuntimeError("external kernel heartbeat lost") from None
                     continue
                 session = msg.get("header", {}).get("session")
                 if session and session != client._ipynb_kernel_session:

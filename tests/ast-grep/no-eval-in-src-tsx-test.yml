@@ -1,0 +1,17 @@
+id: no-eval-in-src-tsx
+valid:
+  - |
+    JSON.parse(text)
+invalid:
+  - |
+    eval("1 + 1")
+  - |
+    Function("return 1")()
+  - |
+    new Function("return 1")()
+  - |
+    window.eval("1")
+  - |
+    globalThis.eval("1")
+  - |
+    globalThis["eval"]("1")
