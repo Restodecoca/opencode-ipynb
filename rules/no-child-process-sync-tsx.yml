@@ -1,0 +1,14 @@
+id: no-child-process-sync-tsx
+language: tsx
+severity: error
+message: Do not block the event loop with synchronous child processes in src/; use async spawn and cleanup.
+files:
+  - src/**/*.tsx
+rule:
+  any:
+    - pattern: spawnSync
+    - pattern: execSync
+    - pattern: execFileSync
+    - pattern: $CP.spawnSync($$$ARGS)
+    - pattern: $CP.execSync($$$ARGS)
+    - pattern: $CP.execFileSync($$$ARGS)

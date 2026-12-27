@@ -20,6 +20,7 @@ describe("package and runtime documentation contract", () => {
       description: string
     }
     expect(pkg.files).toContain("THIRD_PARTY_NOTICES.md")
+    expect(pkg.files).toContain("SECURITY.md")
     expect(pkg.engines).toEqual({ bun: ">=1.4.4" })
     expect(pkg.engines.node).toBeUndefined()
     expect(pkg.description).toContain("Bun")
@@ -37,6 +38,8 @@ describe("package and runtime documentation contract", () => {
     expect(lock).toContain('"@opencode/plugin": "^2.4.0"')
     expect(lock).not.toContain('"@opencode/plugin": "^2.2.2"')
     expect(read("scripts/prepack-check.ts")).toContain('target: "bun"')
+    expect(read("scripts/prepack-check.ts")).toContain('"SECURITY.md"')
+    expect(read("scripts/tarball-smoke.mjs")).toContain('"SECURITY.md"')
     expect(read("scripts/tarball-smoke.mjs")).toContain('import tuiPlugin from "opencode-ipynb/tui"')
   })
 
@@ -88,24 +91,22 @@ describe("package and runtime documentation contract", () => {
     expect(contributing).toContain("test/unit/third-party-notices.test.ts")
   })
 
-  it("keeps package version, changelog heading, and unpublished release status consistent", () => {
+  it("keeps package version, changelog heading, and published release status consistent", () => {
     const pkg = JSON.parse(read("package.json")) as { version: string }
     const changelog = read("CHANGELOG.md")
     const heading = /^# Changelog\n\n## ([^\s]+) - (\d{4}-\d{2}-\d{2})\n/.exec(changelog)
     expect(heading?.[1]).toBe(pkg.version)
-    expect(heading?.[2]).toBe("2026-12-21")
+    expect(heading?.[2]).toBe("2026-12-27")
+    expect(changelog).toContain("## 3.2.0 - 2026-12-22")
     expect(changelog).not.toContain("## Unreleased")
     const readme = read("README.md")
     expect(readme).toContain(`"opencode-ipynb@${pkg.version}"`)
-    expect(readme).toContain(
-      `Until the \`${pkg.version}\` release is tagged and published, npm serves \`3.1.0\` as the latest published version (\`opencode-ipynb@3.1.0\`)`
-    )
-    expect(readme).toContain(
-      `The \`${pkg.version}\` release prepared by this branch is the current V2-only line`
-    )
-    expect(readme).toContain("npm's latest published version is `3.1.0`")
+    expect(readme).toContain(`The \`${pkg.version}\` release is the current V2-only line`)
+    expect(readme).not.toContain(`Until the \`${pkg.version}\` release is tagged and published`)
+    expect(readme).not.toContain(`The \`${pkg.version}\` release prepared by this branch`)
+    expect(readme).not.toContain("npm's latest published version is `3.1.0`")
+    expect(readme).not.toContain("npm serves `3.1.0` as the latest published version")
     expect(readme).not.toContain("The `3.1.0` release is the current V2-only line")
-    expect(readme).not.toContain("npm's latest published version is `3.0.0`")
   })
 
   it("documents contributor commands, python test oracle files, and local doc links consistently", () => {
@@ -133,7 +134,7 @@ describe("package and runtime documentation contract", () => {
     expect(readme).not.toContain("The V2 line is published from `3.0.0` onward")
     expect(readme).not.toContain("stdlib-friendly")
     expect(readme).toContain(
-      "requirements-test.txt   # CI/test deps (-r requirements.txt, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)"
+      "requirements-test.txt   # CI/test dev deps (-r requirements.txt, ruff, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)"
     )
     const contributing = read("docs/contributing.md")
     expect(contributing).not.toContain("`ipynb_create` rejection")

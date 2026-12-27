@@ -1,0 +1,11 @@
+id: no-as-any-in-src-tsx
+language: tsx
+severity: error
+message: Avoid `as any`/`as never` in src/; narrow the type, validate at the boundary, or use an explicit unknown conversion.
+files:
+  - src/**/*.tsx
+rule:
+  pattern: $VALUE as $TYPE
+constraints:
+  TYPE:
+    regex: '(^|[^A-Za-z0-9_])(any|never)([^A-Za-z0-9_]|$)'

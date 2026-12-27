@@ -31,6 +31,7 @@ skip when it is unavailable.
 bun run typecheck
 bun run typecheck:tui
 bun run typecheck:tests
+.venv/bin/python -m ruff check python/
 PATH="$PWD/.venv/bin:$PATH" bun test
 bun run build
 npm pack --dry-run
@@ -39,15 +40,18 @@ npm pack --dry-run
 
 - `bun run build:native` builds `native/build/<platform-tag>/opencode_ipynb_native.node` (`linux-x64`/`linux-arm64`, `darwin` universal or host thin locally, `win32-x64`); `bun run build` deletes `dist/` first; do not commit stale declaration files or built native binaries (a release package stages platform binaries separately, and the loader does not use an untagged root addon).
 - `bun test` runs all unit/integration suites. Some execution tests are
-  skipped when the venv is missing.
+  skipped when the venv is missing. `test/tui-render.test.ts` renders the TUI
+  slot frames with `@opentui/solid` `testRender`; `bunfig.toml` preloads
+  `@opentui/solid/preload` and `tsconfig.test.json` sets the Solid JSX runtime
+  so tests can import `src/tui.tsx` directly.
 - `./scripts-verify.sh` is the local evidence runner: typecheck (including TUI), ast-grep lint
-  and rule tests, `bun test --coverage` with the coverage gate, Python pytest,
+  and rule tests, Ruff lint, `bun test --coverage` with the coverage gate, Python pytest,
   benchmarks, and both mutation suites. Set `VERIFY_SKIP_MUTATION=1` for a
   faster pass without mutation. `docs/assurance.md` maps each guarantee to its
   executable evidence and states the remaining boundaries.
 - `.venv/bin/python -m pytest python/tests -q` runs the Python helper
   tests. The setup above installs `pytest` and mutation dependencies
-  (`requirements-test.txt` includes `pytest`; `requirements-mutation.txt` adds
+  (`requirements-test.txt` includes `pytest` and `ruff`; `requirements-mutation.txt` adds
   `mutmut`).
 - `bun run test:mutation:ts` runs Stryker on the selected deterministic modules
   listed under Mutation testing below.
@@ -141,6 +145,9 @@ read `process.env` for options inside tools/services.
   hooks, options, and the V2 adapter.
 - `test/integration/` contains execution/reproducibility fixtures and warm
   kernel tests.
+- `test/tui.test.ts` pins TUI state helpers and the Solid transform build;
+  `test/tui-render.test.ts` renders the real footer, sidebar, and panel slots
+  with `@opentui/solid` `testRender` and executes their keymap commands.
 - Prefer a failing regression test before a fix. Security tests must cover
   both the normal path and the symlink/escape path.
 - Notebook writes must stay byte-stable: keep `test/unit/notebook-write-order.test.ts`
@@ -155,7 +162,7 @@ read `process.env` for options inside tools/services.
   reported as a pass on Windows or root and hide the gap.
 - The CI coverage gate consumes Bun's `lcov` output and enforces a 90 %
   aggregate functions/lines threshold over `src/` records only plus a 70 % line
-  floor for every `src/` file.
+  floor for every `src/` file, including `.tsx` files such as `src/tui.tsx`.
 - `test/unit/release-tooling.test.ts` rejects explanatory comments in `src/`,
   checks the release/CI/branch-protection policy, enforces the evidence-runner
   shape, and asserts that removed specification/proof artifacts stay absent.
@@ -167,11 +174,12 @@ read `process.env` for options inside tools/services.
 
 ## Release checklist
 
-- `bun run typecheck && bun run typecheck:tui && bun run typecheck:tests && bun test && bun run build`
-- `npm pack --dry-run` includes `server.js`, `dist/index.js`, `dist/lsp.js`,
-  `dist/rpc.js`, `dist/tui.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`, the tagged
+- `bun run typecheck && bun run typecheck:tui && bun run typecheck:tests && .venv/bin/python -m ruff check python/ && bun test && bun run build`
+- `npm pack --dry-run` includes `server.js`, `server.d.ts`, `dist/index.js`, `dist/lsp.js`,
+  `dist/rpc.js`, `dist/tui.js`, `python/ipynb_runner.py`, `python/ipynb_helper/`,
+  `python/requirements.txt`, the tagged
   native addon path for the host platform, `README.md`, `CHANGELOG.md`,
-  `LICENSE`, and `THIRD_PARTY_NOTICES.md` with the full bundled third-party
+  `LICENSE`, `SECURITY.md`, and `THIRD_PARTY_NOTICES.md` with the full bundled third-party
   license texts; the release workflow verifies all supported platform addons'
   format/architecture/load before publishing.
 - Remove stale `dist/` artifacts before packing; the build script does this.
@@ -279,9 +287,10 @@ Every review, human or agent, must produce evidence rather than confidence.
 8. **Report the config.** State the Bun/Node/Python versions and the exact
    commands used, so the result can be reproduced.
 
-`./scripts-verify.sh` runs typecheck, coverage-gated tests, Python pytest,
-ast-grep, benchmarks, and both mutation suites; set `VERIFY_SKIP_MUTATION=1`
-for a faster pass without mutation. `bun run scripts/bench-writes.ts` asserts
+`./scripts-verify.sh` runs typecheck (including TUI), coverage-gated tests,
+Python pytest, Ruff and ast-grep lint, benchmarks, and both mutation suites;
+set `VERIFY_SKIP_MUTATION=1` for a faster pass without mutation.
+`bun run scripts/bench-writes.ts` asserts
 that write cost stays linear in the notebook size; a superlinear result fails
 the build. CI runs the same test, lint, benchmark, and mutation gates, and
 `docs/assurance.md` records the evidence matrix and boundaries.

@@ -17,3 +17,12 @@ cache_invalidation_files = [
   "python/ipynb_runner.py",
   "python/ipynb_helper/*.py",
 ]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E9", "B", "PIE", "RET", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"python/tests/*" = ["B023"]

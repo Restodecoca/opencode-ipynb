@@ -1,0 +1,15 @@
+id: no-process-exit-tsx
+valid:
+  - |
+    throw new Error("failed")
+invalid:
+  - |
+    process.exit(1)
+  - |
+    process.abort()
+  - |
+    process["exit"](1)
+  - |
+    const { exit } = process
+  - |
+    const { exit: stop } = process

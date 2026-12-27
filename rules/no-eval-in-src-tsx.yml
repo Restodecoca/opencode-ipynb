@@ -1,0 +1,15 @@
+id: no-eval-in-src-tsx
+language: tsx
+severity: error
+message: Do not evaluate dynamic code from src/; parse and validate input explicitly.
+files:
+  - src/**/*.tsx
+rule:
+  any:
+    - pattern: eval
+    - pattern: $OBJ.eval($$$ARGS)
+    - pattern: $OBJ["eval"]($$$ARGS)
+    - pattern: Function($$$ARGS)
+    - pattern: new Function($$$ARGS)
+    - pattern: $OBJ.Function($$$ARGS)
+    - pattern: $OBJ["Function"]($$$ARGS)

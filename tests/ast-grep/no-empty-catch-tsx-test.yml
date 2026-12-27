@@ -1,0 +1,9 @@
+id: no-empty-catch-tsx
+valid:
+  - |
+    try { work() } catch (error) { report(error) }
+invalid:
+  - |
+    try { work() } catch { }
+  - |
+    try { work() } catch (error) { }

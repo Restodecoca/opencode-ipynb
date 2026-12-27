@@ -1,0 +1,11 @@
+id: no-console-log-in-src-tsx
+valid:
+  - |
+    console.warn("ok")
+invalid:
+  - |
+    console.log("debug")
+  - |
+    console.info("debug")
+  - |
+    console.error("boom")

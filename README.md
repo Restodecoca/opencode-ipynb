@@ -20,7 +20,16 @@ The plugin is **opt-in**, distributed via npm, and does not modify the OpenCode 
 
 ## Installation
 
-OpenCode 2.x loads plugins from the `plugins` key. Point OpenCode at a checkout directory for an unreleased change:
+OpenCode 2.x loads plugins from the `plugins` key. The V2 line is published from `2.0.0` onward; the current package version is `3.3.0`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["opencode-ipynb@3.3.0"]
+}
+```
+
+To use an unreleased change from a checkout, point OpenCode at its absolute path instead:
 
 ```json
 {
@@ -28,17 +37,6 @@ OpenCode 2.x loads plugins from the `plugins` key. Point OpenCode at a checkout 
   "plugins": ["/absolute/path/to/opencode-ipynb"]
 }
 ```
-
-The V2 line is published from `2.0.0` onward. This branch prepares package version `3.2.0`, so the versioned form for that release once published is:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-ipynb@3.2.0"]
-}
-```
-
-Until the `3.2.0` release is tagged and published, npm serves `3.1.0` as the latest published version (`opencode-ipynb@3.1.0`); use the checkout path above for unreleased changes.
 
 Anything below `2.0.0` is the V1 package, which does **not** load in OpenCode 2.
 
@@ -72,7 +70,7 @@ Then add the **absolute path** to this checkout to the `plugins` array in your `
 | `ipynb_outputs`      | List / read / read_error / clear_cell / clear_all outputs with pagination and permission gates for writes. |
 | `ipynb_clean`        | Strip outputs, execution counts, widget state, large images, and normalize `source` arrays for Git-friendly diffs. `clearOutputs` runs first; `stripLargeImages` only affects outputs that survive it. |
 | `ipynb_export`       | Export to Markdown, Python, or summary (Markdown code fences follow the notebook language, fallback `python`); Python supports `style="percent"` for round-trippable Jupytext markers (`# %% [markdown]`/`[raw]`). Optionally write to disk after permission. Markdown with `includeOutputs=false` starts with YAML front matter. Files are written with full text outputs and a fixed 8 000-character traceback cap; attachment images are inlined up to a cumulative 4 MiB budget and omitted with a notice beyond it. The tool output is capped by `maxExportChars` (default 60 000, hard cap 120 000). |
-| `ipynb_doctor`       | Diagnose Python, helper discovery, and required Jupyter dependencies. |
+| `ipynb_doctor`       | Diagnose Python/Jupyter, helper discovery, process containment, pyright/LSP diagnostics, and warm-kernel/TUI runtime options and peer dependencies. Never installs anything. |
 | `ipynb_repro`        | Reproducibility report: kernel/env info, `pip freeze`, filesystem reads, random seeds, non-determinism, missing packages. |
 | `ipynb_kernel`       | Start, discover, attach, detach, interrupt, list or inspect kernels. Restart and shutdown apply to managed kernels. |
 | `ipynb_eval`         | Execute scratch Python in the selected notebook's kernel. |
@@ -192,7 +190,7 @@ The cell-mapped errors are also available as `metadata.notebookDiagnostics`; `me
 ```
 
 Note that a tool-level `edit: deny` also removes tools that declare `options.permission: "edit"` from the model catalog; mixed tools remain visible and fail when their write branch asserts `edit`.
-- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`; `ipynb_run` declares `"shell"`, and `ipynb_lsp` declares `"lsp"`. `ipynb_lsp` diagnostics asserts `read` on the notebook, asks for `lsp` on the notebook path, asks for `lsp` on the resolved pyright executable path when it exists as an executable and is not already one of the notebook aliases, asks for `edit` on its temporary analysis file, and may ask for `edit` on a fallback temp path; materialize asserts `read` on the notebook, asks for `lsp` on the notebook path, and asks for `edit` on the sidecar and lease paths. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`; this ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` asserts `shell` for the interpreter before probing it and declares no tool-level permission; mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission, and their read branches assert `read` while their writes assert `edit`. `ipynb_import` asserts `read` on the source script and `edit` on the output notebook. `ipynb_kernel` declares no tool-level action: `list` asserts `read` on each live kernel's notebook path (when any), `status` asserts no file permission, and `start`, `attach`, `discover`, `interrupt`, `restart`, `shutdown`, and `detach` assert `read`/`shell` on the notebook or discovery target before touching a kernel.
+- Tools that always mutate (`ipynb_create`, `ipynb_edit`, `ipynb_cell_insert`, `ipynb_cell_delete`, `ipynb_cell_move`, `ipynb_clean`) declare `options.permission: "edit"`; `ipynb_run` declares `"shell"`, and `ipynb_lsp` declares `"lsp"`. `ipynb_lsp` diagnostics asserts `read` on the notebook, asks for `lsp` on the notebook path, asks for `lsp` on the resolved pyright executable path when it exists as an executable and is not already one of the notebook aliases, asks for `edit` on its temporary analysis file, and may ask for `edit` on a fallback temp path; materialize asserts `read` on the notebook, asks for `lsp` on the notebook path, and asks for `edit` on the sidecar and lease paths. Read-only tools (`ipynb_inspect`, `ipynb_read`, `ipynb_repro`) declare `"read"` and also assert `read` on the notebook path. When they need Python, they assert `shell` before spawning it: `ipynb_repro` always does, and `ipynb_inspect` only when `checkMissingPackages=true`; this ordering means a denied `shell` action prevents the subprocess entirely. `ipynb_doctor` asserts `shell` for the interpreter and the resolved pyright executable before spawning either for a probe, and declares no tool-level permission; mixed read/write tools (`ipynb_outputs`, `ipynb_export`, `ipynb_import`) do not declare a tool-level permission, and their read branches assert `read` while their writes assert `edit`. `ipynb_import` asserts `read` on the source script and `edit` on the output notebook. `ipynb_kernel` declares no tool-level action: `list` asserts `read` on each live kernel's notebook path (when any), `status` asserts no file permission, and `start`, `attach`, `discover`, `interrupt`, `restart`, `shutdown`, and `detach` assert `read`/`shell` on the notebook or discovery target before touching a kernel.
 - `PathService` rejects paths that resolve outside of the OpenCode worktree, and `NotebookFileService` pins the resolved real path inside the worktree before reading or writing. Symlink aliases share a lock and writes update the real target rather than replacing the link. The lock manager keys by real path and serializes per-file writes within one process to prevent accidental corruption. Independent processes do not share the lock: if two of them write the same notebook, the later rename wins, and the writer whose change was replaced now fails with a concurrent-replacement error instead of reporting success. Both a replacing rename and an in-place rewrite (what `nbformat.write` and most editors do) are detected: the write compares the target inode and re-reads the target's text after the rename.
 - The Python execution helper is an opt-in, isolated subprocess; it does not auto-install Jupyter. The user installs `python/requirements.txt` only when they want real execution.
 
@@ -421,7 +419,7 @@ If anything goes wrong, run:
 ipynb_doctor
 ```
 
-It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missing]`), where the helper script was found, and a copy-pasteable install command. It never installs anything.
+It reports the selected interpreter, every Jupyter dependency (`[ok]` / `[missing]`), where the helper script was found, the process containment mode, the pyright/LSP configuration (configured `pyrightPath`, resolved executable, `pyright --version` output, or `pyright-not-found` / `pyright-not-executable` / `invalid` / `timeout` / `aborted` with a concrete suggestion), the warm-kernel options, whether the TUI peer packages are installed under `node_modules` at versions meeting the declared minimums (`@opentui/core` `>=0.8.0`, `@opentui/solid` `>=0.8.0`, `solid-js` `>=1.9.0`), and a copy-pasteable install command for missing Python dependencies. Peer probing reads `package.json` manifests only and never runs module resolution or installs anything. Missing or broken pyright and TUI peers are also surfaced in its `metadata.lsp` and `metadata.runtime`.
 
 ## Known limitations
 
@@ -449,9 +447,9 @@ expected output.
 
 ## Release
 
-The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the tagged native addon binaries at `native/build/linux-x64/`, `native/build/linux-arm64/`, `native/build/darwin/` (universal x86_64+arm64, macOS 11.0 minimum), and `native/build/win32-x64/`, plus `README.md`, `CHANGELOG.md`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`. `THIRD_PARTY_NOTICES.md` lists every bundled third-party package with its exact version and SPDX identifier and reproduces the full license and copyright texts from the installed package versions. The published `dist/` bundle is Bun-targeted and requires Bun `>=1.4.4`; Node is not a supported runtime for the package. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues and Discussions.
+The published npm tarball contains only the runtime: `dist/`, `server.js`, `server.d.ts`, `python/ipynb_runner.py`, `python/ipynb_helper/`, `python/requirements.txt`, the tagged native addon binaries at `native/build/linux-x64/`, `native/build/linux-arm64/`, `native/build/darwin/` (universal x86_64+arm64, macOS 11.0 minimum), and `native/build/win32-x64/`, plus `README.md`, `CHANGELOG.md`, `LICENSE`, `SECURITY.md`, and `THIRD_PARTY_NOTICES.md`. `THIRD_PARTY_NOTICES.md` lists every bundled third-party package with its exact version and SPDX identifier and reproduces the full license and copyright texts from the installed package versions. The published `dist/` bundle is Bun-targeted and requires Bun `>=1.4.4`; Node is not a supported runtime for the package. Internal developer docs, helper dev scripts, and `.github/` workflows are excluded by the `files` whitelist in `package.json`. `AGENTS.md` and `TODO.md` are local and gitignored; `docs/` is tracked for contributors and is not shipped to npm. Contributors track their work through GitHub Issues.
 
-Verification is executable: unit/integration tests, Python pytest, ast-grep, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite.
+Verification is executable: unit/integration tests, TUI render tests, Python pytest, Ruff and ast-grep lint, coverage gates, benchmarks, mutation tests, engine/CommonMark conformance, and tarball smoke checks. [`docs/assurance.md`](docs/assurance.md) maps each guarantee to its evidence and remaining boundaries; [`./scripts-verify.sh`](./scripts-verify.sh) runs the local evidence suite. CI pins every third-party GitHub Action to a full commit SHA; the test and platform jobs share the composite action `.github/actions/setup-test-env`, including pip and Bun dependency caches.
 
 Cut a release by tagging the commit and pushing the tag, then publish it on GitHub — the workflow runs only on the `published` release event:
 
@@ -467,6 +465,7 @@ Before publishing, run a local package check:
 bun run typecheck
 bun run typecheck:tui
 bun run typecheck:tests
+.venv/bin/python -m ruff check python/
 bun run lint:ast-grep
 bun run test:ast-grep
 bun test
@@ -476,7 +475,7 @@ bun run prepack
 npm pack --dry-run
 ```
 
-The `3.2.0` release prepared by this branch is the current V2-only line (`2.0.0` was the first). Until this prepared release is tagged and published, npm's latest published version is `3.1.0`; publish `3.2.0` with the workflow above before pointing users at `opencode-ipynb@3.2.0`. The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
+The `3.3.0` release is the current V2-only line (`2.0.0` was the first). The npm `latest` tag must point at a `2.0.0`-or-newer package for the bare package name to load in OpenCode 2. If you publish under a scope instead, update `package.json`, the install snippet, and this release tag convention together.
 
 ## Effect LSP setup (for development)
 
@@ -528,6 +527,7 @@ bun install
 bun run typecheck
 bun run typecheck:tests
 bun test
+.venv/bin/python -m ruff check python/
 bun run build
 ```
 
@@ -567,12 +567,14 @@ python/
   ipynb_helper/           # protocol, validation, output summaries, env, processes, one-shot/serve
   tests/                  # pytest oracle for the Python mutation suite
   requirements.txt        # runtime execution deps
-  requirements-test.txt   # CI/test deps (-r requirements.txt, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)
+  requirements-test.txt   # CI/test dev deps (-r requirements.txt, ruff, pytest, numpy, matplotlib, scikit-learn, markdown-it-py)
   requirements-mutation.txt # mutmut + pytest for mutation testing
 test/
   fixtures/               # simple.ipynb, outputs.ipynb, error.ipynb, error-propagation.ipynb, images.ipynb, sales.ipynb, commonmark-spec.json, README.md
   unit/                   # bun:test suites
   integration/            # runnable notebook fixtures and warm-kernel tests
+  tui.test.ts             # TUI state helpers and Solid build transform
+  tui-render.test.ts      # rendered footer/sidebar/panel frames and keymap commands
 docs/
   architecture.md         # module map, lifecycle, LSP and file-safety invariants
   assurance.md            # executable evidence matrix and verification boundaries
@@ -604,4 +606,4 @@ PATH="$PWD/.venv/bin:$PATH" bun test
 
 ## License
 
-MIT. See `LICENSE`. The bundled third-party packages in `dist/` and their full license and copyright texts are listed in `THIRD_PARTY_NOTICES.md`.
+MIT. See `LICENSE`. The bundled third-party packages in `dist/` and their full license and copyright texts are listed in `THIRD_PARTY_NOTICES.md`. Report security vulnerabilities privately as described in [`SECURITY.md`](./SECURITY.md).

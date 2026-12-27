@@ -155,7 +155,10 @@ const walk = (directory: string): void => {
     const absolute = path.join(directory, entry.name)
     if (entry.isDirectory()) {
       walk(absolute)
-    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+    } else if (
+      entry.isFile() &&
+      (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx"))
+    ) {
       sourceFiles.push(
         path.relative(root, absolute).replace(/\\/g, "/")
       )

@@ -6,7 +6,9 @@
     "declaration": false,
     "declarationMap": false,
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "@opentui/solid"
   },
   "include": [
     "src/**/*.ts",

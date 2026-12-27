@@ -239,8 +239,8 @@ def watch_parent(
         import ctypes
         from ctypes import wintypes
 
-        win_dll = getattr(ctypes, "WinDLL")
-        get_last_error = getattr(ctypes, "get_last_error")
+        win_dll = ctypes.WinDLL
+        get_last_error = ctypes.get_last_error
         kernel32 = win_dll("kernel32", use_last_error=True)
         kernel32.OpenProcess.argtypes = [
             wintypes.DWORD,

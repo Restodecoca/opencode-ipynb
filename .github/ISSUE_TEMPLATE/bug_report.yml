@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a problem with the opencode-ipynb plugin
+title: "[bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please remove secrets, Jupyter tokens, connection-file contents, and private notebook data before posting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the observed behavior, the expected behavior, and the impact.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Include the smallest notebook, tool call, or configuration that reproduces the issue.
+      placeholder: |
+        1. Call ipynb_... with ...
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      description: Exact version from package.json or npm.
+      placeholder: "3.3.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OpenCode version, operating system, Bun version (`bun --version`), Python version (`python --version`), pyright version, and terminal when using the TUI.
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: ipynb_doctor output
+      description: Paste the output of ipynb_doctor when Python, Jupyter, pyright, or containment is involved. Redact local paths if needed.
+      render: markdown
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Errors and logs
+      description: Paste the full error and relevant tool result metadata, after redacting secrets and notebook contents.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for this problem.
+        - label: I removed tokens, connection files, and private notebook contents from this report.

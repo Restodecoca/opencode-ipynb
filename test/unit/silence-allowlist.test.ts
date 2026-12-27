@@ -16,6 +16,7 @@ const handledPatterns: ReadonlyArray<RegExp> = [
   /\breport\w*\s*\(/,
   /\bunavailable\b/,
   /\berrorToMessage\b/,
+  /\bsetError\s*\(\s*errorText\s*\(/,
   /\berror\s*:\s*true\b/,
   /\breturn\s*\{[^}]*\b(?:reason|skipped|kind|error)\s*:/s,
   /\breturn\s+yield\*\s+new\s+\w*Error\b/,
@@ -27,9 +28,12 @@ const handledPatterns: ReadonlyArray<RegExp> = [
 const isHandled = (body: string): boolean =>
   handledPatterns.some((pattern) => pattern.test(body))
 
-export const swallowingCatches = (content: string): ReadonlyArray<string> => {
+export const swallowingCatches = (
+  content: string,
+  fileName = "source.ts"
+): ReadonlyArray<string> => {
   const sourceFile = ts.createSourceFile(
-    "source.ts",
+    fileName,
     content,
     ts.ScriptTarget.Latest,
     true
@@ -63,7 +67,7 @@ const listFiles = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) return listFiles(full)
-    return entry.name.endsWith(".ts") ? [full] : []
+    return entry.name.endsWith(".ts") || entry.name.endsWith(".tsx") ? [full] : []
   })
 
 describe("silent failure allowlist", () => {
@@ -77,6 +81,12 @@ describe("silent failure allowlist", () => {
     expect(
       swallowingCatches("try { x() } catch (outer) { sink?.add(warningFrom('a', outer)); try { y() } catch { continue } }")
     ).toEqual(["continue"])
+    expect(
+      swallowingCatches(
+        "const A = () => <text>a > b</text>; try { f() } catch { return 1 }",
+        "source.tsx"
+      )
+    ).toEqual(["return 1"])
   })
 
   it("keeps every swallowed failure either reported or on the allowlist", () => {
@@ -86,7 +96,7 @@ describe("silent failure allowlist", () => {
     for (const file of listFiles(srcRoot)) {
       const rel = path.relative(srcRoot, file).split(path.sep).join("/")
       const content = fs.readFileSync(file, "utf8")
-      for (const body of swallowingCatches(content)) {
+      for (const body of swallowingCatches(content, file)) {
         const key = `${rel}|${body}`
         const left = remaining.get(key)
         if (left === undefined) {

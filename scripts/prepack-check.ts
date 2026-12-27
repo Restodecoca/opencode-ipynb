@@ -151,6 +151,7 @@ const required = [
   "README.md",
   "CHANGELOG.md",
   "LICENSE",
+  "SECURITY.md",
   "THIRD_PARTY_NOTICES.md"
 ]
 

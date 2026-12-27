@@ -31,9 +31,9 @@ def _deserialize_binary_message(raw):
     if offsets[0] != header_bytes:
         raise ValueError("binary Jupyter frame has an invalid first offset")
     bounds = offsets + [len(raw)]
-    if any(left >= right for left, right in zip(bounds, bounds[1:])):
+    if any(left >= right for left, right in zip(bounds, bounds[1:], strict=False)):
         raise ValueError("binary Jupyter frame has invalid buffer offsets")
-    buffers = [raw[left:right] for left, right in zip(bounds, bounds[1:])]
+    buffers = [raw[left:right] for left, right in zip(bounds, bounds[1:], strict=False)]
     if len(buffers[0]) > _MAX_BINARY_HEADER_BYTES:
         raise ValueError("binary Jupyter frame JSON is too large")
     message = json.loads(buffers[0].decode("utf-8"))

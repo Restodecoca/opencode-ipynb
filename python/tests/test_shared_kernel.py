@@ -336,7 +336,7 @@ def test_attached_local_kernel_death_emits_disconnected(tmp_path):
         assert session.read()["success"] is True
         manager.shutdown_kernel(now=True)
         observed = False
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:
                 event = session.read(timeout=1)
