@@ -746,17 +746,21 @@ describe("CI release gates", () => {
           "m = importlib.util.module_from_spec(spec)",
           "spec.loader.exec_module(m)",
           "policy = {'required_status_checks': {'checks': [{'context': 'Gate'}]}}",
-          "print(json.dumps(m.release_contexts(policy)))"
+          "print(json.dumps(m.release_contexts(policy)))",
+          "print(json.dumps(m.release_contexts({'required_status_checks': {'checks': []}})))"
         ].join("\n")
       ],
       { cwd: root, encoding: "utf8" }
     )
     expect(result.status).toBe(0)
-    expect(JSON.parse(result.stdout)).toEqual([
+    const lines = result.stdout.trim().replace(/\r\n/g, "\n").split("\n")
+    expect(JSON.parse(lines[0]!)).toEqual([
       "Gate",
       "Mutation tests (TypeScript)",
       "Mutation tests (Python)"
     ])
+    expect(JSON.parse(lines[1]!)).toEqual([])
+    expect(String(result.stdout)).toContain('"Mutation tests (TypeScript)"')
     const assurance = read("docs/assurance.md")
     expect(assurance).toContain("mutation.yml")
     expect(assurance).toContain("Mutation tests (TypeScript)")
@@ -905,7 +909,8 @@ describe("CI release gates", () => {
           "spec = importlib.util.spec_from_file_location('g', 'scripts/check-release-gates.py')",
           "m = importlib.util.module_from_spec(spec)",
           "spec.loader.exec_module(m)",
-          "print(m.evaluate_gates([], [], [15368]))"
+          "print(m.evaluate_gates([], [], [15368]))",
+          "print(m.evaluate_gates([], m.release_contexts({'required_status_checks': {'checks': []}}), [15368]))"
         ].join("\n")
       ],
       { cwd: root, encoding: "utf8" }

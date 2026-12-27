@@ -252,8 +252,11 @@ kernel session and execution counters invalidate per-cell tracking.
   reporting, UTF-16/truncation, edit sorting, and CommonMark conformance.
   `docs/assurance.md` maps each guarantee to its tests or tooling and states
   the boundaries; `scripts-verify.sh` runs the local evidence suite (typecheck,
-  ast-grep, coverage-gated tests, Python pytest, benchmarks, and mutation),
-  and CI runs the same gates plus platform and package checks.
+  ast-grep, coverage-gated tests, Python pytest, benchmarks, and mutation).
+  Pull-request CI runs the fast test, lint, coverage, benchmark, and package
+  gates; `.github/workflows/mutation.yml` runs the TypeScript and Python
+  mutation suites separately on pushes to `main`, a nightly schedule, and
+  manual dispatch, and releases require both mutation checks.
 - Custom tool names cannot use OpenCode's native edit renderer; the plugin
   keeps edit results concise instead of shipping a renderer patch.
 - Materialization for the external `lsp` tool is file-based; the RPC exposes

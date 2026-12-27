@@ -35,6 +35,8 @@ def required_contexts(policy: dict) -> list[str]:
 
 def release_contexts(policy: dict) -> list[str]:
     contexts = required_contexts(policy)
+    if not contexts:
+        return contexts
     for context in RELEASE_ONLY_CONTEXTS:
         if context not in contexts:
             contexts.append(context)

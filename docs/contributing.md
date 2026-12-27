@@ -228,7 +228,10 @@ read `process.env` for options inside tools/services.
 - `.github/workflows/mutation.yml` runs `Mutation tests (TypeScript)` and
   `Mutation tests (Python)` in parallel on pushes to `main`, a nightly
   schedule, and manual dispatch; pull-request CI does not run mutation, but
-  the publish gate requires both mutation checks.
+  the publish gate requires both mutation checks. The publish gate evaluates
+  the latest trusted check run for each required context, so if a later
+  nightly or manual mutation run is still in progress, failed, or cancelled,
+  rerun or wait for it to succeed on the release commit before publishing.
 - `scripts/check-mutation.py` reads `mutants/mutmut-cicd-stats.json` and fails
   below the 75% threshold, when any mutant has no covering test, or when any
   configured `only_mutate` source lacks mutation metadata in the results
